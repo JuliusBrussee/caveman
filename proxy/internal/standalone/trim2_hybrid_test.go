@@ -112,13 +112,138 @@ func TestHybridTrim2PreservesSystemReminderAndExhaustiveQueries(t *testing.T) {
 		t.Fatalf("standalone <system-reminder> was altered")
 	}
 
-	// Exhaustive queries must fail closed verbatim for trim-2.
+	// Exhaustive queries and bare vague continuations ("continue") must fail
+	// closed even when assistant tool metadata (paths/commands) is prepended.
 	doc := buildProseDocument()
-	exOut, _, _ := comp.CompressSegmentRichQuery(doc, "review the entire file line by line", "Read file_path=notes.txt\nreview the entire file line by line")
 	offComp := NewEngineCompressorWithTrimLevel(ccrStore, nil, "off").(gateway.RichQueryAwareCompressor)
-	offOut, _, _ := offComp.CompressSegmentRichQuery(doc, "review the entire file line by line", "review the entire file line by line")
-	if !bytes.Equal(exOut, offOut) {
-		t.Fatalf("exhaustive query should not invoke trim-2 pruning")
+	estComp := NewEstimateCompressorWithTrimLevel("balanced").(gateway.RichQueryAwareEstimator)
+	estOff := NewEstimateCompressorWithTrimLevel("off").(gateway.RichQueryAwareEstimator)
+	for _, tc := range []struct {
+		userQ string
+		richQ string
+	}{
+		{"review the entire file line by line", "Read file_path=notes.txt\nreview the entire file line by line"},
+		{"continue", "Read file_path=ledger/client.go\ncontinue"},
+		{"fix it", "Bash command=go test ./ledger/...\nfix it"},
+	} {
+		exOut, _, _ := comp.CompressSegmentRichQuery(doc, tc.userQ, tc.richQ)
+		offOut, _, _ := offComp.CompressSegmentRichQuery(doc, tc.userQ, tc.richQ)
+		if !bytes.Equal(exOut, offOut) {
+			t.Fatalf("query %q (rich=%q): tool metadata bypassed fail-closed refusal", tc.userQ, tc.richQ)
+		}
+		_, estA := estComp.EstimateSegmentRichQuery(doc, tc.userQ, tc.richQ)
+		_, estOffA := estOff.EstimateSegmentRichQuery(doc, tc.userQ, tc.richQ)
+		if estA != estOffA {
+			t.Fatalf("query %q: observe-estimate bypassed fail-closed refusal: got %d want %d", tc.userQ, estA, estOffA)
+		}
+	}
+}
+
+func TestAnthropicUserPromptNeverRewrittenByTrim2AndTrimOffDoesNotReplay(t *testing.T) {
+	var upstreamBodies [][]byte
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		upstreamBodies = append(upstreamBodies, raw)
+		w.Header().Set("content-type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"msg_1","type":"message","role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":120,"output_tokens":10}}`)
+	}))
+	defer upstream.Close()
+
+	dir := t.TempDir()
+	spend, err := store.Open(filepath.Join(dir, "caveman.db"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer spend.Close()
+	recovery, err := ccr.Open(filepath.Join(dir, "ccr.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer recovery.Close()
+
+	newSrv := func(level string) *gateway.Server {
+		cfg := config.Config{
+			Mode:      "compress",
+			TrimLevel: level,
+			Providers: map[string]config.ProviderConfig{
+				"anthropic": {BaseURL: upstream.URL},
+			},
+		}
+		return New(cfg, spend, Options{
+			HTTPClient:     &http.Client{},
+			Compressor:     NewEngineCompressorWithTrimLevel(recovery, nil, level),
+			PrefixCache:    spend,
+			RecoveryViaMCP: true,
+		})
+	}
+
+	doc := string(buildProseDocument())
+	send := func(srv *gateway.Server, payload []byte) {
+		req := httptest.NewRequest(http.MethodPost, "/anthropic/v1/messages", bytes.NewReader(payload))
+		req.Header.Set("x-api-key", "test-api-key")
+		req.Header.Set("anthropic-version", "2023-06-01")
+		req.Header.Set("content-type", "application/json")
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+		}
+	}
+
+	// 1. Send the exact same prose document as ordinary human prompt text in a user message.
+	userPromptPayload, _ := json.Marshal(map[string]any{
+		"model":      "claude-sonnet-4-6",
+		"max_tokens": 256,
+		"messages": []any{
+			map[string]any{"role": "user", "content": []any{
+				map[string]any{"type": "text", "text": "Why did checkout payment fail in LedgerClient.charge?"},
+				map[string]any{"type": "text", "text": doc},
+			}},
+		},
+	})
+	balSrv := newSrv("balanced")
+	send(balSrv, userPromptPayload)
+
+	var gotUserReq map[string]any
+	if err := json.Unmarshal(upstreamBodies[0], &gotUserReq); err != nil {
+		t.Fatal(err)
+	}
+	userBlocks := gotUserReq["messages"].([]any)[0].(map[string]any)["content"].([]any)
+	gotUserDoc := userBlocks[1].(map[string]any)["text"].(string)
+	if gotUserDoc != doc {
+		t.Fatalf("ordinary human user prompt text was rewritten by trim-2: orig=%d got=%d", len(doc), len(gotUserDoc))
+	}
+
+	// 2. Send the same document as a tool_result under balanced -> MUST compress.
+	toolPayload, _ := json.Marshal(map[string]any{
+		"model":      "claude-sonnet-4-6",
+		"max_tokens": 256,
+		"messages": []any{
+			map[string]any{"role": "user", "content": []any{map[string]any{"type": "text", "text": "Why did checkout payment fail in LedgerClient.charge?"}}},
+			map[string]any{"role": "assistant", "content": []any{map[string]any{"type": "tool_use", "id": "tu_1", "name": "Read", "input": map[string]any{"file_path": "ledger/client.go"}}}},
+			map[string]any{"role": "user", "content": []any{map[string]any{"type": "tool_result", "tool_use_id": "tu_1", "content": doc}}},
+		},
+	})
+	send(balSrv, toolPayload)
+	var gotBalToolReq map[string]any
+	if err := json.Unmarshal(upstreamBodies[1], &gotBalToolReq); err != nil {
+		t.Fatal(err)
+	}
+	gotBalTool := gotBalToolReq["messages"].([]any)[2].(map[string]any)["content"].([]any)[0].(map[string]any)["content"].(string)
+	if len(gotBalTool) >= len(doc) {
+		t.Fatalf("tool_result was not compressed under trim_level=balanced: orig=%d got=%d", len(doc), len(gotBalTool))
+	}
+
+	// 3. Send the exact same tool_result under trim_level=off sharing the same PrefixCache -> must NOT replay the balanced trim-2 cut!
+	offSrv := newSrv("off")
+	send(offSrv, toolPayload)
+	var gotOffToolReq map[string]any
+	if err := json.Unmarshal(upstreamBodies[2], &gotOffToolReq); err != nil {
+		t.Fatal(err)
+	}
+	gotOffTool := gotOffToolReq["messages"].([]any)[2].(map[string]any)["content"].([]any)[0].(map[string]any)["content"].(string)
+	if gotOffTool != doc {
+		t.Fatalf("trim_level=off replayed an earlier trim-2 replacement: orig=%d got=%d", len(doc), len(gotOffTool))
 	}
 }
 

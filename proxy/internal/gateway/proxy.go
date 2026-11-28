@@ -1565,18 +1565,21 @@ func (s *Server) estimateRequest(adapter providers.Adapter, body []byte, meta pr
 	if !ok {
 		return nil
 	}
-	segments, _, ok := adapter.ExtractCompressible(body, meta)
-	if !ok || len(segments) == 0 {
+	blocks, _, ok := s.extractRewritable(adapter, body, meta, true)
+	if !ok || len(blocks) == 0 {
 		return nil
 	}
 	query, richQuery := extractRichCompressionQuery(meta.Provider, meta.Endpoint, body)
 	richEst, richAware := s.compressor.(RichQueryAwareEstimator)
 	queryEst, queryAware := s.compressor.(QueryAwareEstimator)
 	var before, after int
-	for _, seg := range segments {
-		cp := append([]byte(nil), seg...) // never let the estimator alias forwarded bytes
+	for _, blk := range blocks {
+		if !blk.live {
+			continue
+		}
+		cp := append([]byte(nil), blk.content...) // never let the estimator alias forwarded bytes
 		_, tb, ta := s.safeEngineCall("estimate", "", func() ([]byte, int, int) {
-			if richAware && (query != "" || richQuery != "") {
+			if richAware && blk.kind == "tool_result" && (query != "" || richQuery != "") {
 				b, a := richEst.EstimateSegmentRichQuery(cp, query, richQuery)
 				return nil, b, a
 			}
@@ -1678,23 +1681,27 @@ func (s *Server) extractRewritable(
 	meta providers.RequestMetadata,
 	requireSemantics bool,
 ) ([]rewritableBlock, func([][]byte) ([]byte, error), bool) {
-	if s.prefixCache != nil || requireSemantics {
-		if stabilizer, ok := adapter.(PrefixStabilizer); ok {
-			raw, reassemble, ok := stabilizer.ExtractStabilizable(body, meta)
-			if !ok || len(raw) == 0 {
-				return nil, nil, false
-			}
-			blocks := make([]rewritableBlock, len(raw))
-			for i, b := range raw {
-				blocks[i] = rewritableBlock{
-					content: b.Content,
-					live:    b.Live,
-					kind:    b.Kind,
-					id:      b.ID,
-				}
-			}
-			return blocks, reassemble, true
+	// Always prefer PrefixStabilizer when the adapter implements it so block.kind
+	// ("tool_result" vs "history") is populated even without a prefix cache; when
+	// s.prefixCache is nil, rewriteRequest still leaves frozen blocks untouched.
+	if stabilizer, ok := adapter.(PrefixStabilizer); ok {
+		raw, reassemble, ok := stabilizer.ExtractStabilizable(body, meta)
+		if !ok || len(raw) == 0 {
+			return nil, nil, false
 		}
+		blocks := make([]rewritableBlock, len(raw))
+		for i, b := range raw {
+			blocks[i] = rewritableBlock{
+				content: b.Content,
+				live:    b.Live,
+				kind:    b.Kind,
+				id:      b.ID,
+			}
+		}
+		return blocks, reassemble, true
+	}
+	if requireSemantics {
+		return nil, nil, false
 	}
 	segments, reassemble, ok := adapter.ExtractCompressible(body, meta)
 	if !ok || len(segments) == 0 {
@@ -1746,7 +1753,8 @@ func (s *Server) rewriteRequest(
 	if s.compressor == nil {
 		return nil
 	}
-	blocks, reassemble, ok := s.extractRewritable(adapter, body, meta, len(lockedRoutes) > 0)
+	richComp, richAware := s.compressor.(RichQueryAwareCompressor)
+	blocks, reassemble, ok := s.extractRewritable(adapter, body, meta, len(lockedRoutes) > 0 || richAware)
 	if !ok {
 		return nil
 	}
@@ -1784,8 +1792,11 @@ func (s *Server) rewriteRequest(
 	dedupApplied := false
 	seenToolBlocks := make(map[[32]byte]int, len(blocks))
 	query, richQuery := extractRichCompressionQuery(meta.Provider, meta.Endpoint, body)
-	richComp, richAware := s.compressor.(RichQueryAwareCompressor)
 	queryComp, queryAware := s.compressor.(QueryAwareCompressor)
+	var toolResultScopeSuffix string
+	if scoped, ok := s.compressor.(CacheScopeQualifier); ok {
+		toolResultScopeSuffix = scoped.ToolResultCacheScope()
+	}
 	activeRoutes := make([]bool, len(lockedRoutes))
 	use := func(i int, replacement []byte, handle string) {
 		replacements[i] = replacement
@@ -1812,11 +1823,13 @@ func (s *Server) rewriteRequest(
 		if len(lockedRoutes) > 0 && routeByBlock[i] < 0 {
 			continue // unmatched frozen history is never rewritten under this lock.
 		}
-		// The strip's version is part of the scope: it moves the tool catalog at the
-		// head of the same provider prefix these replacements live under, so changing
-		// it must retire the old entries rather than mix two prefix generations. The
-		// suffix is empty while the lever is off, leaving every existing key untouched.
+		// Both tool-schema mode and trim_level scope the replacement cache key so
+		// switching trim_level (including turning it off) never replays prior cuts
+		// from a different operating point across sessions.
 		cacheScope := "unlocked" + s.toolSchemaCacheScope()
+		if len(lockedRoutes) == 0 && block.kind == "tool_result" && toolResultScopeSuffix != "" {
+			cacheScope += toolResultScopeSuffix
+		}
 		if len(lockedRoutes) > 0 {
 			route := lockedRoutes[routeByBlock[i]]
 			cacheScope = "locked:" + route.SegmentKind + ":" + route.SegmentID + ":" + route.TransformID + s.toolSchemaCacheScope()
@@ -1892,7 +1905,10 @@ func (s *Server) rewriteRequest(
 				typed := s.compressor.(TypedCompressor)
 				return typed.CompressSegmentType(block.content, route.ContentType)
 			}
-			if richAware && (query != "" || richQuery != "") {
+			// Only tool_result blocks are eligible for trim-2 contextual line pruning;
+			// ordinary human text blocks (kind="history" / "") stay strictly on the
+			// structural path so user prompts are never rewritten by trim-2.
+			if richAware && block.kind == "tool_result" && (query != "" || richQuery != "") {
 				return richComp.CompressSegmentRichQuery(block.content, query, richQuery)
 			}
 			if queryAware && query != "" {

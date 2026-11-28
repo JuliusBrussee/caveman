@@ -114,10 +114,19 @@ type QueryAwareCompressor interface {
 // RichQueryAwareCompressor is an optional Compressor capability that receives
 // both the latest human query and an enriched query combining recent assistant
 // tool-call intent (tool names, file paths, search patterns, commands — never
-// tool results) with the human query. Implementations remain pure and
-// deterministic; empty queries fall back to CompressSegment behavior.
+// tool results) with the human query. The gateway only dispatches this method
+// for tool_result blocks (never ordinary human prompts). Implementations remain
+// pure and deterministic; empty queries fall back to CompressSegment behavior.
 type RichQueryAwareCompressor interface {
 	CompressSegmentRichQuery(segment []byte, userQuery, richQuery string) (out []byte, tokensBefore, tokensAfter int)
+}
+
+// CacheScopeQualifier is an optional Compressor capability that adds a
+// deterministic cache-scope suffix (for example "|trim2:balanced") to the
+// PrefixCache key for eligible tool_result blocks so changing trim_level or
+// turning trim_level off never replays a previous mode's replacements.
+type CacheScopeQualifier interface {
+	ToolResultCacheScope() string
 }
 
 // ToolSchemaStripper is the optional Compressor capability that removes the

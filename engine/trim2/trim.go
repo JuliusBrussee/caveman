@@ -338,7 +338,7 @@ var exhaustiveQueryRe = regexp.MustCompile(
 )
 
 var criticalErrPinRe = regexp.MustCompile(
-	`(?i)(?:error:|exception:|traceback\b|panic:|fatal:|assertionerror|typeerror|syntaxerror|referenceerror|--- fail:)`,
+	`(?i)(?:\berror:|error\s+\S|exception:|traceback\b|panic:|fatal:|assertionerror|typeerror|syntaxerror|referenceerror|--- fail:)`,
 )
 
 func isExhaustiveQuery(query string) bool {
@@ -354,6 +354,28 @@ func isExhaustiveQuery(query string) bool {
 		}
 	}
 	return exhaustiveQueryRe.MatchString(q)
+}
+
+// ShouldRefuseQuery reports whether a human query should fail closed verbatim
+// under the named operating point (blank, exhaustive whole-file/count-all ask,
+// or vague filler-only query). Callers that enrich the scoring query with tool
+// metadata should check the bare human query with ShouldRefuseQuery first so
+// tool paths cannot bypass vague/exhaustive refusal.
+func ShouldRefuseQuery(query, point string) bool {
+	if strings.TrimSpace(query) == "" {
+		return true
+	}
+	if point == "" {
+		point = DefaultPoint
+	}
+	p, ok := Points[point]
+	if !ok {
+		return true
+	}
+	if p.MinQueryTerms <= 0 {
+		return false
+	}
+	return isExhaustiveQuery(query) || isVagueQuery(query, p.MinQueryTerms)
 }
 
 var vagueFillerWords = map[string]bool{
@@ -672,7 +694,7 @@ func selectLines(lines []string, score []float64, blank []bool, indent, section 
 	// so critical failure lines are never dropped even at aggressive/max points.
 	if shape == ShapeLog || shape == ShapeDiff {
 		for i := range n {
-			if !blank[i] && score[i] >= 0.05 && criticalErrPinRe.MatchString(lines[i]) {
+			if !blank[i] && criticalErrPinRe.MatchString(lines[i]) {
 				keep[i] = true
 			}
 		}

@@ -506,14 +506,31 @@ func (c *engineCompressor) CompressSegmentType(segment []byte, contentType strin
 	return res.Output, res.TokensBefore, res.TokensAfter
 }
 
-// CompressSegmentQuery runs the hybrid structural-Engine + trim-2 path with
-// latest-user relevance context.
+// CompressSegmentQuery runs the structural Engine path with latest-user
+// relevance context (used for non-tool blocks so ordinary human prompts are
+// never rewritten by trim-2).
 func (c *engineCompressor) CompressSegmentQuery(segment []byte, query string) ([]byte, int, int) {
-	return c.CompressSegmentRichQuery(segment, query, query)
+	res, err := c.eng.Compress(segment, engine.Options{Mode: engine.ModeCompress, Query: query})
+	if err != nil {
+		c.warnDropped(err, "segment-query")
+		return segment, 0, 0
+	}
+	return res.Output, res.TokensBefore, res.TokensAfter
+}
+
+// ToolResultCacheScope scopes PrefixCache entries for tool_result blocks by
+// active trimLevel so disabling trim_level or changing levels never replays
+// another level's replacements. Returns empty when trim_level is "off".
+func (c *engineCompressor) ToolResultCacheScope() string {
+	if c.trimLevel == "" || c.trimLevel == "off" {
+		return ""
+	}
+	return "|trim2:" + c.trimLevel
 }
 
 // CompressSegmentRichQuery runs the structural Engine first and pairs it with
-// the embedded pure-Go trim-2 contextual model according to trimLevel:
+// the embedded pure-Go trim-2 contextual model on tool_result blocks according
+// to trimLevel:
 //   - off: structural Engine only
 //   - conservative: trim-2 fallback only when structural Engine passes through
 //   - balanced: fallback on structured types (json/tabular/html/config/test-report),
@@ -525,11 +542,7 @@ func (c *engineCompressor) CompressSegmentRichQuery(segment []byte, userQuery, r
 		c.warnDropped(err, "segment-query")
 		return segment, 0, 0
 	}
-	trimQuery := richQuery
-	if trimQuery == "" {
-		trimQuery = userQuery
-	}
-	if out, after, ok := c.hybridTrim2(segment, res.ContentType, res.PassedThrough(), res.TokensBefore, res.TokensAfter, trimQuery, false); ok {
+	if out, after, ok := c.hybridTrim2(segment, res.ContentType, res.PassedThrough(), res.TokensBefore, res.TokensAfter, userQuery, richQuery, false); ok {
 		return out, res.TokensBefore, after
 	}
 	return res.Output, res.TokensBefore, res.TokensAfter
@@ -545,18 +558,15 @@ func (c *engineCompressor) EstimateSegment(segment []byte) (int, int) {
 
 // EstimateSegmentQuery mirrors CompressSegmentQuery without storing recovery data.
 func (c *engineCompressor) EstimateSegmentQuery(segment []byte, query string) (int, int) {
-	return c.EstimateSegmentRichQuery(segment, query, query)
+	sim := c.eng.Simulate(segment, engine.Options{Mode: engine.ModeCompress, Query: query})
+	return sim.TokensBefore, sim.TokensAfter
 }
 
 // EstimateSegmentRichQuery mirrors CompressSegmentRichQuery without storing recovery data.
 func (c *engineCompressor) EstimateSegmentRichQuery(segment []byte, userQuery, richQuery string) (int, int) {
 	sim := c.eng.Simulate(segment, engine.Options{Mode: engine.ModeCompress, Query: userQuery})
-	trimQuery := richQuery
-	if trimQuery == "" {
-		trimQuery = userQuery
-	}
 	passedThrough := sim.TokensAfter >= sim.TokensBefore || sim.Ratio == 0
-	if _, after, ok := c.hybridTrim2(segment, sim.ContentType, passedThrough, sim.TokensBefore, sim.TokensAfter, trimQuery, true); ok {
+	if _, after, ok := c.hybridTrim2(segment, sim.ContentType, passedThrough, sim.TokensBefore, sim.TokensAfter, userQuery, richQuery, true); ok {
 		return sim.TokensBefore, after
 	}
 	return sim.TokensBefore, sim.TokensAfter
@@ -583,9 +593,19 @@ func (c *engineCompressor) trim2BestOfAllowed(contentType string) bool {
 	}
 }
 
-func (c *engineCompressor) hybridTrim2(segment []byte, engContentType string, engPassedThrough bool, engBefore, engAfter int, query string, dryRun bool) ([]byte, int, bool) {
-	if c.trimLevel == "" || c.trimLevel == "off" || query == "" || engBefore <= 0 {
+func (c *engineCompressor) hybridTrim2(segment []byte, engContentType string, engPassedThrough bool, engBefore, engAfter int, userQuery, richQuery string, dryRun bool) ([]byte, int, bool) {
+	if c.trimLevel == "" || c.trimLevel == "off" || engBefore <= 0 {
 		return nil, 0, false
+	}
+	// Run fail-closed vague/exhaustive checks against the bare human ask first so
+	// prepended assistant tool metadata (paths, commands) can never bypass refusal
+	// on "continue" or exhaustive whole-file turns.
+	if trim2.ShouldRefuseQuery(userQuery, c.trimLevel) {
+		return nil, 0, false
+	}
+	trimQuery := richQuery
+	if trimQuery == "" {
+		trimQuery = userQuery
 	}
 	if !dryRun && c.store == nil {
 		return nil, 0, false
@@ -605,7 +625,7 @@ func (c *engineCompressor) hybridTrim2(segment []byte, engContentType string, en
 	if len(dc.TrailingReminder) > 0 && bytes.HasSuffix(segment, dc.TrailingReminder) {
 		body = segment[:len(segment)-len(dc.TrailingReminder)]
 	}
-	tr := trim2.Compress(string(body), query, trim2.Options{Point: c.trimLevel})
+	tr := trim2.Compress(string(body), trimQuery, trim2.Options{Point: c.trimLevel})
 	if tr.Unchanged || tr.Output == "" {
 		return nil, 0, false
 	}
