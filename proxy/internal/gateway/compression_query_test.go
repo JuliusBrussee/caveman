@@ -82,6 +82,24 @@ func TestExtractCompressionQueryBoundsWorkWithoutBreakingUTF8(t *testing.T) {
 	}
 }
 
+func TestExtractRichCompressionQueryIncludesToolIntentAndKeepsUserTail(t *testing.T) {
+	t.Parallel()
+	body := `{"messages":[{"role":"user","content":[{"type":"text","text":"why did ledger charge fail"}]},{"role":"assistant","content":[{"type":"text","text":"Inspecting client"},{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"ledger/client.go"}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"huge file contents that must never enter query"}]}]}`
+	userQ, richQ := extractRichCompressionQuery("anthropic", "/v1/messages", []byte(body))
+	if userQ != "why did ledger charge fail" {
+		t.Fatalf("userQuery = %q", userQ)
+	}
+	if !strings.Contains(richQ, "Read file_path=ledger/client.go") {
+		t.Fatalf("richQuery missing tool_use intent: %q", richQ)
+	}
+	if !strings.HasSuffix(richQ, "why did ledger charge fail") {
+		t.Fatalf("richQuery should keep latest user query at tail: %q", richQ)
+	}
+	if strings.Contains(richQ, "huge file contents") {
+		t.Fatalf("richQuery leaked tool_result content: %q", richQ)
+	}
+}
+
 type queryCaptureCompressor struct {
 	stubCompressor
 	compressQueries []string

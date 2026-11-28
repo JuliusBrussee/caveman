@@ -1569,12 +1569,17 @@ func (s *Server) estimateRequest(adapter providers.Adapter, body []byte, meta pr
 	if !ok || len(segments) == 0 {
 		return nil
 	}
-	query := extractCompressionQuery(meta.Provider, meta.Endpoint, body)
+	query, richQuery := extractRichCompressionQuery(meta.Provider, meta.Endpoint, body)
+	richEst, richAware := s.compressor.(RichQueryAwareEstimator)
 	queryEst, queryAware := s.compressor.(QueryAwareEstimator)
 	var before, after int
 	for _, seg := range segments {
 		cp := append([]byte(nil), seg...) // never let the estimator alias forwarded bytes
 		_, tb, ta := s.safeEngineCall("estimate", "", func() ([]byte, int, int) {
+			if richAware && (query != "" || richQuery != "") {
+				b, a := richEst.EstimateSegmentRichQuery(cp, query, richQuery)
+				return nil, b, a
+			}
 			if queryAware && query != "" {
 				b, a := queryEst.EstimateSegmentQuery(cp, query)
 				return nil, b, a
@@ -1778,7 +1783,8 @@ func (s *Server) rewriteRequest(
 	var fresh []freshBlock
 	dedupApplied := false
 	seenToolBlocks := make(map[[32]byte]int, len(blocks))
-	query := extractCompressionQuery(meta.Provider, meta.Endpoint, body)
+	query, richQuery := extractRichCompressionQuery(meta.Provider, meta.Endpoint, body)
+	richComp, richAware := s.compressor.(RichQueryAwareCompressor)
 	queryComp, queryAware := s.compressor.(QueryAwareCompressor)
 	activeRoutes := make([]bool, len(lockedRoutes))
 	use := func(i int, replacement []byte, handle string) {
@@ -1885,6 +1891,9 @@ func (s *Server) rewriteRequest(
 				route := lockedRoutes[routeByBlock[i]]
 				typed := s.compressor.(TypedCompressor)
 				return typed.CompressSegmentType(block.content, route.ContentType)
+			}
+			if richAware && (query != "" || richQuery != "") {
+				return richComp.CompressSegmentRichQuery(block.content, query, richQuery)
 			}
 			if queryAware && query != "" {
 				return queryComp.CompressSegmentQuery(block.content, query)

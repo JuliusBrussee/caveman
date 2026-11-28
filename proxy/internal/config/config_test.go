@@ -246,6 +246,46 @@ func TestLoad_SubscriptionCompressEnvOverrideAndUnknownFailClosed(t *testing.T) 
 	}
 }
 
+func TestLoad_TrimLevelDefaultsAndFailClosed(t *testing.T) {
+	cfg, err := Load(filepath.Join(t.TempDir(), "absent.yaml"))
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if cfg.TrimLevel != "balanced" {
+		t.Fatalf("default trim_level = %q, want balanced", cfg.TrimLevel)
+	}
+
+	path := filepath.Join(t.TempDir(), "caveman.yaml")
+	if err := os.WriteFile(path, []byte("trim_level: aggressive\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = Load(path)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if cfg.TrimLevel != "aggressive" {
+		t.Fatalf("yaml trim_level = %q, want aggressive", cfg.TrimLevel)
+	}
+
+	t.Setenv("CAVEMAN_TRIM_LEVEL", "conservative")
+	cfg, err = Load(path)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if cfg.TrimLevel != "conservative" {
+		t.Fatalf("env trim_level = %q, want conservative", cfg.TrimLevel)
+	}
+
+	t.Setenv("CAVEMAN_TRIM_LEVEL", "bogus-level")
+	cfg, err = Load(path)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if cfg.TrimLevel != "off" {
+		t.Fatalf("unknown env trim_level = %q, want fail-closed off", cfg.TrimLevel)
+	}
+}
+
 func TestLoad_ParsesProvidersAndOptimizers(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "caveman.yaml")
 	yaml := "mode: active\n" +
