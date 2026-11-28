@@ -63,6 +63,12 @@ type Config struct {
 	// no account gate alongside it — local compression runs without a Caveman
 	// account. Subscription rows stay tokens-only and dollar-free regardless.
 	SubscriptionCompress string `yaml:"subscription_compress"`
+	// TrimLevel selects the built-in pure-Go trim-2 contextual line-pruning
+	// hybrid tier that pairs with the structural Engine in compress mode.
+	// Empty defaults to "balanced". Explicit values: "off", "conservative",
+	// "balanced", "aggressive", "max". Unknown values fail closed to "off".
+	// Also set via CAVEMAN_TRIM_LEVEL.
+	TrimLevel string `yaml:"trim_level"`
 	// ToolSchemaStrip selects the tool-schema annotation strip. It is DEFAULT OFF:
 	// only the explicit value "annotations" turns it on, and "", "off", and any
 	// unrecognized value all mean off. The strip changes model-visible bytes, so it
@@ -407,6 +413,9 @@ func (c Config) withDefaults() Config {
 	if sub := env.String("CAVEMAN_SUBSCRIPTION_COMPRESS", ""); sub != "" {
 		c.SubscriptionCompress = sub
 	}
+	if trimLevel := env.String("CAVEMAN_TRIM_LEVEL", ""); trimLevel != "" {
+		c.TrimLevel = trimLevel
+	}
 	if strip := env.String("CAVEMAN_TOOLSCHEMA_STRIP", ""); strip != "" {
 		c.ToolSchemaStrip = strip
 	}
@@ -442,6 +451,14 @@ func (c Config) withDefaults() Config {
 	case "", "live_zone", "off":
 	default:
 		c.SubscriptionCompress = "off"
+	}
+	switch strings.ToLower(strings.TrimSpace(c.TrimLevel)) {
+	case "":
+		c.TrimLevel = "balanced"
+	case "off", "conservative", "balanced", "aggressive", "max":
+		c.TrimLevel = strings.ToLower(strings.TrimSpace(c.TrimLevel))
+	default:
+		c.TrimLevel = "off"
 	}
 	// Normalize to explicit opt-in modes ("annotations" or "shrink") and one
 	// spelling of off so an unrecognized value can never read as enabled.

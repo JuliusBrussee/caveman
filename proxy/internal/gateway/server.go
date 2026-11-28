@@ -111,6 +111,15 @@ type QueryAwareCompressor interface {
 	CompressSegmentQuery(segment []byte, query string) (out []byte, tokensBefore, tokensAfter int)
 }
 
+// RichQueryAwareCompressor is an optional Compressor capability that receives
+// both the latest human query and an enriched query combining recent assistant
+// tool-call intent (tool names, file paths, search patterns, commands — never
+// tool results) with the human query. Implementations remain pure and
+// deterministic; empty queries fall back to CompressSegment behavior.
+type RichQueryAwareCompressor interface {
+	CompressSegmentRichQuery(segment []byte, userQuery, richQuery string) (out []byte, tokensBefore, tokensAfter int)
+}
+
 // ToolSchemaStripper is the optional Compressor capability that removes the
 // documentation-only JSON-Schema annotation keywords
 // ($schema/title/examples/deprecated) from inside a serialized tool catalog's
@@ -145,6 +154,12 @@ type Estimator interface {
 // Without it, an Estimator retains historical query-agnostic behavior.
 type QueryAwareEstimator interface {
 	EstimateSegmentQuery(segment []byte, query string) (tokensBefore, tokensAfter int)
+}
+
+// RichQueryAwareEstimator mirrors RichQueryAwareCompressor without storing
+// recovery data.
+type RichQueryAwareEstimator interface {
+	EstimateSegmentRichQuery(segment []byte, userQuery, richQuery string) (tokensBefore, tokensAfter int)
 }
 
 // Retriever is the optional recovery half of Compressor. Standalone uses it to
