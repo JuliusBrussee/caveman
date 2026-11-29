@@ -514,15 +514,8 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 			// Opt-in deterministic tool-catalog sorting prevents MCP reconnect
 			// order shuffles from busting byte 1 of the cached prefix. Runs before
 			// tool-schema strip/shrink so both paths share one canonical catalog.
-			if allowNativeTransforms && len(lockedRoutes) == 0 && rc.Optimizers[providers.CanonicalToolOrderOptimizerID] {
-				if rawTools, reassembleTools, ok := providers.ExtractToolCatalog(transform.Body, meta); ok {
-					if canonical, changed := providers.CanonicalizeToolCatalog(rawTools, meta); changed {
-						if spliced, serr := reassembleTools(canonical); serr == nil && len(spliced) > 0 && json.Valid(spliced) {
-							transform.Body = spliced
-							transform.OptimizerIDs = append(transform.OptimizerIDs, providers.CanonicalToolOrderOptimizerID)
-						}
-					}
-				}
+			if allowNativeTransforms {
+				applyZoneHeadCanonicalTools(&transform, meta, rc.Optimizers[providers.CanonicalToolOrderOptimizerID], lockedRoutes)
 			}
 			// The tool-schema annotation strip is its own path, not a rewritable block:
 			// the tool catalog is frozen prefix that extractRewritable deliberately
@@ -1028,14 +1021,12 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 	// stream; estimateWG is joined before every record() that reads the cause.
 	if resp.StatusCode < 400 && effectiveRuntimeMode == rc.RuntimeMode {
 		estimateWG.Add(1)
-		go func(meta providers.RequestMetadata, accepted []byte, rawRetried, epochCompacted bool, sessionID string) {
+		go func(meta providers.RequestMetadata, accepted []byte, rawRetried bool, comp *compressionOutcome, sessionID string) {
 			defer estimateWG.Done()
-			cacheBustCause = s.observeCachedPrefix(adapter, meta, body, accepted, acceptance{
-				rawRetry: rawRetried, streamRaw: streamRaw && !rawRetried, stripFrozen: stripFrozen,
-				epochCompacted: epochCompacted,
-				sent: sentSeq, session: sessionID, requestID: requestID,
-			})
-		}(meta, transform.Body, rawRetried, comp != nil && comp.epochCompacted && !rawRetried, evidence.SessionID)
+			cacheBustCause = s.observeCachedPrefix(adapter, meta, body, accepted, buildAcceptance(
+				rawRetried, streamRaw, stripFrozen, comp, sentSeq, sessionID, requestID,
+			))
+		}(meta, transform.Body, rawRetried, comp, evidence.SessionID)
 	}
 	var retrieveCalls []providers.UsageObservation
 	var retrieved bool
@@ -2011,30 +2002,18 @@ func (s *Server) rewriteRequest(
 			}
 		}
 		origTok := tb
-		if deltaOK || origTok <= 0 {
-			origTok = countBlockTokens(block.content)
+		candTok := ta
+		if deltaOK {
+			origTok = 0
+			candTok = 0
 		}
-		handle, err := s.compressor.StoreOriginal(block.content)
-		if err != nil || handle == "" {
-			if s.logger != nil {
-				if err != nil {
-					s.logger.Warn("compress recovery store failed for block; keeping block original", "error", redact.Error(err), "request_id", requestID)
-				} else {
-					s.logger.Warn("compress recovery store returned empty handle; keeping block original", "request_id", requestID)
-				}
+		marked, handle, beforeTok, afterTok, err, committed := commitLiveMutation(s.compressor, block.content, chosen, origTok, candTok)
+		if !committed {
+			if err != nil && s.logger != nil {
+				s.logger.Warn("compress recovery store failed for block; keeping block original", "error", redact.Error(err), "request_id", requestID)
+			} else if err == nil && handle == "" && origTok > 0 && candTok < origTok && s.logger != nil {
+				s.logger.Warn("compress recovery store returned empty handle; keeping block original", "request_id", requestID)
 			}
-			keepRaw(i, cacheScope)
-			if len(lockedRoutes) == 0 && block.kind == "tool_result" {
-				deltaIdx.addBlock(block.content, origDigest)
-			}
-			continue
-		}
-		marked := appendCCRMarker(chosen, handle)
-		afterTok := ta
-		if deltaOK || afterTok <= 0 {
-			afterTok = countBlockTokens(marked)
-		}
-		if origTok <= 0 || afterTok >= origTok {
 			keepRaw(i, cacheScope)
 			if len(lockedRoutes) == 0 && block.kind == "tool_result" {
 				deltaIdx.addBlock(block.content, origDigest)
@@ -2042,7 +2021,7 @@ func (s *Server) rewriteRequest(
 			continue
 		}
 		replacements[i] = marked
-		fresh = append(fresh, freshBlock{i: i, scope: cacheScope, handle: handle, before: origTok, after: afterTok})
+		fresh = append(fresh, freshBlock{i: i, scope: cacheScope, handle: handle, before: beforeTok, after: afterTok})
 		freshSet[i] = true
 		if deltaOK {
 			deltaApplied = true

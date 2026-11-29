@@ -232,16 +232,7 @@ func (s *Server) chatgpt(w http.ResponseWriter, r *http.Request) {
 				compressEligible = allowNew
 				transform.Body = logicalBody
 				comp = s.rewriteRequest(adapter, logicalBody, meta, &transform, requestID, lockedRoutes, allowNew, evidence.SessionID)
-				if len(lockedRoutes) == 0 && rc.Optimizers[providers.CanonicalToolOrderOptimizerID] {
-					if rawTools, reassembleTools, ok := providers.ExtractToolCatalog(transform.Body, meta); ok {
-						if canonical, changed := providers.CanonicalizeToolCatalog(rawTools, meta); changed {
-							if spliced, serr := reassembleTools(canonical); serr == nil && len(spliced) > 0 && json.Valid(spliced) {
-								transform.Body = spliced
-								transform.OptimizerIDs = append(transform.OptimizerIDs, providers.CanonicalToolOrderOptimizerID)
-							}
-						}
-					}
-				}
+				applyZoneHeadCanonicalTools(&transform, meta, rc.Optimizers[providers.CanonicalToolOrderOptimizerID], lockedRoutes)
 				effortRewritten := false
 				if len(lockedRoutes) == 0 && rc.Optimizers[providers.TurnEffortOptimizerID] && suffix == "/responses" {
 					exact := ""
@@ -495,10 +486,9 @@ func (s *Server) chatgpt(w http.ResponseWriter, r *http.Request) {
 	// body this route read whole and decoded can be compared.
 	cacheBustCause := ""
 	if logicalBody != nil && resp.StatusCode < 400 {
-		cacheBustCause = s.observeCachedPrefix(adapter, meta, logicalBody, logicalSent, acceptance{
-			rawRetry: rawRetried, epochCompacted: comp != nil && comp.epochCompacted && !rawRetried,
-			sent: sentSeq, session: evidence.SessionID, requestID: requestID,
-		})
+		cacheBustCause = s.observeCachedPrefix(adapter, meta, logicalBody, logicalSent, buildAcceptance(
+			rawRetried, false, false, comp, sentSeq, evidence.SessionID, requestID,
+		))
 	}
 	s.recordChatGPT(rc, r, requestID, traceID, suffix, start, resp.StatusCode, errCode, reqCapture, reqHash.Sum(nil), transformedChatGPTHash(reqHash.Sum(nil), transform.Body), requestHashComplete, respCapture, respBytes, stream, transform.OptimizerIDs, comp, compressEligible, transform.Body, cacheBustCause, nil, evidence)
 
