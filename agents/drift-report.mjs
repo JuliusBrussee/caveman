@@ -10,7 +10,7 @@
 // Requires the `gh` CLI authenticated (GH_TOKEN) with `issues: write`.
 
 import { readFileSync, statSync } from "node:fs";
-import { cmpVersion } from "./version.mjs";
+import { classifyVersionDrift, cmpVersion } from "./version.mjs";
 import { spawnSync } from "node:child_process";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -63,24 +63,42 @@ for (const profile of registry.agents) {
 }
 if (profiles.size === 0 || profiles.size > MAX_RESULTS) invalid(`trusted registry profile count must be between 1 and ${MAX_RESULTS}`);
 
-const args = process.argv.slice(2);
-if (args.length !== 4 || args[0] !== "--input" || !args[1] || args[2] !== "--expected-id" || !args[3]) {
-  process.stderr.write("usage: node agents/drift-report.mjs --input <probe.json> --expected-id <profile-id>\n");
+const SEVERITY_RANK = { prerelease: 1, patch: 1, minor: 2, major: 3 };
+const rawArgs = process.argv.slice(2);
+let inputPath = "";
+let expectedId = "";
+let minSeverity = (process.env.CAVEMAN_DRIFT_MIN_SEVERITY || "patch").toLowerCase();
+for (let i = 0; i < rawArgs.length; i += 2) {
+  const flag = rawArgs[i];
+  const value = rawArgs[i + 1];
+  if (!value) {
+    process.stderr.write("usage: node agents/drift-report.mjs --input <probe.json> --expected-id <profile-id> [--min-severity <patch|minor|major>]\n");
+    process.exit(2);
+  }
+  if (flag === "--input" && !inputPath) inputPath = value;
+  else if (flag === "--expected-id" && !expectedId) expectedId = value;
+  else if (flag === "--min-severity") minSeverity = value.toLowerCase();
+  else {
+    process.stderr.write("usage: node agents/drift-report.mjs --input <probe.json> --expected-id <profile-id> [--min-severity <patch|minor|major>]\n");
+    process.exit(2);
+  }
+}
+if (!inputPath || !expectedId || !Object.hasOwn(SEVERITY_RANK, minSeverity)) {
+  process.stderr.write("usage: node agents/drift-report.mjs --input <probe.json> --expected-id <profile-id> [--min-severity <patch|minor|major>]\n");
   process.exit(2);
 }
-const expectedId = args[3];
 if (!profiles.has(expectedId)) invalid(`--expected-id must name a known profile (got ${JSON.stringify(expectedId)})`);
-if (basename(args[1]) !== `${expectedId}.json`) {
+if (basename(inputPath) !== `${expectedId}.json`) {
   invalid(`input basename must exactly match expected profile id (${expectedId}.json)`);
 }
 
 let parsed;
 try {
-  const stat = statSync(args[1]);
+  const stat = statSync(inputPath);
   if (!stat.isFile() || stat.size <= 0 || stat.size > MAX_PROBE_BYTES) {
     invalid(`input must be a non-empty regular file no larger than ${MAX_PROBE_BYTES} bytes`);
   }
-  parsed = JSON.parse(readFileSync(args[1], "utf8"));
+  parsed = JSON.parse(readFileSync(inputPath, "utf8"));
 } catch (error) {
   invalid(`cannot read probe json: ${error.message}`);
 }
@@ -151,7 +169,18 @@ if (!expectedResult || expectedResult.status === "not-installed") {
 
 // No issue-write-capable subprocess runs before every byte of the downloaded artifact
 // has passed the closed validation above.
-const drifted = expectedResult.status === "drift" || expectedResult.status === "broken" ? [expectedResult] : [];
+let drifted = expectedResult.status === "drift" || expectedResult.status === "broken" ? [expectedResult] : [];
+// Broken probes are never suppressed; clean drift below --min-severity is logged
+// and skipped so routine patch bumps on passing binaries do not flood issues.
+if (drifted.length === 1 && drifted[0].status === "drift") {
+  const severity = classifyVersionDrift(drifted[0].tested, drifted[0].observed);
+  if (Object.hasOwn(SEVERITY_RANK, severity) && SEVERITY_RANK[severity] < SEVERITY_RANK[minSeverity]) {
+    process.stdout.write(
+      `drift-report: ${drifted[0].id} ${severity} drift (${drifted[0].tested} -> ${drifted[0].observed}) below min-severity ${minSeverity}; skipping issue\n`,
+    );
+    process.exit(0);
+  }
+}
 if (drifted.length === 0) {
   process.stdout.write("drift-report: no drift observed\n");
   process.exit(0);

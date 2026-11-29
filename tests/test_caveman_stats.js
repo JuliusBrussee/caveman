@@ -1293,5 +1293,41 @@ test('stats fallback message names the script path that actually exists', (tmp) 
     `fallback suggests a path that does not exist: ${suggested[1].trim()}`);
 });
 
+// #1566: huge transcripts filled with tool_result/user lines must stream without
+// JSON.parsing non-assistant lines, and an expired budgetMs aborts cleanly.
+test('parseSession fast-path skips large non-assistant lines and honors budgetMs (#1566)', (tmp) => {
+  const { parseSession } = require(path.join(ROOT, 'src', 'hooks', 'caveman-stats.js'));
+  const bigTranscript = path.join(tmp, 'big-session.jsonl');
+  const hugePayload = 'x'.repeat(200 * 1024);
+  const lines = [];
+  for (let i = 0; i < 40; i++) {
+    lines.push(JSON.stringify({ type: 'user', message: { role: 'user', content: hugePayload } }));
+  }
+  lines.push(JSON.stringify({
+    type: 'assistant',
+    requestId: 'req_1',
+    timestamp: '2026-04-01T00:00:00Z',
+    message: {
+      id: 'msg_1',
+      model: 'claude-sonnet-4-6',
+      usage: { output_tokens: 420, cache_read_input_tokens: 1500 },
+    },
+  }));
+  fs.writeFileSync(bigTranscript, lines.join('\n') + '\n', 'utf8');
+
+  const t0 = Date.now();
+  const parsed = parseSession(bigTranscript);
+  const elapsed = Date.now() - t0;
+  assert.strictEqual(parsed.timedOut, false);
+  assert.strictEqual(parsed.turns, 1);
+  assert.strictEqual(parsed.outputTokens, 420);
+  assert.strictEqual(parsed.cacheReadTokens, 1500);
+  assert.strictEqual(parsed.model, 'claude-sonnet-4-6');
+  assert.ok(elapsed < 2000, `expected fast parse on ~8MB transcript, took ${elapsed}ms`);
+
+  const aborted = parseSession(bigTranscript, { budgetMs: 0 });
+  assert.strictEqual(aborted.timedOut, true);
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

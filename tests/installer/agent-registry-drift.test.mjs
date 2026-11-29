@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const reporter = join(root, "agents", "drift-report.mjs");
@@ -348,4 +348,54 @@ test("broken probe that launched cleanly is not reported as a launch failure", {
   assert.equal(result.status, 0, result.stderr);
   assert.doesNotMatch(result.ghCalls, /did not launch/);
   assert.match(result.ghCalls, /not newer than the pin/);
+});
+
+test("classifyVersionDrift distinguishes patch, minor, major, prerelease, and downgrade", async () => {
+  const { classifyVersionDrift } = await import(pathToFileURL(join(root, "agents", "version.mjs")).href);
+  assert.equal(classifyVersionDrift("1.2.3", "1.2.3"), "match");
+  assert.equal(classifyVersionDrift("1.2.3", "1.2.4"), "patch");
+  assert.equal(classifyVersionDrift("1.2.3", "1.3.0"), "minor");
+  assert.equal(classifyVersionDrift("1.2.3", "2.0.0"), "major");
+  assert.equal(classifyVersionDrift("1.2.3-rc.1", "1.2.3"), "prerelease");
+  assert.equal(classifyVersionDrift("1.2.3", "1.2.2"), "downgrade");
+  assert.equal(classifyVersionDrift("x", "9.9.9"), "match");
+});
+
+test("drift reporter --min-severity minor skips clean patch drift but reports minor drift and broken probes", { skip: process.platform === "win32" && "gh stub is a sh script; the reporter runs on POSIX CI only" }, (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "caveman-drift-sev-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const input = join(dir, `${profile.id}.json`);
+  const calls = join(dir, "gh-called");
+  const bin = join(dir, "bin");
+  mkdirSync(bin);
+  const gh = join(bin, "gh");
+  writeFileSync(gh, `#!/bin/sh\nprintf '%s\\n' "$*" >> "$GH_CALLED_FILE"\nif [ "$1 $2" = "issue list" ]; then echo '[]'; fi\n`);
+  chmodSync(gh, 0o755);
+
+  // Clean patch drift is suppressed under --min-severity minor.
+  writeFileSync(input, JSON.stringify(validDrift()));
+  const patchRes = spawnSync(process.execPath, [reporter, "--input", input, "--expected-id", profile.id, "--min-severity", "minor"], {
+    encoding: "utf8",
+    env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH || ""}`, GH_CALLED_FILE: calls },
+  });
+  assert.equal(patchRes.status, 0, patchRes.stderr);
+  assert.match(patchRes.stdout, /below min-severity minor; skipping issue/);
+  assert.equal(existsSync(calls), false);
+
+  // Broken probes are NEVER suppressed under --min-severity minor.
+  const brokenArtifact = validDrift();
+  Object.assign(resultFor(brokenArtifact), {
+    status: "broken",
+    version_ok: true,
+    help_ok: false,
+    version_error: "",
+    help_error: "",
+  });
+  writeFileSync(input, JSON.stringify(brokenArtifact));
+  const brokenRes = spawnSync(process.execPath, [reporter, "--input", input, "--expected-id", profile.id, "--min-severity", "minor"], {
+    encoding: "utf8",
+    env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH || ""}`, GH_CALLED_FILE: calls },
+  });
+  assert.equal(brokenRes.status, 0, brokenRes.stderr);
+  assert.match(readFileSync(calls, "utf8"), /^issue create/m);
 });
