@@ -425,6 +425,9 @@ type Server struct {
 	// breakpointPlan selects the cache-breakpoint planner. Only "frontier" enables
 	// it; every other value (including the empty default) is off.
 	breakpointPlan string
+	// epoch manages per-conversation TTL-aware aged tool_result epoch compaction.
+	// Nil when epoch_compact is "off" or unspecified.
+	epoch *epochManager
 	// ledger is the per-session token account the harm tripwire reasons over, and
 	// the freeze registry every lever consults through LeverAllowed. Sessions are
 	// identified by the caller's x-cave-session value; a request without one gets
@@ -570,6 +573,11 @@ type Config struct {
 	// BreakpointPlan enables the cache-breakpoint planner when it is exactly
 	// "frontier", which the config loader defaults to (see breakpointPlanAllowed).
 	BreakpointPlan string
+	// EpochCompact enables aged tool_result epoch compaction when set to
+	// "ttl_aware" or "ttl_only". Empty, "off", and unknown values keep it off.
+	EpochCompact string
+	// EpochClock overrides time.Now for epoch TTL checks (tests only).
+	EpochClock func() time.Time
 	HTTPClient     *http.Client
 	// SessionMarkerKey validates local native-hook correlation markers. Valid
 	// markers are stripped before provider inspection and forwarding.
@@ -690,6 +698,7 @@ func New(cfg Config) *Server {
 		subscriptionCompress: cfg.SubscriptionCompress,
 		toolSchemaStrip:      cfg.ToolSchemaStrip,
 		breakpointPlan:       cfg.BreakpointPlan,
+		epoch:                newEpochManager(cfg.EpochCompact, cfg.EpochClock),
 		ledger:               newSessionLedger(),
 		httpClient:           client,
 		upstreamProxy:        upstreamProxy,

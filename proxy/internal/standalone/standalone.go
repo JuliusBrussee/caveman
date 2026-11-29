@@ -380,6 +380,7 @@ func New(cfg config.Config, sink gateway.TelemetrySink, opts Options) *gateway.S
 		SessionFallback:      opts.SessionFallback,
 		ToolSchemaStrip:      cfg.ToolSchemaStrip,
 		BreakpointPlan:       cfg.BreakpointPlan,
+		EpochCompact:         cfg.EpochCompact,
 		HTTPClient:           client,
 		Logger:               opts.Logger,
 		MetricsToken:         cfg.MetricsToken,
@@ -516,6 +517,20 @@ func (c *engineCompressor) CompressSegmentQuery(segment []byte, query string) ([
 		return segment, 0, 0
 	}
 	return res.Output, res.TokensBefore, res.TokensAfter
+}
+
+// ScoreLinesForEpoch scores lines of an aged tool_result block using the
+// embedded pure-Go trim-2 model so aged epoch compaction retains the highest-
+// signal lines alongside headers, errors, and CCR handles.
+func (c *engineCompressor) ScoreLinesForEpoch(segment []byte, query string) ([]string, []float64, bool) {
+	if c.trimLevel == "off" || len(segment) == 0 || !utf8.Valid(segment) {
+		return nil, nil, false
+	}
+	lines, scores, err := trim2.Score(string(segment), query)
+	if err != nil || len(lines) == 0 || len(lines) != len(scores) {
+		return nil, nil, false
+	}
+	return lines, scores, true
 }
 
 // ToolResultCacheScope scopes PrefixCache entries for tool_result blocks by

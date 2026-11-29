@@ -235,7 +235,7 @@ func TestLiveZoneDuplicateReadCollapsingPreservesPrefixAndRecovers(t *testing.T)
 	})
 	oaMeta := providers.RequestMetadata{Provider: "openai", Endpoint: "/v1/responses", Model: "gpt-5.4"}
 	oaTransform := providers.TransformResult{Body: oaBody}
-	oaComp := srv.rewriteRequest(oaAdapter, oaBody, oaMeta, &oaTransform, "req-oa-dup", nil, true)
+	oaComp := srv.rewriteRequest(oaAdapter, oaBody, oaMeta, &oaTransform, "req-oa-dup", nil, true, "")
 	if oaComp == nil || !strings.Contains(string(oaTransform.Body), "duplicate tool output") {
 		t.Fatalf("expected OpenAI Responses duplicate tool output collapse, got comp=%+v body=%s", oaComp, string(oaTransform.Body))
 	}
