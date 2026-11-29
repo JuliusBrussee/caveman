@@ -39,3 +39,22 @@ export function cmpVersion(a, b) {
   }
   return 0;
 }
+
+// Classify semver drift from a pinned `tested` version to an `observed` version.
+// Used by drift-report.mjs to separate breaking major/minor upgrades from routine
+// patch releases when filtering noise on clean (launchable) probes.
+export function classifyVersionDrift(tested, observed) {
+  if (tested === "x") return "match";
+  const matchRe = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
+  const left = matchRe.exec(tested);
+  const right = matchRe.exec(observed);
+  if (!left || !right) return "invalid";
+  const cmp = cmpVersion(observed, tested);
+  if (Number.isNaN(cmp)) return "invalid";
+  if (cmp === 0) return "match";
+  if (cmp < 0) return "downgrade";
+  if (BigInt(right[1]) > BigInt(left[1])) return "major";
+  if (BigInt(right[2]) > BigInt(left[2])) return "minor";
+  if (BigInt(right[3]) > BigInt(left[3])) return "patch";
+  return "prerelease";
+}

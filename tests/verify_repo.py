@@ -1137,7 +1137,28 @@ def verify_release_metadata() -> None:
             missing.append(f"{directory}/NOTICE (copyright line)")
     ensure(not missing, f"published packages must ship LICENSE and NOTICE: {missing}")
 
-    print(f"SDK {sdk_ts}/{sdk_py}, middleware {mw_ts['version']}/{mw_py['version']}: versions, SDK floors, pins and notices agree")
+    # Root install one-liners in README.md and INSTALL.md must pin the exact
+    # release tag matching plugin.json and @caveman-ai/cli (#1594).
+    plugin_ver = read_json(ROOT / ".claude-plugin/plugin.json")["version"]
+    cli_ver = npm("packages/cli")["version"]
+    ensure(
+        plugin_ver == cli_ver,
+        f".claude-plugin/plugin.json ({plugin_ver}) and packages/cli/package.json ({cli_ver}) versions disagree",
+    )
+    expected_tag = f"v{plugin_ver}"
+    install_url_re = re.compile(
+        r"raw\.githubusercontent\.com/JuliusBrussee/caveman/([^/\s`]+)/install\.(?:sh|ps1)"
+    )
+    for doc_name in ("README.md", "INSTALL.md"):
+        doc_text = (ROOT / doc_name).read_text(encoding="utf-8")
+        refs = sorted(set(install_url_re.findall(doc_text)))
+        ensure(refs, f"{doc_name}: expected pinned install.sh/install.ps1 raw GitHub URLs")
+        ensure(
+            refs == [expected_tag],
+            f"{doc_name}: install one-liner refs {refs} must all match release tag {expected_tag}",
+        )
+
+    print(f"SDK {sdk_ts}/{sdk_py}, middleware {mw_ts['version']}/{mw_py['version']}, CLI/plugin {plugin_ver}: versions, SDK floors, pins and notices agree")
 
 
 def verify_untrusted_git_invocations() -> None:
