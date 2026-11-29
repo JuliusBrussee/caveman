@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       '@caveman-ai/cli':
-        specifier: ^4.0.0
-        version: 4.0.0
+        specifier: ^5.0.0
+        version: 5.0.0
 
   browse: {}
 
@@ -315,8 +315,8 @@ packages:
     resolution: {integrity: sha512-Nq8OhGWiZIZGV6hLHoyAKLLcJihP/xFeBMGJoUrxTX2psI8dCifzLhZISFb+VWS3wFMRDmCGw5R+dOySCqPLhw==}
     engines: {node: '>=6.9.0'}
 
-  '@caveman-ai/cli@4.0.0':
-    resolution: {integrity: sha512-RSTBpVKuGhj+Hys453ZaQXBIlX+vtkyzlWfSa/8fZ08otPx6T7bqNENn54Ep7pJANUTHxVtuDN4E5Ynxuc0reg==}
+  '@caveman-ai/cli@5.0.0':
+    resolution: {integrity: sha512-iAnLrwJlPwpuQUI1faBdSFmVp0Jxl3DUVqMeR6oTyi+Ps/NO8uP7nHeqJraogrpXFiubyGxgNfxAfBfHiUNhgQ==}
     engines: {node: '>=22.13'}
     hasBin: true
 
@@ -680,6 +680,9 @@ packages:
   '@smithy/core@3.33.3':
     resolution: {integrity: sha512-CsOeKq/9kA3y6VJHt+/+VTCtBaxJ4OTFpgrjIUhPpDIKxBci1k2bJaQASF2h/ELWrulGp+t97DZ0mevfAD8idg==}
     engines: {node: '>=18.0.0'}
+    deprecated: |-
+      Deprecated due to a bug in custom logger data redaction. Upgrade to the latest version. If you used a custom logger with this
+        version, review your logs and rotate any credentials or other secrets. See https://github.com/aws/aws-sdk-js-v3/issues/8393.
 
   '@smithy/credential-provider-imds@4.4.16':
     resolution: {integrity: sha512-QfuLWAkLzptffFW980AFeHZFdqds2B64rpEd3uJ6lgs3xVn9QegGMUgUcj+4d7dRrAsya3r58ZKpku97WcFb4w==}
@@ -2203,7 +2206,7 @@ snapshots:
 
   '@babel/runtime@7.29.7': {}
 
-  '@caveman-ai/cli@4.0.0': {}
+  '@caveman-ai/cli@5.0.0': {}
 
   '@cfworker/json-schema@4.1.1': {}
 
