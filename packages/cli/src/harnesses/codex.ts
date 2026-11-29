@@ -37,12 +37,22 @@ export function codexHooksPath(env: NodeJS.ProcessEnv = process.env): string {
 }
 
 // Lightweight structural check for Codex config.toml without external deps.
+// Tracks multiline array brackets (e.g. `args = [\n  "mcp",\n]`).
 export function validateCodexConfigText(text: string): HarnessConfigValidation {
   const errors: string[] = [];
   const lines = text.split(/\r?\n/);
+  let arrayDepth = 0;
   for (let idx = 0; idx < lines.length; idx++) {
     const trimmed = lines[idx]!.trim();
     if (!trimmed || trimmed.startsWith("#")) continue;
+    if (arrayDepth > 0) {
+      arrayDepth += countBracketDelta(trimmed);
+      if (arrayDepth < 0) {
+        errors.push(`line ${idx + 1}: unexpected closing ']' in TOML array`);
+        arrayDepth = 0;
+      }
+      continue;
+    }
     if (trimmed.startsWith("[")) {
       const noComment = trimmed.replace(/\s+#.*$/, "");
       const validHeader = (noComment.startsWith("[[") && noComment.endsWith("]]"))
@@ -52,11 +62,40 @@ export function validateCodexConfigText(text: string): HarnessConfigValidation {
       }
       continue;
     }
-    if (!trimmed.includes("=")) {
+    const eq = trimmed.indexOf("=");
+    if (eq < 0) {
       errors.push(`line ${idx + 1}: expected key = value or [table] in TOML`);
+      continue;
+    }
+    arrayDepth += countBracketDelta(trimmed.slice(eq + 1));
+    if (arrayDepth < 0) {
+      errors.push(`line ${idx + 1}: unexpected closing ']' in TOML value`);
+      arrayDepth = 0;
     }
   }
+  if (arrayDepth > 0) errors.push("unclosed '[' in TOML array");
   return { ok: errors.length === 0, errors };
+}
+
+function countBracketDelta(line: string): number {
+  let delta = 0;
+  let quote: string | null = null;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i]!;
+    if (quote) {
+      if (ch === "\\" && quote === '"') i++;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "#") break;
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      continue;
+    }
+    if (ch === "[") delta++;
+    else if (ch === "]") delta--;
+  }
+  return delta;
 }
 
 export const codexAdapter: HarnessAdapter = {

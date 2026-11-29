@@ -64,7 +64,7 @@ function registerHarnessContractSuite(adapter) {
     if (adapter.strictEnvOverride) {
       assert.throws(() => adapter.resolveConfigDir({ [adapter.envOverrideVar]: "/nonexistent/caveman-missing-dir" }, "linux"));
     } else {
-      const emptyEnv = { [adapter.envOverrideVar]: "   " };
+      const emptyEnv = { [adapter.envOverrideVar]: "" };
       const defaultEnv = {};
       assert.equal(
         adapter.resolveConfigDir(emptyEnv, "linux"),

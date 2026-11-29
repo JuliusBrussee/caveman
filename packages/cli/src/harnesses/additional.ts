@@ -82,9 +82,12 @@ function kiloConfigInDirectory(directory: string, source: KiloConfigLocation["so
 }
 
 export function kiloConfigDir(env: NodeJS.ProcessEnv = process.env): string {
-  const configuredDirectory = env.KILO_CONFIG_DIR?.trim();
+  const configuredDirectory = env.KILO_CONFIG_DIR;
   if (configuredDirectory) {
-    return kiloPathFromEnv(env.KILO_CONFIG_DIR!, "KILO_CONFIG_DIR");
+    if (/[\0\r\n]/.test(configuredDirectory)) throw new Error("KILO_CONFIG_DIR contains an invalid path character");
+    if (configuredDirectory.trim()) {
+      return kiloPathFromEnv(configuredDirectory, "KILO_CONFIG_DIR");
+    }
   }
   const configuredRoot = env.XDG_CONFIG_HOME || join(homedir(), ".config");
   const cleanedRoot = configuredRoot.replace(/[\r\n]+/g, "");
@@ -95,13 +98,19 @@ export function kiloConfigDir(env: NodeJS.ProcessEnv = process.env): string {
 
 export function kiloConfigLocation(env: NodeJS.ProcessEnv = process.env): KiloConfigLocation {
   const configuredDirectory = env.KILO_CONFIG_DIR;
-  if (configuredDirectory && configuredDirectory.trim()) {
-    return kiloConfigInDirectory(kiloPathFromEnv(configuredDirectory, "KILO_CONFIG_DIR"), "KILO_CONFIG_DIR");
+  if (configuredDirectory) {
+    if (/[\0\r\n]/.test(configuredDirectory)) throw new Error("KILO_CONFIG_DIR contains an invalid path character");
+    if (configuredDirectory.trim()) {
+      return kiloConfigInDirectory(kiloPathFromEnv(configuredDirectory, "KILO_CONFIG_DIR"), "KILO_CONFIG_DIR");
+    }
   }
   const explicit = env.KILO_CONFIG;
-  if (explicit && explicit.trim()) {
-    const path = kiloPathFromEnv(explicit, "KILO_CONFIG");
-    return { path, jsonc: extname(path).toLowerCase() === ".jsonc", source: "KILO_CONFIG" };
+  if (explicit) {
+    if (/[\0\r\n]/.test(explicit)) throw new Error("KILO_CONFIG contains an invalid path character");
+    if (explicit.trim()) {
+      const path = kiloPathFromEnv(explicit, "KILO_CONFIG");
+      return { path, jsonc: extname(path).toLowerCase() === ".jsonc", source: "KILO_CONFIG" };
+    }
   }
   return kiloConfigInDirectory(kiloConfigDir(env), "XDG_CONFIG_HOME");
 }
@@ -126,12 +135,12 @@ export const kiloAdapter: HarnessAdapter = {
 
 export function openClawStateDir(env: NodeJS.ProcessEnv = process.env): string {
   const configured = env.OPENCLAW_STATE_DIR?.trim();
-  return configured ? resolve(expandHomeTilde(configured)) : join(homedir(), ".openclaw");
+  return configured ? expandHomeTilde(configured) : join(homedir(), ".openclaw");
 }
 
 export function openClawConfigPath(env: NodeJS.ProcessEnv = process.env): string {
   const configured = env.OPENCLAW_CONFIG_PATH?.trim();
-  return configured ? resolve(expandHomeTilde(configured)) : join(openClawStateDir(env), "openclaw.json");
+  return configured ? expandHomeTilde(configured) : join(openClawStateDir(env), "openclaw.json");
 }
 
 export const openclawAdapter: HarnessAdapter = {

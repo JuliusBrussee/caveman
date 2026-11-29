@@ -5,14 +5,13 @@ import { parseJsoncObject } from "./shared.js";
 import type { HarnessAdapter, HarnessConfigValidation, HarnessDoctorReport } from "./types.js";
 
 export function claudeConfigDir(env: NodeJS.ProcessEnv = process.env): string {
-  const configured = env.CLAUDE_CONFIG_DIR?.trim();
-  return configured ? resolve(env.CLAUDE_CONFIG_DIR!) : join(homedir(), ".claude");
+  return env.CLAUDE_CONFIG_DIR ? resolve(env.CLAUDE_CONFIG_DIR) : join(homedir(), ".claude");
 }
 
 export function claudeGlobalConfigPath(env: NodeJS.ProcessEnv = process.env): string {
   // Claude keeps its default global/MCP config beside ~/.claude, but moves
   // that file inside a nonempty CLAUDE_CONFIG_DIR override.
-  return env.CLAUDE_CONFIG_DIR?.trim() ? join(claudeConfigDir(env), ".claude.json") : join(homedir(), ".claude.json");
+  return env.CLAUDE_CONFIG_DIR ? join(claudeConfigDir(env), ".claude.json") : join(homedir(), ".claude.json");
 }
 
 export function claudeSettingsPath(env: NodeJS.ProcessEnv = process.env): string {
