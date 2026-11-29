@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const reporter = join(root, "agents", "drift-report.mjs");
@@ -351,7 +351,7 @@ test("broken probe that launched cleanly is not reported as a launch failure", {
 });
 
 test("classifyVersionDrift distinguishes patch, minor, major, prerelease, and downgrade", async () => {
-  const { classifyVersionDrift } = await import(join(root, "agents", "version.mjs"));
+  const { classifyVersionDrift } = await import(pathToFileURL(join(root, "agents", "version.mjs")).href);
   assert.equal(classifyVersionDrift("1.2.3", "1.2.3"), "match");
   assert.equal(classifyVersionDrift("1.2.3", "1.2.4"), "patch");
   assert.equal(classifyVersionDrift("1.2.3", "1.3.0"), "minor");
