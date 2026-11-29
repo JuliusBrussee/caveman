@@ -10,24 +10,24 @@ import (
 	"sync"
 )
 
-// model.bin holds the gradient-boosted trees trained with LightGBM.
+// model.bin holds the embedded gradient-boosted tree ensemble.
 // KEEP v1 layout, little endian: "KEEP", version uint32 (1), features, trees,
 // nodes, leaves (uint32 each); then each feature name as uint16 length + bytes;
 // tree roots []int32; node feature []int32, threshold []float64, left []int32,
 // right []int32; leaf values []float64.
 // KEEP v2 layout (2-stage contextual stacking): "KEEP", version uint32 (2),
 // stage1Bytes uint32, stage2Bytes uint32, followed by the KEEP v1 stage-1
-// forest (111 base features) and KEEP v1 stage-2 forest (129 features).
+// forest and KEEP v1 stage-2 forest.
 // A child or root below zero is the leaf ^index. A node sends a row left when
-// float64(row[feature]) <= threshold, as LightGBM does with no missing values.
+// float64(row[feature]) <= threshold (inputs carry no missing values).
 //
 //go:embed model.bin
 var modelBytes []byte
 
 // Forest is a loaded gradient-boosted tree ensemble. When stage2 is non-nil
-// (KEEP v2), ScoreWith runs stage1 on the 111 base features, computes 18
+// (KEEP v2), ScoreWith runs stage1 on the base features, computes
 // sequence-aware contextual features across all lines, and refines every line
-// through stage2 (129 features).
+// through stage2.
 type Forest struct {
 	roots  []int32
 	nodes  []node

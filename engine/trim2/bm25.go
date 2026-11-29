@@ -14,7 +14,7 @@ const (
 )
 
 // bm25 scores each doc against the query. The scores are unnormalized and
-// comparable only within the slice. The model was trained on exactly this
+// comparable only within the slice. The embedded model expects this exact
 // implementation, so its tokenization, stopwords and term order are fixed.
 func bm25(query string, docs []string) []float64 {
 	queryTerms := bm25TermFreq(query)
