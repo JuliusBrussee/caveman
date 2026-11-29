@@ -3,6 +3,10 @@
 How the public Caveman repository works, from install to runtime. Hosted-service
 internals are out of scope. Why it is built this way: [WHY.md](./WHY.md).
 
+New in 5.0: [Caveman 5: a small model decides what your agent reads](./blog/caveman-5.md),
+the [trim-2 model](./technical/trim-2.md), and
+[compress mode's savings layers](./technical/proxy-and-providers.md#compress-mode-in-50).
+
 ## Start here
 
 - [Product model](./technical/product-model.md): what each Caveman layer does
@@ -23,10 +27,13 @@ internals are out of scope. Why it is built this way: [WHY.md](./WHY.md).
   fields, injection tiers, and the profile compiler
 - [Compression Engine](./technical/engine.md): detection, compressors, safety
   classes, token counts, and pass-through rules
+- [trim-2](./technical/trim-2.md): the embedded line-selection model, its
+  features, operating points, refusals, and limits
 - [Context recovery](./technical/context-recovery.md): CCR handles, storage,
   retrieval, and retention limits
 - [Local proxy and providers](./technical/proxy-and-providers.md): routes,
-  credentials, reliability, usage parsing, and network boundaries
+  modes, the 5.0 savings profile, epoch compaction, credentials, reliability,
+  usage parsing, and network boundaries
 - [Provider authentication](./technical/provider-authentication.md): which
   credential the proxy forwards, per provider
 - [Deploy the proxy for a team](./technical/deploy.md): shared VPC and cloud
@@ -79,5 +86,7 @@ internals are out of scope. Why it is built this way: [WHY.md](./WHY.md).
 - [Package releases](./PACKAGE_RELEASES.md): tags, publish lanes, signing, and
   release order
 - [Release notes](./releases/)
+- [Blog](./blog/): release write-ups, starting with
+  [Caveman 5](./blog/caveman-5.md)
 
 Package READMEs stay the narrow API references.

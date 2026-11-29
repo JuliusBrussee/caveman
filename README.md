@@ -42,7 +42,7 @@ Every coding agent in one window. Free on the subscriptions and keys you already
 Cited by **[Adobe Research](https://arxiv.org/abs/2606.24083)** · A/B tested by **[JetBrains](https://blog.jetbrains.com/ai/2026/07/speak-to-ai-agents-like-cavemen-tosave-tokens/)** · Remade for Elasticsearch on **[Elasticsearch Labs](https://www.elastic.co/search-labs/blog/elastic-caveman-ai-token-reduction)**<br>
 **#1** on [Hacker News](https://news.ycombinator.com/item?id=47647455) · **#1** on GitHub Trending · *"No way this actually works."* [ThePrimeagen](https://www.youtube.com/watch?v=L29q2LRiMRc)
 
-**[Install](#install) · [Six rocks](#six-rocks-one-install) · [Proof](#proof) · [Say less](#say-less-the-caveman-voice) · [Read less](#read-less-332-fewer-input-tokens) · [Auto](#auto-046x-the-cost-of-opus-at-xhigh-interim) · [Blocks](#blocks-code-mode-script-written-once) · [Commands](#commands) · [Caveman Cloud](#caveman-cloud)**
+**[Install](#install) · [New in 5.0](#new-in-50-read-less-reads-your-question) · [Six rocks](#six-rocks-one-install) · [Proof](#proof) · [Say less](#say-less-the-caveman-voice) · [Read less](#read-less-332-fewer-input-tokens) · [Auto](#auto-046x-the-cost-of-opus-at-xhigh-interim) · [Blocks](#blocks-code-mode-script-written-once) · [Commands](#commands) · [Caveman Cloud](#caveman-cloud)**
 
 </div>
 
@@ -93,18 +93,18 @@ After that, plain `claude` stays caveman'd. So do Codex, Gemini CLI, OpenCode, a
 
 ## Six rocks, one install
 
-New in 4.0: caveman is six parts. All on after install. Each has its own switch.
+Caveman is six parts. All on after install. Each has its own switch. New in 5.0: Read less reads your question, and runs every cache-safe saving by default.
 
 | Rock | What it does | Measured |
 |---|---|---|
 | **[Say less](#say-less-the-caveman-voice)** | Agent answers short. Code stays exact | 3% shorter than "Answer concisely." (ultracave 35%), n=10 |
-| **[Read less](#read-less-332-fewer-input-tokens)** | Logs, JSON, CSV, test output shrink before the model reads them | **33.2%** fewer input tokens per session (6 synthetic large-tool-output tasks, 18 pairs, Aug 2026 engine) |
+| **[Read less](#read-less-332-fewer-input-tokens)** | Logs, JSON, CSV, test output shrink before the model reads them. New in 5.0: a small model keeps only the lines your ask needs, and old tool output folds when the cache math pays | **33.2%** fewer input tokens per session (6 synthetic large-tool-output tasks, 18 pairs, Aug 2026 engine) |
 | **[Auto](#auto-046x-the-cost-of-opus-at-xhigh-interim)** · new | Picks the model and the effort for each ask | 0.46× the cost of Opus at xhigh in an interim run (85 tasks); quality gap unresolved |
 | **[Blocks](#blocks-code-mode-script-written-once)** · new | Code mode: agent keeps the scripts it writes and runs them again | **397 → 76** tokens for one test run |
 | **[Waste fixes](#smaller-rocks)** | Finds where your tokens go and fixes it. New: keeps the prompt cache warm while you pause | Not measured yet |
 | **[Browse](#smaller-rocks)** | Web pages come back compressed | 14.9% smaller full page than Playwright; 121 vs 15,704 tokens with a query, on one 200-row table |
 
-`caveman status` shows what is on. `caveman off browse` turns one off. Only Auto needs an account, and it is free. [4.0.0 release notes](https://github.com/JuliusBrussee/caveman/releases/tag/v4.0.0)
+`caveman status` shows what is on. `caveman off browse` turns one off. Only Auto needs an account, and it is free. [5.0.0 release notes](https://github.com/JuliusBrussee/caveman/releases/tag/v5.0.0) · [What's new in 5.0](./docs/blog/caveman-5.md)
 
 ## Proof
 
@@ -212,7 +212,23 @@ Install broke? Open your agent in this repo and say *"Read INSTALL.md, install c
 | HTML | 21,670 → 21,670 | none yet | 140,687 → 154,641 | 9.9% worse |
 | **All six** | 130,611 → 22,994 | 82.4% | **885,793 → 591,673** | **33.2%** |
 
-*The file* is each test file through today's compressor alone. *The session* is the whole agent run, which also carries the system prompt and tools, so it moves less. Honest part: the session run is from August 2026 on an older engine, HTML has no compressor yet so it lost, and each test file hides one record in 61 to 72 KB of noise. Yours will vary. Headroom on the same suite: 15 of 18 right, 6.7% fewer tokens (interval crosses zero; harness not public). [Method](./docs/WRAP-BENCHMARK.md#per-file-compression)
+*The file* is each test file through the October 2026 compressor alone. *The session* is the whole agent run, which also carries the system prompt and tools, so it moves less. Honest part: the session run is from August 2026 on an older engine, HTML had no path for this dashboard in either run so it lost (a data-page path landed in November, not measured here yet), and each test file hides one record in 61 to 72 KB of noise. Yours will vary. Headroom on the same suite: 15 of 18 right, 6.7% fewer tokens (interval crosses zero; harness not public). [Method](./docs/WRAP-BENCHMARK.md#per-file-compression)
+
+### New in 5.0: Read less reads your question
+
+Old rocks read format: they fold what repeats. 5.0 adds rocks that read your ask and your whole history. All on by default, all priced against your prompt cache.
+
+| New in 5.0 | What it does |
+|---|---|
+| **[trim-2](./docs/technical/trim-2.md)** | A 3.6 MB model inside caveman reads your ask and keeps only the lines of each tool result that answer it. Same bytes, same order, one marker where lines go. Code and diffs get the careful cut so edits still land; logs and search get the hard cut. Say "continue" and it keeps everything |
+| **Old output folds** | Agents resend every old tool result on every turn. Old ones shrink to their header, errors, and best lines, only when the cache math says rewriting costs less than resending |
+| **Repeats fold** | Lines the agent already has, word for word, from an earlier tool result become one reference line |
+| **Tool list shrinks** | Tool descriptions shortened, one stable order, MCP tools loaded only when needed |
+| **Provider tricks** | Claude on API keys: tools and system prompt cached for an hour, old thinking cleared. Claude and GPT: less effort on "continue" turns. Gemini: low thinking on plain tool-loop turns |
+
+Old rocks now work on Bedrock too; trim-2 not there or on Vertex yet. OpenAI's Responses API over WebSocket gets old rocks and trim-2. Caveman runs the old rocks next to trim-2 and sends the smaller cut. Every cut is stored on your disk first. Turn one off in `~/.caveman/caveman.yaml`: `trim_level: off`, `epoch_compact: off`, or `savings_profile: standard` for the tool-list and provider tricks. [Every layer and its switch](./docs/technical/proxy-and-providers.md#compress-mode-in-50)
+
+<sub>Not measured yet: no session run on 5.0, and on our one test log the old log rock still wins, 169 tokens to 296 (local o200k count, `inferred`). [How trim-2 works](./docs/technical/trim-2.md) · [Launch post](./docs/blog/caveman-5.md)</sub>
 
 Every original stays on your disk. The agent can pull it back any time.
 

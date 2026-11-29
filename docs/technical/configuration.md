@@ -89,9 +89,12 @@ label: local
 mode: record
 listen: 127.0.0.1:8787
 optimizers: {}
-subscription_compress: false
-toolschema_strip: false
+subscription_compress: ""   # live_zone; off turns it off
+toolschema_strip: ""        # shrink under savings_profile max, off otherwise
 breakpoint_plan: frontier
+savings_profile: ""         # max in compress mode, standard otherwise
+trim_level: ""              # smart_max under max, balanced under standard
+epoch_compact: ttl_aware
 providers: {}
 compat: {}
 upstream_proxy: env
@@ -106,9 +109,12 @@ ca_bundle: ""
 | `mode` | Proxy operating mode |
 | `listen` | Listen address. Loopback by default; a non-loopback address requires `CAVEMAN_AUTH_TOKEN` |
 | `optimizers` | Optimizer overrides; provider-cache optimizers default on in optimization modes and accept explicit `false` |
-| `subscription_compress` | Allow eligible subscription traffic compression |
-| `toolschema_strip` | Allow configured tool-schema annotation stripping |
+| `subscription_compress` | Subscription and OAuth traffic compression: empty or `live_zone` allows it, `off` turns it off; unknown values mean `off` |
+| `toolschema_strip` | Tool-catalog rewrite: `annotations` (strip documentation-only schema keywords), `shrink` (also condense descriptions), or `off`. Empty means `shrink` under `savings_profile: max` and `off` otherwise; unknown values mean `off`. Also `CAVEMAN_TOOLSCHEMA_STRIP` |
 | `breakpoint_plan` | Cache breakpoint plan; defaults to `frontier`, with `off` as explicit off-switch |
+| `savings_profile` | `max` or `standard`. Empty means `max` in `compress` mode and `standard` in every other mode; unknown values mean `standard`. See [Compress mode in 5.0](proxy-and-providers.md#compress-mode-in-50) |
+| `trim_level` | [trim-2](trim-2.md) operating point on tool results: `off`, `conservative`, `balanced`, `smart_max`, `aggressive`, `max`. Empty follows the profile; unknown values mean `off` |
+| `epoch_compact` | Aged tool-result compaction: `ttl_aware` (default), `ttl_only`, `off`. Unknown values mean `off` |
 | `providers` | Provider endpoint, billing tier and region overrides |
 | `compat` | Named OpenAI-compatible provider mounts |
 | `upstream_proxy` | Outbound proxy for provider traffic: `env` (default, honours `HTTPS_PROXY`), `off`, or a proxy URL |
@@ -131,6 +137,10 @@ These are read by the proxy process itself, not by feature configuration.
 | `CAVEMAN_LISTEN` | Listen address; overrides `listen` |
 | `CAVEMAN_AUTH_TOKEN` | Inbound shared token; generate with `openssl rand -hex 32`. Required for any non-loopback listen address. Minimum 16 characters, no whitespace or control characters. Environment only — an `auth_token:` key in `caveman.yaml` is a startup error, not a token |
 | `CAVEMAN_MODE` | Proxy mode; overrides `mode` |
+| `CAVEMAN_SAVINGS_PROFILE` | Overrides `savings_profile` |
+| `CAVEMAN_TRIM_LEVEL` | Overrides `trim_level` |
+| `CAVEMAN_EPOCH_COMPACT` | Overrides `epoch_compact` |
+| `CAVEMAN_TURN_EFFORT`, `CAVEMAN_CLEAR_THINKING`, `CAVEMAN_SPLIT_CACHE_TTL`, `CAVEMAN_DEFER_MCP_TOOLS`, `CAVEMAN_CANONICAL_TOOLS` | `1` turns on the matching optimizer under any profile. They only turn levers on; to turn one off under `max`, set it to `false` in `optimizers` |
 | `CAVE_UPSTREAM_PROXY` | Outbound proxy; overrides `upstream_proxy` |
 | `CAVE_CA_BUNDLE` | Extra PEM roots; overrides `ca_bundle` |
 | `CAVE_SSRF_ALLOWLIST` | Exact private or loopback upstream hosts to permit |
