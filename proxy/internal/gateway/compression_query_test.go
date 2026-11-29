@@ -82,6 +82,60 @@ func TestExtractCompressionQueryBoundsWorkWithoutBreakingUTF8(t *testing.T) {
 	}
 }
 
+func TestExtractRichCompressionQueryIncludesToolIntentAndKeepsUserTail(t *testing.T) {
+	t.Parallel()
+	body := `{"messages":[{"role":"user","content":[{"type":"text","text":"why did ledger charge fail"}]},{"role":"assistant","content":[{"type":"text","text":"Inspecting client"},{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"ledger/client.go"}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"huge file contents that must never enter query"}]}]}`
+	userQ, richQ := extractRichCompressionQuery("anthropic", "/v1/messages", []byte(body))
+	if userQ != "why did ledger charge fail" {
+		t.Fatalf("userQuery = %q", userQ)
+	}
+	if !strings.Contains(richQ, "Read file_path=ledger/client.go") {
+		t.Fatalf("richQuery missing tool_use intent: %q", richQ)
+	}
+	if !strings.HasSuffix(richQ, "why did ledger charge fail") {
+		t.Fatalf("richQuery should keep latest user query at tail: %q", richQ)
+	}
+	if strings.Contains(richQ, "huge file contents") {
+		t.Fatalf("richQuery leaked tool_result content: %q", richQ)
+	}
+}
+
+func TestExtractRichCompressionQueryPreservesLongUserTailAndCompatAndCodex(t *testing.T) {
+	t.Parallel()
+
+	// 1. Long user message (>16 KiB) with assistant tool_use must preserve the final instruction.
+	finalInstr := "Review the entire file line by line"
+	longUser := strings.Repeat("context sentence. ", 1100) + finalInstr
+	longBody := `{"messages":[{"role":"user","content":` + quoteJSON(longUser) + `},{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"ledger/client.go"}}]}]}`
+	uLong, rLong := extractRichCompressionQuery("anthropic", "/v1/messages", []byte(longBody))
+	if !strings.HasSuffix(uLong, finalInstr) || !strings.HasSuffix(rLong, finalInstr) {
+		t.Fatalf("final user instruction lost under cap: userTail=%q richTail=%q", uLong[max(0, len(uLong)-60):], rLong[max(0, len(rLong)-60):])
+	}
+	if len(rLong) > maxCompressionQueryBytes || !utf8.ValidString(rLong) {
+		t.Fatalf("richQuery violated bounds or UTF-8: len=%d valid=%v", len(rLong), utf8.ValidString(rLong))
+	}
+
+	// 2. Codex Responses custom_tool_call is captured; custom_tool_call_output is excluded.
+	codexBody := `{"input":[{"role":"user","content":[{"type":"input_text","text":"why does README mention port 8787"}]},{"type":"custom_tool_call","call_id":"c1","name":"shell_command","input":"sed -n 1,200p README.md"},{"type":"custom_tool_call_output","call_id":"c1","output":"secret tool stdout never in query"}]}`
+	uCodex, rCodex := extractRichCompressionQuery("openai", "/v1/responses", []byte(codexBody))
+	if uCodex != "why does README mention port 8787" {
+		t.Fatalf("codex userQuery = %q", uCodex)
+	}
+	if !strings.Contains(rCodex, "shell_command") || !strings.Contains(rCodex, "README.md") {
+		t.Fatalf("codex custom_tool_call missing from richQuery: %q", rCodex)
+	}
+	if strings.Contains(rCodex, "secret tool stdout") {
+		t.Fatalf("codex custom_tool_call_output leaked into richQuery: %q", rCodex)
+	}
+
+	// 3. openai_compatible mount serving Anthropic Messages preserves tool_use metadata.
+	compatAnthropic := `{"messages":[{"role":"user","content":[{"type":"text","text":"find ledger timeout"}]},{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"ledger/client.go"}}]}]}`
+	_, rCompat := extractRichCompressionQuery("openai_compatible", "/compat/custom/v1/messages", []byte(compatAnthropic))
+	if !strings.Contains(rCompat, "Read file_path=ledger/client.go") {
+		t.Fatalf("anthropic-dialect compat mount lost tool_use context: %q", rCompat)
+	}
+}
+
 type queryCaptureCompressor struct {
 	stubCompressor
 	compressQueries []string

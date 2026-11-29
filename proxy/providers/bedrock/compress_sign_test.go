@@ -24,10 +24,10 @@ import (
 // reshape Bedrock bodies, signs the wrong payload, or falls back to unsigned
 // fails loudly.
 
-// bedrockVendors spans the model-id allowlist (routing.go defaultModelPrefixes):
-// Anthropic plus several non-Anthropic vendors. Compression must be skipped for all.
-var bedrockVendors = []string{
-	"anthropic.claude-haiku-4-5-20251001-v1:0",
+// bedrockNonAnthropicVendors spans the non-Anthropic vendors on the allowlist.
+// InvokeModel uses vendor-specific proprietary JSON shapes, so compression must
+// stay skipped (byte-safe passthrough) for every non-Anthropic vendor on invoke.
+var bedrockNonAnthropicVendors = []string{
 	"amazon.titan-text-express-v1",
 	"amazon.nova-pro-v1:0",
 	"meta.llama3-70b-instruct-v1:0",
@@ -35,20 +35,25 @@ var bedrockVendors = []string{
 	"cohere.command-r-plus-v1:0",
 }
 
-// TestExtractCompressible_OptsOutForEveryBedrockVendor asserts no Bedrock vendor's body
-// is ever reshaped by compress mode — including a realistic Anthropic-on-Bedrock body,
-// the one case a naive compressor might try to compress.
-func TestExtractCompressible_OptsOutForEveryBedrockVendor(t *testing.T) {
+// TestExtractCompressible_OptsOutForNonAnthropicInvokeVendors asserts non-Anthropic
+// Bedrock vendors on /invoke remain byte-safe passthrough, while Anthropic Claude
+// models on /invoke and Converse endpoints use schema-aware extraction.
+func TestExtractCompressible_OptsOutForNonAnthropicInvokeVendors(t *testing.T) {
 	a := newAdapter(t)
 	body := []byte(`{"anthropic_version":"bedrock-2023-05-31","messages":[{"role":"user","content":"` +
 		strings.Repeat("compress me ", 200) + `"}]}`)
-	for _, model := range bedrockVendors {
+	for _, model := range bedrockNonAnthropicVendors {
 		meta := providers.RequestMetadata{Provider: "bedrock", Model: model, Endpoint: "invoke"}
 		segments, reassemble, ok := a.ExtractCompressible(body, meta)
 		if ok || segments != nil || reassemble != nil {
-			t.Errorf("model %s: ExtractCompressible ok=%v segments=%d reassemble!=nil:%v — Bedrock must never reshape a body (byte-safe passthrough)",
+			t.Errorf("model %s: ExtractCompressible ok=%v segments=%d reassemble!=nil:%v — non-Anthropic invoke vendor must remain byte-safe passthrough",
 				model, ok, len(segments), reassemble != nil)
 		}
+	}
+	claudeMeta := providers.RequestMetadata{Provider: "bedrock", Model: "anthropic.claude-haiku-4-5-20251001-v1:0", Endpoint: "invoke"}
+	segments, reassemble, ok := a.ExtractCompressible(body, claudeMeta)
+	if !ok || len(segments) != 1 || reassemble == nil {
+		t.Errorf("bedrock anthropic invoke should support schema-aware extraction: ok=%v segments=%d", ok, len(segments))
 	}
 }
 

@@ -280,12 +280,12 @@ func runServe(logger *slog.Logger) {
 	case (cfg.Mode == "compress" || cfg.Mode == "pixel") && recovery != nil:
 		// With the logger: a recovery store that cannot be written stops
 		// compression, and that must not be silent (#1149).
-		opts.Compressor = standalone.NewEngineCompressorWithLogger(recovery, logger)
+		opts.Compressor = standalone.NewEngineCompressorWithTrimLevel(recovery, logger, cfg.TrimLevel)
 		// The spend store doubles as the durable replacement cache that keeps a
 		// compressed message byte-identical on every later turn of a conversation.
 		opts.PrefixCache = spend
 	case cfg.ObserveEstimate && cfg.Mode == "record":
-		opts.Compressor = standalone.NewEstimateCompressor()
+		opts.Compressor = standalone.NewEstimateCompressorWithTrimLevel(cfg.TrimLevel)
 		opts.ObserveEstimate = true
 	}
 	var nativeRuntime *nativeruntime.Runtime
@@ -423,7 +423,7 @@ func runServe(logger *slog.Logger) {
 		go checkRecoveryIntegrity(home, recovery, logger)
 	}
 	go func() {
-		logger.Info("caveman proxy listening", "addr", cfg.Listen, "mode", cfg.Mode, "basis", "inferred", "inbound_auth", inboundAuth, "tls", serverTLS != nil)
+		logger.Info("caveman proxy listening", "addr", cfg.Listen, "mode", cfg.Mode, "savings_profile", cfg.SavingsProfile, "trim_level", cfg.TrimLevel, "epoch_compact", cfg.EpochCompact, "basis", "inferred", "inbound_auth", inboundAuth, "tls", serverTLS != nil)
 		if err := srv.Serve(listener); err != nil && err != http.ErrServerClosed {
 			logger.Error("proxy stopped", "error", err)
 			cancel()

@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"os"
+	"sort"
 	"strings"
 
 	"github.com/JuliusBrussee/caveman/proxy/providers"
@@ -202,9 +203,20 @@ func (a Adapter) ExtractStabilizable(body []byte, meta providers.RequestMetadata
 	var candidates []spliceCandidate
 	var blocks []providers.RewritableBlock
 	for i, span := range messageSpans {
+		role := messageRole(body, span)
 		if !live[i] {
-			switch messageRole(body, span) {
+			switch role {
 			case "user", "system":
+			case "assistant":
+				for _, c := range collectAnthropicAgedWriteInputs(body, span) {
+					candidates = append(candidates, c)
+					blocks = append(blocks, providers.RewritableBlock{
+						Content: append([]byte(nil), c.original...),
+						Live:    false,
+						Kind:    c.kind,
+					})
+				}
+				continue
 			default:
 				continue
 			}
@@ -410,4 +422,54 @@ func forcedTOONCandidate(original []byte) bool {
 
 func newCompressionEligible(original []byte) bool {
 	return len(original) >= minCompressBlockBytes || strings.EqualFold(os.Getenv("CAVE_ENGINE_TOON"), "best-of")
+}
+
+const minAgedToolUseInputBytes = 1024
+
+// collectAnthropicAgedWriteInputs collects large frozen assistant Write/Edit
+// tool_use.input payload strings (content / new_string / old_string >= 1024B).
+// These are tagged Live=false, Kind="tool_use_input" so birth compression never
+// touches them and only a triggered aged epoch compaction compacts them after
+// archiving verbatim bytes to CCR.
+func collectAnthropicAgedWriteInputs(body []byte, msg jsonSpan) []spliceCandidate {
+	content, ok := findObjectField(body, msg, "content")
+	if !ok || content.start >= content.end || body[content.start] != '[' {
+		return nil
+	}
+	blocks, ok := arrayElements(body, content)
+	if !ok {
+		return nil
+	}
+	var out []spliceCandidate
+	for _, block := range blocks {
+		if block.start >= block.end || body[block.start] != '{' {
+			continue
+		}
+		if typ, _ := objectStringField(body, block, "type"); typ != "tool_use" {
+			continue
+		}
+		name, _ := objectStringField(body, block, "name")
+		switch strings.ToLower(strings.TrimSpace(name)) {
+		case "write", "edit", "multiedit", "write_file", "edit_file":
+		default:
+			continue
+		}
+		inputSpan, ok := findObjectField(body, block, "input")
+		if !ok || inputSpan.start >= inputSpan.end || body[inputSpan.start] != '{' {
+			continue
+		}
+		for _, key := range []string{"content", "new_string", "old_string"} {
+			valSpan, ok := findObjectField(body, inputSpan, key)
+			if !ok || !isJSONString(body, valSpan) {
+				continue
+			}
+			val, ok := decodeJSONString(body[valSpan.start:valSpan.end])
+			if !ok || len(val) < minAgedToolUseInputBytes {
+				continue
+			}
+			out = append(out, spliceCandidate{jsonSpan: valSpan, original: []byte(val), kind: "tool_use_input"})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].start < out[j].start })
+	return out
 }

@@ -111,6 +111,24 @@ type QueryAwareCompressor interface {
 	CompressSegmentQuery(segment []byte, query string) (out []byte, tokensBefore, tokensAfter int)
 }
 
+// RichQueryAwareCompressor is an optional Compressor capability that receives
+// both the latest human query and an enriched query combining recent assistant
+// tool-call intent (tool names, file paths, search patterns, commands — never
+// tool results) with the human query. The gateway only dispatches this method
+// for tool_result blocks (never ordinary human prompts). Implementations remain
+// pure and deterministic; empty queries fall back to CompressSegment behavior.
+type RichQueryAwareCompressor interface {
+	CompressSegmentRichQuery(segment []byte, userQuery, richQuery string) (out []byte, tokensBefore, tokensAfter int)
+}
+
+// CacheScopeQualifier is an optional Compressor capability that adds a
+// deterministic cache-scope suffix (for example "|trim2:balanced") to the
+// PrefixCache key for eligible tool_result blocks so changing trim_level or
+// turning trim_level off never replays a previous mode's replacements.
+type CacheScopeQualifier interface {
+	ToolResultCacheScope() string
+}
+
 // ToolSchemaStripper is the optional Compressor capability that removes the
 // documentation-only JSON-Schema annotation keywords
 // ($schema/title/examples/deprecated) from inside a serialized tool catalog's
@@ -145,6 +163,12 @@ type Estimator interface {
 // Without it, an Estimator retains historical query-agnostic behavior.
 type QueryAwareEstimator interface {
 	EstimateSegmentQuery(segment []byte, query string) (tokensBefore, tokensAfter int)
+}
+
+// RichQueryAwareEstimator mirrors RichQueryAwareCompressor without storing
+// recovery data.
+type RichQueryAwareEstimator interface {
+	EstimateSegmentRichQuery(segment []byte, userQuery, richQuery string) (tokensBefore, tokensAfter int)
 }
 
 // Retriever is the optional recovery half of Compressor. Standalone uses it to
@@ -401,6 +425,9 @@ type Server struct {
 	// breakpointPlan selects the cache-breakpoint planner. Only "frontier" enables
 	// it; every other value (including the empty default) is off.
 	breakpointPlan string
+	// epoch manages per-conversation TTL-aware aged tool_result epoch compaction.
+	// Nil when epoch_compact is "off" or unspecified.
+	epoch *epochManager
 	// ledger is the per-session token account the harm tripwire reasons over, and
 	// the freeze registry every lever consults through LeverAllowed. Sessions are
 	// identified by the caller's x-cave-session value; a request without one gets
@@ -546,6 +573,11 @@ type Config struct {
 	// BreakpointPlan enables the cache-breakpoint planner when it is exactly
 	// "frontier", which the config loader defaults to (see breakpointPlanAllowed).
 	BreakpointPlan string
+	// EpochCompact enables aged tool_result epoch compaction when set to
+	// "ttl_aware" or "ttl_only". Empty, "off", and unknown values keep it off.
+	EpochCompact string
+	// EpochClock overrides time.Now for epoch TTL checks (tests only).
+	EpochClock func() time.Time
 	HTTPClient     *http.Client
 	// SessionMarkerKey validates local native-hook correlation markers. Valid
 	// markers are stripped before provider inspection and forwarding.
@@ -666,6 +698,7 @@ func New(cfg Config) *Server {
 		subscriptionCompress: cfg.SubscriptionCompress,
 		toolSchemaStrip:      cfg.ToolSchemaStrip,
 		breakpointPlan:       cfg.BreakpointPlan,
+		epoch:                newEpochManager(cfg.EpochCompact, cfg.EpochClock),
 		ledger:               newSessionLedger(),
 		httpClient:           client,
 		upstreamProxy:        upstreamProxy,

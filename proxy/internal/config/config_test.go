@@ -246,6 +246,46 @@ func TestLoad_SubscriptionCompressEnvOverrideAndUnknownFailClosed(t *testing.T) 
 	}
 }
 
+func TestLoad_TrimLevelDefaultsAndFailClosed(t *testing.T) {
+	cfg, err := Load(filepath.Join(t.TempDir(), "absent.yaml"))
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if cfg.TrimLevel != "balanced" {
+		t.Fatalf("default trim_level = %q, want balanced", cfg.TrimLevel)
+	}
+
+	path := filepath.Join(t.TempDir(), "caveman.yaml")
+	if err := os.WriteFile(path, []byte("trim_level: aggressive\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = Load(path)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if cfg.TrimLevel != "aggressive" {
+		t.Fatalf("yaml trim_level = %q, want aggressive", cfg.TrimLevel)
+	}
+
+	t.Setenv("CAVEMAN_TRIM_LEVEL", "conservative")
+	cfg, err = Load(path)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if cfg.TrimLevel != "conservative" {
+		t.Fatalf("env trim_level = %q, want conservative", cfg.TrimLevel)
+	}
+
+	t.Setenv("CAVEMAN_TRIM_LEVEL", "bogus-level")
+	cfg, err = Load(path)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if cfg.TrimLevel != "off" {
+		t.Fatalf("unknown env trim_level = %q, want fail-closed off", cfg.TrimLevel)
+	}
+}
+
 func TestLoad_ParsesProvidersAndOptimizers(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "caveman.yaml")
 	yaml := "mode: active\n" +
@@ -849,4 +889,120 @@ func TestLoad_ProviderBaseURLWithoutForwardHeadersStillLoads(t *testing.T) {
 	if got := cfg.BaseURL("anthropic", ""); got != "https://gateway.example" {
 		t.Fatalf("base_url = %q, want the override", got)
 	}
+}
+
+func TestLoad_EpochCompactDefaultsAndFailClosed(t *testing.T) {
+	t.Run("default ttl_aware", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "caveman.yaml")
+		if err := os.WriteFile(path, []byte("mode: compress\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Load(path)
+		if err != nil {
+			t.Fatalf("load: %v", err)
+		}
+		if cfg.EpochCompact != "ttl_aware" {
+			t.Fatalf("EpochCompact = %q, want ttl_aware", cfg.EpochCompact)
+		}
+	})
+	t.Run("env override ttl_only", func(t *testing.T) {
+		t.Setenv("CAVEMAN_EPOCH_COMPACT", "ttl_only")
+		path := filepath.Join(t.TempDir(), "caveman.yaml")
+		if err := os.WriteFile(path, []byte("mode: compress\nepoch_compact: off\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Load(path)
+		if err != nil {
+			t.Fatalf("load: %v", err)
+		}
+		if cfg.EpochCompact != "ttl_only" {
+			t.Fatalf("EpochCompact = %q, want ttl_only", cfg.EpochCompact)
+		}
+	})
+	t.Run("unknown fails closed to off", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "caveman.yaml")
+		if err := os.WriteFile(path, []byte("mode: compress\nepoch_compact: aggressive_yolo\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Load(path)
+		if err != nil {
+			t.Fatalf("load: %v", err)
+		}
+		if cfg.EpochCompact != "off" {
+			t.Fatalf("EpochCompact = %q, want off", cfg.EpochCompact)
+		}
+	})
+}
+
+func TestLoad_SavingsProfileMaxAndOverrides(t *testing.T) {
+	t.Run("compress mode defaults to max profile with smart_max trim_level", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "caveman.yaml")
+		if err := os.WriteFile(path, []byte("mode: compress\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Load(path)
+		if err != nil {
+			t.Fatalf("load: %v", err)
+		}
+		if cfg.SavingsProfile != "max" || cfg.TrimLevel != "smart_max" || cfg.ToolSchemaStrip != "shrink" {
+			t.Fatalf("got profile=%q trim=%q strip=%q, want max/smart_max/shrink", cfg.SavingsProfile, cfg.TrimLevel, cfg.ToolSchemaStrip)
+		}
+		for _, id := range []string{
+			"canonical-tool-order",
+			"anthropic-defer-mcp-tools",
+			"openai-defer-mcp-tools",
+			"anthropic-clear-thinking",
+			"anthropic-split-cache-ttl",
+			"gemini-turn-thinking",
+			"turn-effort-step",
+		} {
+			if !cfg.Optimizers[id] {
+				t.Errorf("expected optimizer %q enabled by default in compress mode", id)
+			}
+		}
+	})
+	t.Run("explicit standard profile opts down cleanly", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "caveman.yaml")
+		if err := os.WriteFile(path, []byte("mode: compress\nsavings_profile: standard\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Load(path)
+		if err != nil {
+			t.Fatalf("load: %v", err)
+		}
+		if cfg.SavingsProfile != "standard" || cfg.TrimLevel != "balanced" || cfg.ToolSchemaStrip != "off" {
+			t.Fatalf("got profile=%q trim=%q strip=%q, want standard/balanced/off", cfg.SavingsProfile, cfg.TrimLevel, cfg.ToolSchemaStrip)
+		}
+	})
+	t.Run("max profile respects explicit opt-out", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "caveman.yaml")
+		body := "mode: compress\nsavings_profile: max\noptimizers:\n  turn-effort-step: false\n"
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Load(path)
+		if err != nil {
+			t.Fatalf("load: %v", err)
+		}
+		if cfg.SavingsProfile != "max" || cfg.ToolSchemaStrip != "shrink" {
+			t.Fatalf("got profile=%q strip=%q, want max/shrink", cfg.SavingsProfile, cfg.ToolSchemaStrip)
+		}
+		if cfg.Optimizers["turn-effort-step"] {
+			t.Error("explicit optimizers.turn-effort-step: false must not be overwritten by max profile")
+		}
+	})
+	t.Run("unknown fails closed to standard", func(t *testing.T) {
+		t.Setenv("CAVEMAN_SAVINGS_PROFILE", "turbo")
+		path := filepath.Join(t.TempDir(), "caveman.yaml")
+		if err := os.WriteFile(path, []byte("mode: compress\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Load(path)
+		if err != nil {
+			t.Fatalf("load: %v", err)
+		}
+		if cfg.SavingsProfile != "standard" || cfg.TrimLevel != "balanced" {
+			t.Fatalf("got profile=%q trim=%q, want standard/balanced", cfg.SavingsProfile, cfg.TrimLevel)
+		}
+	})
 }

@@ -116,7 +116,8 @@ type Runtime struct {
 	// detect classifies a tool output so afterTool can tell what the elision
 	// engine could do with it. Deterministic, local, no store and no network. A
 	// nil detect means "cannot classify", which masks — see maskWouldDiscardFacts.
-	detect func([]byte) string
+	detect          func([]byte) string
+	inlineTrimLevel string
 	// OnTurnStart, when set, runs on every session.start and prompt.submit,
 	// before the model request they announce (the Cloud link warms its route
 	// path). It must not block.
@@ -1308,6 +1309,15 @@ func (r *Runtime) afterTool(request Request, response Response, allowMask bool) 
 		response.OutputReplacement = replacement
 		if err := r.store.SetObjectLifecycle(id, ccr.Warm); err != nil {
 			return Response{}, err
+		}
+	} else if allowMask {
+		if level := r.effectiveInlineTrimLevel(); level != "" {
+			if trimmed, ok := InlineTrimToolOutput(request.Tool.Output, source, level, response.RecoveryRef); ok {
+				response.OutputReplacement = trimmed
+				if err := r.store.SetObjectLifecycle(id, ccr.Warm); err != nil {
+					return Response{}, err
+				}
+			}
 		}
 	}
 	return response, nil

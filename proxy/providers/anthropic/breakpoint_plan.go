@@ -35,7 +35,68 @@ const breakpointLookbackBlocks = 20
 // cacheControlField is the exact bytes every planned breakpoint inserts. One
 // spelling, so a planned request is byte-identical on every later turn that
 // carries the same content.
-const cacheControlField = `"cache_control":{"type":"ephemeral"}`
+const (
+	cacheControlField        = `"cache_control":{"type":"ephemeral"}`
+	cacheControl1hValue      = `{"type":"ephemeral","ttl":"1h"}`
+	SplitCacheTTLOptimizerID = "anthropic-split-cache-ttl"
+)
+
+// ApplySplitStatic1hTTL upgrades cache_control markers on ONLY the static head
+// (`tools[]` and `system`) from 5m ephemeral to 1h ephemeral (`"ttl":"1h"`),
+// leaving all growing `messages[]` breakpoints at 5m (`1.25x` write). Upgrading
+// messages to 1h (2.0x write) hurts active sessions, whereas paying 1h once on
+// the static system+tools head preserves cache hits across idle gaps and subagents.
+func ApplySplitStatic1hTTL(body []byte) ([]byte, bool) {
+	root, ok := jsonsplice.Root(body)
+	if !ok {
+		return nil, false
+	}
+	var edits []spliceEdit
+	upgradeBlock := func(block jsonsplice.Span) {
+		ccSpan, found := jsonsplice.Field(body, block, "cache_control")
+		if !found || !isJSONObject(body, ccSpan) {
+			return
+		}
+		typ, _ := jsonsplice.StringField(body, ccSpan, "type")
+		if typ != "ephemeral" {
+			return
+		}
+		if _, hasTTL := jsonsplice.Field(body, ccSpan, "ttl"); hasTTL {
+			return // preserve explicit caller TTL
+		}
+		edits = append(edits, spliceEdit{
+			start: ccSpan.Start,
+			end:   ccSpan.End,
+			bytes: []byte(cacheControl1hValue),
+		})
+	}
+	if tools, found := jsonsplice.Field(body, root, "tools"); found && isJSONArray(body, tools) {
+		if elems, valid := jsonsplice.Elements(body, tools); valid {
+			for _, el := range elems {
+				if isJSONObject(body, el) {
+					upgradeBlock(el)
+				}
+			}
+		}
+	}
+	if system, found := jsonsplice.Field(body, root, "system"); found && isJSONArray(body, system) {
+		if elems, valid := jsonsplice.Elements(body, system); valid {
+			for _, el := range elems {
+				if isJSONObject(body, el) {
+					upgradeBlock(el)
+				}
+			}
+		}
+	}
+	if len(edits) == 0 {
+		return nil, false
+	}
+	out, ok := applySpliceEdits(body, edits)
+	if !ok || !json.Valid(out) {
+		return nil, false
+	}
+	return out, true
+}
 
 // PlanCacheBreakpoints places Anthropic prompt-cache breakpoints on the upstream
 // request. cache_control is provider metadata the model never sees, so this

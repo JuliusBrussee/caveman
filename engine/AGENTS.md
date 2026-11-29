@@ -18,6 +18,7 @@ server, cavemem, shrink and browse all call the same four entry points: `Compres
 - `contextwindow/`: deterministic BM25 context packer with token budgets (cavemem's recall uses it).
 - `ccr/`: SQLite recovery store at `~/.caveman/ccr.db` (blob handles plus the native runtime's typed objects). One serialized connection per store.
 - `pixel/`: text-to-PNG request compression for the proxy's `pixel` mode. S4, gated by `CAVE_PIXEL_MODELS` (default `claude-fable-5,gpt-5.6`). Never wired into `Detect`; the WASM build must not import it (about 4 MB of assets).
+- `trim2/`: embedded pure-Go two-stage contextual GBDT line selector (`model.bin`, ~3.57 MB) with exact O(N) Viterbi DP, payload-shape calibration, exhaustive/vague-query fail-closed guards, and code edit-span preservation. Pure stdlib, zero cgo, never wired into `Detect` or `Capabilities()`, and never imported by the WASM build. Unlike the query-agnostic structural compressors in `engine/compressors/` (which call `keepNonRedundant`), `trim2` is a query-aware S4 line selector used exclusively on CCR-backed `tool_result` blocks in `proxy/`.
 - `image/`: offline image-token reducer. No production path calls it yet.
 - `evals/`: local eval harness, fail-closed graders, embedded fixtures. `evals.Run()` is the quality gate.
 - `cmd/caveman-engine/`: CLI (`compress`, `detect`, `retrieve`, `stats`, `registry`, `toon encode|decode`, `evals run`, `pixel render|simulate`, `version`). `cmd/caveman-wasm/`: the WASM build.

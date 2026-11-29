@@ -47,6 +47,10 @@ the same terms as the rest of the repository. See `CONTRIBUTING.md`.
 
 ## Third-party code
 
+`engine/trim2/` embeds the Apache-2.0 pure-Go trim-2 contextual line selector
+and its embedded model (`model.bin`). Its Go-derived `math.Exp` retains the
+BSD-3-Clause notice in `engine/trim2/LICENSE-go`.
+
 `engine/pixel/` is a Go port of pxpipe (MIT, Copyright (c) 2026
 claude-image-proxy contributors) with embedded glyph atlases derived from the
 Spleen 5x8 (BSD-2-Clause) and GNU Unifont (OFL-1.1 / GPLv2 with font-embedding

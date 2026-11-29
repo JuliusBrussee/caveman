@@ -128,7 +128,7 @@ func (s *Server) chatgpt(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == http.MethodGet && r.URL.RawPath == "" && suffix == "/responses" &&
 		strings.EqualFold(r.Header.Get("Upgrade"), "websocket") && hasUpgradeToken(r.Header) {
-		s.chatGPTWebSocket(w, r, upstreamURL, requestID)
+		s.chatGPTWebSocket(w, r, upstreamURL, requestID, rc)
 		return
 	}
 	if r.Method == http.MethodGet && suffix == "/models" && s.autoOffered() {
@@ -231,17 +231,8 @@ func (s *Server) chatgpt(w http.ResponseWriter, r *http.Request) {
 				allowNew := s.cacheEpochAllows(r, adapter, meta, logicalBody, evidence.SessionID)
 				compressEligible = allowNew
 				transform.Body = logicalBody
-				comp = s.rewriteRequest(adapter, logicalBody, meta, &transform, requestID, lockedRoutes, allowNew)
-				if len(lockedRoutes) == 0 && rc.Optimizers[providers.CanonicalToolOrderOptimizerID] {
-					if rawTools, reassembleTools, ok := providers.ExtractToolCatalog(transform.Body, meta); ok {
-						if canonical, changed := providers.CanonicalizeToolCatalog(rawTools, meta); changed {
-							if spliced, serr := reassembleTools(canonical); serr == nil && len(spliced) > 0 && json.Valid(spliced) {
-								transform.Body = spliced
-								transform.OptimizerIDs = append(transform.OptimizerIDs, providers.CanonicalToolOrderOptimizerID)
-							}
-						}
-					}
-				}
+				comp = s.rewriteRequest(adapter, logicalBody, meta, &transform, requestID, lockedRoutes, allowNew, evidence.SessionID)
+				applyZoneHeadCanonicalTools(&transform, meta, rc.Optimizers[providers.CanonicalToolOrderOptimizerID], lockedRoutes)
 				effortRewritten := false
 				if len(lockedRoutes) == 0 && rc.Optimizers[providers.TurnEffortOptimizerID] && suffix == "/responses" {
 					exact := ""
@@ -495,9 +486,9 @@ func (s *Server) chatgpt(w http.ResponseWriter, r *http.Request) {
 	// body this route read whole and decoded can be compared.
 	cacheBustCause := ""
 	if logicalBody != nil && resp.StatusCode < 400 {
-		cacheBustCause = s.observeCachedPrefix(adapter, meta, logicalBody, logicalSent, acceptance{
-			rawRetry: rawRetried, sent: sentSeq, session: evidence.SessionID, requestID: requestID,
-		})
+		cacheBustCause = s.observeCachedPrefix(adapter, meta, logicalBody, logicalSent, buildAcceptance(
+			rawRetried, false, false, comp, sentSeq, evidence.SessionID, requestID,
+		))
 	}
 	s.recordChatGPT(rc, r, requestID, traceID, suffix, start, resp.StatusCode, errCode, reqCapture, reqHash.Sum(nil), transformedChatGPTHash(reqHash.Sum(nil), transform.Body), requestHashComplete, respCapture, respBytes, stream, transform.OptimizerIDs, comp, compressEligible, transform.Body, cacheBustCause, nil, evidence)
 
