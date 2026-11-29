@@ -298,8 +298,8 @@ func TestEpochCompactionTTLOnlyAndByteStableReplay(t *testing.T) {
 	if len(turn11Tools) != 11 {
 		t.Fatalf("turn 11 tool count = %d, want 11", len(turn11Tools))
 	}
-	// Aged blocks [0..4] (11 - 6 = 5 aged blocks) should be compacted!
-	for i := 0; i < 5; i++ {
+	// Aged blocks [0..6] (11 - 4 = 7 aged blocks) should be compacted!
+	for i := 0; i < 7; i++ {
 		if !strings.Contains(turn11Tools[i], "aged tool output compacted") {
 			t.Fatalf("aged block %d was not compacted after TTL expiry:\n%s", i, turn11Tools[i])
 		}
@@ -319,8 +319,8 @@ func TestEpochCompactionTTLOnlyAndByteStableReplay(t *testing.T) {
 	if !strings.Contains(turn11Tools[0], "<system-reminder>\nPreserve this reminder.\n</system-reminder>") {
 		t.Fatalf("aged block 0 dropped trailing <system-reminder>:\n%s", turn11Tools[0])
 	}
-	// Active tail blocks [5..10] (last 6 tool_result blocks) must stay untouched!
-	for i := 5; i < 11; i++ {
+	// Active tail blocks [7..10] (last 4 tool_result blocks) must stay untouched!
+	for i := 7; i < 11; i++ {
 		if strings.Contains(turn11Tools[i], "aged tool output compacted") {
 			t.Fatalf("active tail block %d should not be compacted", i)
 		}
@@ -329,7 +329,7 @@ func TestEpochCompactionTTLOnlyAndByteStableReplay(t *testing.T) {
 		t.Fatalf("epoch rollover was misclassified as caveman bust; got %q", cause)
 	}
 
-	// Turn 12 (10s later, hot): compacted aged blocks [0..4] must replay BYTE-IDENTICALLY (0 bust!)
+	// Turn 12 (10s later, hot): compacted aged blocks [0..6] must replay BYTE-IDENTICALLY (0 bust!)
 	advance(10 * time.Second)
 	msgs = append(msgs,
 		map[string]any{"role": "assistant", "content": []map[string]any{{"type": "text", "text": "continuing analysis"}}},
@@ -337,7 +337,7 @@ func TestEpochCompactionTTLOnlyAndByteStableReplay(t *testing.T) {
 	)
 	send(msgs)
 	turn12Tools := extractAnthropicToolTexts(t, rt.bodies[len(rt.bodies)-1])
-	for i := 0; i < 5; i++ {
+	for i := 0; i < 7; i++ {
 		if turn12Tools[i] != turn11Tools[i] {
 			t.Fatalf("aged block %d drifted on turn 12 after epoch freeze!", i)
 		}
@@ -418,7 +418,7 @@ func TestEpochCompactionTTLAwareLongHotSession(t *testing.T) {
 		if w.Code != http.StatusOK {
 			t.Fatalf("turn %d: status=%d body=%s", turn, w.Code, w.Body.String())
 		}
-		if turn < epochMinToolBlocksHot && strings.Contains(string(rt.bodies[len(rt.bodies)-1]), "aged tool output compacted") {
+		if turn < 12 && strings.Contains(string(rt.bodies[len(rt.bodies)-1]), "aged tool output compacted") {
 			t.Fatalf("turn %d: short session must not trigger hot epoch compaction", turn)
 		}
 		if compactedAtTurn == 0 && strings.Contains(string(rt.bodies[len(rt.bodies)-1]), "aged tool output compacted") {
@@ -430,5 +430,56 @@ func TestEpochCompactionTTLAwareLongHotSession(t *testing.T) {
 	}
 	if compactedAtTurn == 0 {
 		t.Fatal("expected ttl_aware to trigger epoch compaction on large 20-turn hot session")
+	}
+}
+
+func TestEpochCompactionProviderEconomicsAndCommandSupersession(t *testing.T) {
+	anth := epochEconomicsFor("anthropic", "claude-sonnet-4-6", []byte(`{}`))
+	if anth.writeMult != 1.25 || anth.readMult != 0.10 || anth.ttl != 5*time.Minute {
+		t.Fatalf("unexpected anthropic economics: %+v", anth)
+	}
+	anth1h := epochEconomicsFor("anthropic", "claude-sonnet-4-6", []byte(`{"cache_control":{"type":"ephemeral","ttl":"1h"}}`))
+	if anth1h.ttl != time.Hour {
+		t.Fatalf("anthropic 1h ttl = %v, want 1h", anth1h.ttl)
+	}
+	oa5 := epochEconomicsFor("openai", "gpt-5.4", []byte(`{"prompt_cache_retention":"24h"}`))
+	if oa5.writeMult != 1.00 || oa5.readMult != 0.10 || oa5.ttl != 24*time.Hour {
+		t.Fatalf("unexpected openai gpt-5 economics: %+v", oa5)
+	}
+	gem := epochEconomicsFor("gemini", "gemini-3.1-pro", []byte(`{}`))
+	if gem.writeMult != 1.00 || gem.readMult != 0.25 {
+		t.Fatalf("unexpected gemini economics: %+v", gem)
+	}
+	compat := epochEconomicsFor("openai_compatible", "deepseek-chat", []byte(`{}`))
+	if compat.writeMult != 1.00 || compat.readMult != 1.00 || compat.minSaveHot >= anth.minSaveHot {
+		t.Fatalf("unexpected compat economics: %+v", compat)
+	}
+
+	// Read-only command supersession key accepts safe inspection commands and rejects mutating ones.
+	k1, ok1 := agedReadOnlyCommandKey([]byte("$ git status\nOn branch main\n"))
+	k2, ok2 := agedReadOnlyCommandKey([]byte("$   git   status \nOn branch feat\n"))
+	if !ok1 || !ok2 || k1 != k2 {
+		t.Fatalf("expected identical read-only command key for git status, ok=%v/%v", ok1, ok2)
+	}
+	if _, ok := agedReadOnlyCommandKey([]byte("$ git status > out.txt\n")); ok {
+		t.Fatal("mutating redirect command must not be eligible for supersession")
+	}
+	if _, ok := agedReadOnlyCommandKey([]byte("$ git commit -m fix\n")); ok {
+		t.Fatal("git commit must not be eligible for supersession")
+	}
+
+	// Shape-aware compaction retains higher line count for code than logs.
+	var payload strings.Builder
+	for i := 0; i < 100; i++ {
+		fmt.Fprintf(&payload, "line %03d: worker processed item %d with latency 12ms\n", i, i)
+	}
+	raw := []byte(payload.String())
+	outLog, _, okL := compactAgedToolBlock(raw, raw, "check latency", false, false, "ccr_1", nil)
+	outCode, _, okC := compactAgedToolBlock(raw, raw, "check latency", false, true, "ccr_1", nil)
+	if !okL || !okC {
+		t.Fatalf("expected both code and log aged compactions to succeed: okL=%v okC=%v", okL, okC)
+	}
+	if len(outLog) >= len(raw) || len(outCode) >= len(raw) {
+		t.Fatalf("compacted output did not shrink: raw=%d log=%d code=%d", len(raw), len(outLog), len(outCode))
 	}
 }

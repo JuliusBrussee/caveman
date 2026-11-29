@@ -933,3 +933,58 @@ func TestLoad_EpochCompactDefaultsAndFailClosed(t *testing.T) {
 		}
 	})
 }
+
+func TestLoad_SavingsProfileMaxAndOverrides(t *testing.T) {
+	t.Run("default standard", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "caveman.yaml")
+		if err := os.WriteFile(path, []byte("mode: compress\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Load(path)
+		if err != nil {
+			t.Fatalf("load: %v", err)
+		}
+		if cfg.SavingsProfile != "standard" {
+			t.Fatalf("SavingsProfile = %q, want standard", cfg.SavingsProfile)
+		}
+		if cfg.ToolSchemaStrip != "off" {
+			t.Fatalf("ToolSchemaStrip = %q, want off in standard profile", cfg.ToolSchemaStrip)
+		}
+	})
+	t.Run("max profile enables bundle and respects explicit opt-out", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "caveman.yaml")
+		body := "mode: compress\nsavings_profile: max\noptimizers:\n  turn-effort-step: false\n"
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Load(path)
+		if err != nil {
+			t.Fatalf("load: %v", err)
+		}
+		if cfg.SavingsProfile != "max" || cfg.ToolSchemaStrip != "shrink" {
+			t.Fatalf("got profile=%q strip=%q, want max/shrink", cfg.SavingsProfile, cfg.ToolSchemaStrip)
+		}
+		for _, id := range []string{"canonical-tool-order", "anthropic-defer-mcp-tools", "openai-defer-mcp-tools", "anthropic-clear-thinking"} {
+			if !cfg.Optimizers[id] {
+				t.Errorf("expected optimizer %q enabled in max profile", id)
+			}
+		}
+		if cfg.Optimizers["turn-effort-step"] {
+			t.Error("explicit optimizers.turn-effort-step: false must not be overwritten by max profile")
+		}
+	})
+	t.Run("unknown fails closed to standard", func(t *testing.T) {
+		t.Setenv("CAVEMAN_SAVINGS_PROFILE", "turbo")
+		path := filepath.Join(t.TempDir(), "caveman.yaml")
+		if err := os.WriteFile(path, []byte("mode: compress\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Load(path)
+		if err != nil {
+			t.Fatalf("load: %v", err)
+		}
+		if cfg.SavingsProfile != "standard" {
+			t.Fatalf("SavingsProfile = %q, want standard", cfg.SavingsProfile)
+		}
+	})
+}

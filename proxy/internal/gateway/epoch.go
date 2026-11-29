@@ -26,23 +26,103 @@ const (
 	epochMaxConversations = 1024
 	epochDefaultTTL       = 5 * time.Minute
 	epochExtendedTTL      = time.Hour
+	epochOpenAI24hTTL     = 24 * time.Hour
 
-	// Conservative production thresholds proven to avoid short-session negative
-	// cache-bust regressions while capturing aged history savings on long runs.
-	epochTailToolBlocks      = 6
-	epochMinToolBlocksHot    = 12
+	// Active working-set protection: keep the 4 most recent tool_result blocks
+	// and all compact blocks (<=220 tokens) verbatim untouched.
+	epochTailToolBlocks      = 4
 	epochMinShortBlockTokens = 220
-	epochStaleKeepFrac       = 0.14
-	epochMinSaveTTLExpired   = 2500
-	epochMinSaveHot          = 10000
-	epochCooldownTurns       = 18
+
+	// Shape-aware aged retention ratios: code/diff blocks retain higher line
+	// density (12%) while high-volume search/log/bash dumps compact to 6%.
+	epochCodeKeepFrac    = 0.12
+	epochDefaultKeepFrac = 0.06
 )
 
 var (
-	epochErrLineRe  = regexp.MustCompile(`(?i)(?:error:|exception:|traceback\b|failed\b|panic:|fatal:|assertionerror|typeerror|referenceerror|syntaxerror|keyerror|valueerror|errno\b)`)
-	epochTestLineRe = regexp.MustCompile(`(?i)(?:\b\d+\s+(?:passed|failed|skipped|errors?)\b|^--- (?:PASS|FAIL):|^FAIL\s+\S+|^ok\s+\S+|test result:)`)
-	epoch1hTTLRe    = regexp.MustCompile(`"ttl"\s*:\s*"1h"`)
+	epochErrLineRe      = regexp.MustCompile(`(?i)(?:error:|exception:|traceback\b|failed\b|panic:|fatal:|assertionerror|typeerror|referenceerror|syntaxerror|keyerror|valueerror|errno\b)`)
+	epochTestLineRe     = regexp.MustCompile(`(?i)(?:\b\d+\s+(?:passed|failed|skipped|errors?)\b|^--- (?:PASS|FAIL):|^FAIL\s+\S+|^ok\s+\S+|test result:)`)
+	epoch1hTTLRe        = regexp.MustCompile(`"ttl"\s*:\s*"1h"`)
+	epoch24hRetainRe    = regexp.MustCompile(`"prompt_cache_retention"\s*:\s*"24h"`)
+	epochSafeReadCmdRe  = regexp.MustCompile(`^\$\s*(?:cd\s+\S+\s*&&\s*)?(?:git\s+(?:status|diff|log|branch|show)\b|ls\b|find\b|rg\b|grep\b|cat\b|head\b|tail\b|wc\b|pytest\b|go\s+test\b|npm\s+test\b|pnpm\s+test\b|cargo\s+test\b)`)
+	epochMutatingCmdTok = []string{">", ">>", "tee ", "rm ", "mv ", "cp ", "sed -i", "git commit", "git push", "git checkout", "git reset"}
 )
+
+// providerEpochEconomics captures provider-specific prompt-cache pricing and TTL
+// parameters so epoch compaction breaks even accurately across Anthropic,
+// OpenAI/Azure, Gemini, and uncached OpenAI-compatible upstreams.
+type providerEpochEconomics struct {
+	ttl              time.Duration
+	writeMult        float64
+	readMult         float64
+	minToolBlocksHot int
+	minSaveTTL       int
+	minSaveHot       int
+	cooldownTurns    int
+}
+
+func epochEconomicsFor(provider, model string, body []byte) providerEpochEconomics {
+	m := strings.ToLower(strings.TrimSpace(model))
+	switch strings.ToLower(strings.TrimSpace(provider)) {
+	case "openai", "azure_openai":
+		ttl := epochDefaultTTL
+		if epoch24hRetainRe.Match(body) {
+			ttl = epochOpenAI24hTTL
+		}
+		// OpenAI prompt caching carries 0% write surcharge (1.0x write).
+		// GPT-5+/6+ cached reads are ~0.10x; GPT-4/o-series cached reads are 0.50x.
+		readMult := 0.50
+		if strings.Contains(m, "gpt-5") || strings.Contains(m, "gpt-6") || strings.Contains(m, "gpt-7") {
+			readMult = 0.10
+		}
+		return providerEpochEconomics{
+			ttl:              ttl,
+			writeMult:        1.00,
+			readMult:         readMult,
+			minToolBlocksHot: 10,
+			minSaveTTL:       2000,
+			minSaveHot:       6000,
+			cooldownTurns:    12,
+		}
+	case "gemini", "vertex":
+		return providerEpochEconomics{
+			ttl:              epochDefaultTTL,
+			writeMult:        1.00,
+			readMult:         0.25,
+			minToolBlocksHot: 10,
+			minSaveTTL:       2000,
+			minSaveHot:       5000,
+			cooldownTurns:    12,
+		}
+	case "openai_compatible":
+		// Compat/self-hosted endpoints without guaranteed prefix caching pay ~1.0x
+		// on every turn (zero rewrite surcharge), so aged compaction wins immediately.
+		return providerEpochEconomics{
+			ttl:              epochDefaultTTL,
+			writeMult:        1.00,
+			readMult:         1.00,
+			minToolBlocksHot: 8,
+			minSaveTTL:       1500,
+			minSaveHot:       3000,
+			cooldownTurns:    8,
+		}
+	default:
+		// Anthropic (and Bedrock Claude): 1.25x 5m cache write, 0.10x cache read.
+		ttl := epochDefaultTTL
+		if epoch1hTTLRe.Match(body) {
+			ttl = epochExtendedTTL
+		}
+		return providerEpochEconomics{
+			ttl:              ttl,
+			writeMult:        1.25,
+			readMult:         0.10,
+			minToolBlocksHot: 12,
+			minSaveTTL:       2500,
+			minSaveHot:       10000,
+			cooldownTurns:    18,
+		}
+	}
+}
 
 // EpochLineScorer is an optional Compressor seam used during aged epoch
 // compaction to rank lines of stale tool_result blocks so the highest-signal
@@ -94,17 +174,6 @@ func newEpochManager(mode string, now func() time.Time) *epochManager {
 	}
 }
 
-func normalizeEpochCompactMode(raw string) string {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case epochModeTTLAware:
-		return epochModeTTLAware
-	case epochModeTTLOnly:
-		return epochModeTTLOnly
-	default:
-		return epochModeOff
-	}
-}
-
 func epochConversationKey(sessionID, provider, model string, blocks []rewritableBlock) string {
 	h := sha256.New()
 	h.Write([]byte(provider))
@@ -125,22 +194,35 @@ func epochConversationKey(sessionID, provider, model string, blocks []rewritable
 	return hex.EncodeToString(h.Sum(nil)[:16])
 }
 
-func requestCacheTTL(body []byte) time.Duration {
-	if epoch1hTTLRe.Match(body) {
-		return epochExtendedTTL
+// agedReadOnlyCommandKey returns a canonical SHA-256 key when a tool_result
+// opens with an explicit verified read-only shell command header (e.g. "$ git status"),
+// enabling safe supersession of older snapshots of the exact same command.
+func agedReadOnlyCommandKey(raw []byte) ([32]byte, bool) {
+	first := raw
+	if nl := bytes.IndexByte(raw, '\n'); nl >= 0 {
+		first = raw[:nl]
 	}
-	return epochDefaultTTL
+	line := strings.Join(strings.Fields(strings.TrimSpace(string(first))), " ")
+	if len(line) < 4 || !epochSafeReadCmdRe.MatchString(line) {
+		return [32]byte{}, false
+	}
+	lower := strings.ToLower(line)
+	for _, tok := range epochMutatingCmdTok {
+		if strings.Contains(lower, tok) {
+			return [32]byte{}, false
+		}
+	}
+	return sha256.Sum256([]byte("cmd:" + line)), true
 }
 
 // beginTurn loads (or creates) the conversation's epoch state, reports whether
 // the upstream prompt-cache TTL has already elapsed since the previous turn,
 // and snapshots already-frozen compacted replacements for byte-stable replay.
-func (m *epochManager) beginTurn(convKey string, body []byte) (ttlExpired bool, turnCount, lastCompactedTurn, epochNum int, frozen map[[32]byte]compactedEpochEntry) {
+func (m *epochManager) beginTurn(convKey string, econ providerEpochEconomics) (ttlExpired bool, turnCount, lastCompactedTurn, epochNum int, frozen map[[32]byte]compactedEpochEntry) {
 	if m == nil {
 		return false, 0, -999, 0, nil
 	}
 	now := m.now()
-	ttl := requestCacheTTL(body)
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -167,7 +249,7 @@ func (m *epochManager) beginTurn(convKey string, body []byte) (ttlExpired bool, 
 		}
 	}
 
-	if !st.lastSeenAt.IsZero() && now.Sub(st.lastSeenAt) >= ttl {
+	if !st.lastSeenAt.IsZero() && now.Sub(st.lastSeenAt) >= econ.ttl {
 		ttlExpired = true
 	}
 	st.lastSeenAt = now
@@ -210,15 +292,19 @@ func (m *epochManager) commitEpoch(convKey string, turnCount int, added map[[32]
 type epochToolCandidate struct {
 	blockIdx     int
 	digest       [32]byte
+	cmdKey       [32]byte
+	hasCmdKey    bool
+	isCode       bool
 	currentWire  []byte
 	currentTok   int
 	alreadyEpoch bool
 }
 
-// shouldTriggerEpoch evaluates the conservative TTL-aware / TTL-only gate.
-// Returns (trigger, drainToolIdx, estSavings) where drainToolIdx is the
-// exclusive end index in candidates to compact (protecting the active tail).
+// shouldTriggerEpoch evaluates the provider-aware TTL-aware / TTL-only gate.
+// Returns (trigger, drainToolIdx) where drainToolIdx is the exclusive end index
+// in candidates to compact (protecting the active working-set tail).
 func (m *epochManager) shouldTriggerEpoch(
+	econ providerEpochEconomics,
 	ttlExpired bool,
 	turnCount, lastCompactedTurn int,
 	candidates []epochToolCandidate,
@@ -232,6 +318,7 @@ func (m *epochManager) shouldTriggerEpoch(
 	}
 
 	staleTok := 0
+	estCompSpan := 0
 	staleCount := 0
 	for i := 0; i < drainEnd; i++ {
 		c := candidates[i]
@@ -239,53 +326,62 @@ func (m *epochManager) shouldTriggerEpoch(
 			continue
 		}
 		staleTok += c.currentTok
+		keepFrac := epochDefaultKeepFrac
+		if c.isCode {
+			keepFrac = epochCodeKeepFrac
+		}
+		estCompSpan += max(40, int(float64(c.currentTok)*keepFrac))
 		staleCount++
 	}
 	if staleCount == 0 {
 		return false, 0
 	}
+	estCompSpan = max(300, estCompSpan)
 	tailTok := 0
 	for i := drainEnd; i < len(candidates); i++ {
 		tailTok += candidates[i].currentTok
 	}
 
-	estCompSpan := max(300, int(float64(staleTok)*epochStaleKeepFrac))
 	estSavings := staleTok - estCompSpan
 	if estSavings <= 0 {
 		return false, 0
 	}
 
 	if m.mode == epochModeTTLOnly {
-		return ttlExpired && estSavings >= epochMinSaveTTLExpired, drainEnd
+		return ttlExpired && estSavings >= econ.minSaveTTL, drainEnd
 	}
 
-	// ttl_aware: free opportunistic compaction on TTL expiry, plus conservative
+	// ttl_aware: free opportunistic compaction on TTL expiry, plus provider-aware
 	// short-horizon break-even on long active sessions.
-	if ttlExpired && estSavings >= epochMinSaveTTLExpired {
+	if ttlExpired && estSavings >= econ.minSaveTTL {
 		return true, drainEnd
 	}
-	if len(candidates) < epochMinToolBlocksHot || estSavings < epochMinSaveHot {
+	if len(candidates) < econ.minToolBlocksHot || estSavings < econ.minSaveHot {
 		return false, 0
 	}
-	if turnCount-lastCompactedTurn < epochCooldownTurns {
+	if turnCount-lastCompactedTurn < econ.cooldownTurns {
 		return false, 0
 	}
 	expRem := min(20.0, max(8.0, 0.35*float64(turnCount)))
-	rewritePen := 1.15 * float64(estCompSpan+tailTok)
-	if 0.10*float64(estSavings)*expRem > 1.6*rewritePen {
+	rewriteDelta := max(0.0, econ.writeMult-econ.readMult)
+	rewritePen := rewriteDelta * float64(estCompSpan+tailTok)
+	perTurnBenefit := econ.readMult * float64(estSavings) * expRem
+	if perTurnBenefit > 1.6*rewritePen {
 		return true, drainEnd
 	}
 	return false, 0
 }
 
 // compactAgedToolBlock compacts one aged tool_result block verbatim in order,
-// preserving trailing <system-reminder>, error/test summaries, header lines,
-// top scored lines (when scorer is available), and its exact CCR handle.
+// using shape-aware keep density (12% for code vs 6% for high-volume logs/search)
+// while preserving trailing <system-reminder>, error/test summaries, opening
+// header lines, top scored lines, and its exact CCR handle.
 func compactAgedToolBlock(
 	rawOriginal []byte,
 	currentWire []byte,
 	query string,
 	superseded bool,
+	isCode bool,
 	handle string,
 	scorer EpochLineScorer,
 ) ([]byte, int, bool) {
@@ -314,11 +410,11 @@ func compactAgedToolBlock(
 
 	// Strip trailing <system-reminder> and any previous CCR marker before scoring.
 	body := currentWire
-	if len(trailing) > 0 && bytes.HasSuffix(body, trailing) {
-		body = body[:len(body)-len(trailing)]
-	}
 	if idx := bytes.Index(body, []byte("\n<<ccr:")); idx >= 0 {
 		body = body[:idx]
+	}
+	if len(trailing) > 0 && bytes.HasSuffix(body, trailing) {
+		body = body[:len(body)-len(trailing)]
 	}
 
 	lines := strings.Split(string(body), "\n")
@@ -327,7 +423,11 @@ func compactAgedToolBlock(
 		return nil, 0, false
 	}
 
-	keepN := max(4, int(float64(n)*epochStaleKeepFrac))
+	keepFrac := epochDefaultKeepFrac
+	if isCode {
+		keepFrac = epochCodeKeepFrac
+	}
+	keepN := max(4, int(float64(n)*keepFrac))
 	keep := make([]bool, n)
 
 	// Always protect opening header lines (first 2 non-blank lines) and error/test lines.

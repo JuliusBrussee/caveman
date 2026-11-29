@@ -76,6 +76,12 @@ type Config struct {
 	// (zero forced cache busts). "off" and unknown values fail closed to "off".
 	// Also set via CAVEMAN_EPOCH_COMPACT.
 	EpochCompact string `yaml:"epoch_compact"`
+	// SavingsProfile selects a curated multi-provider savings bundle:
+	// "standard" (default) or "max" (additionally enables toolschema_strip: shrink,
+	// canonical-tool-order, anthropic/openai MCP deferral, turn-effort-step, and
+	// anthropic-clear-thinking unless individually overridden). Unknown values
+	// fail closed to "standard". Also set via CAVEMAN_SAVINGS_PROFILE.
+	SavingsProfile string `yaml:"savings_profile"`
 	// ToolSchemaStrip selects the tool-schema annotation strip. It is DEFAULT OFF:
 	// only the explicit value "annotations" turns it on, and "", "off", and any
 	// unrecognized value all mean off. The strip changes model-visible bytes, so it
@@ -426,6 +432,9 @@ func (c Config) withDefaults() Config {
 	if epochCompact := env.String("CAVEMAN_EPOCH_COMPACT", ""); epochCompact != "" {
 		c.EpochCompact = epochCompact
 	}
+	if profile := env.String("CAVEMAN_SAVINGS_PROFILE", ""); profile != "" {
+		c.SavingsProfile = profile
+	}
 	if strip := env.String("CAVEMAN_TOOLSCHEMA_STRIP", ""); strip != "" {
 		c.ToolSchemaStrip = strip
 	}
@@ -478,6 +487,15 @@ func (c Config) withDefaults() Config {
 	default:
 		c.EpochCompact = "off"
 	}
+	switch strings.ToLower(strings.TrimSpace(c.SavingsProfile)) {
+	case "max":
+		c.SavingsProfile = "max"
+	default:
+		c.SavingsProfile = "standard"
+	}
+	if c.SavingsProfile == "max" && c.ToolSchemaStrip == "" {
+		c.ToolSchemaStrip = "shrink"
+	}
 	// Normalize to explicit opt-in modes ("annotations" or "shrink") and one
 	// spelling of off so an unrecognized value can never read as enabled.
 	switch c.ToolSchemaStrip {
@@ -497,6 +515,19 @@ func (c Config) withDefaults() Config {
 	if c.Optimizers == nil {
 		c.Optimizers = map[string]bool{}
 	}
+	if c.SavingsProfile == "max" {
+		for _, id := range []string{
+			"canonical-tool-order",
+			"anthropic-defer-mcp-tools",
+			"openai-defer-mcp-tools",
+			"turn-effort-step",
+			"anthropic-clear-thinking",
+		} {
+			if _, configured := c.Optimizers[id]; !configured {
+				c.Optimizers[id] = true
+			}
+		}
+	}
 	if env.Bool("CAVEMAN_DEFER_MCP_TOOLS", false) {
 		c.Optimizers["anthropic-defer-mcp-tools"] = true
 		c.Optimizers["openai-defer-mcp-tools"] = true
@@ -506,6 +537,9 @@ func (c Config) withDefaults() Config {
 	}
 	if env.Bool("CAVEMAN_TURN_EFFORT", false) {
 		c.Optimizers["turn-effort-step"] = true
+	}
+	if env.Bool("CAVEMAN_CLEAR_THINKING", false) {
+		c.Optimizers["anthropic-clear-thinking"] = true
 	}
 	for _, optimizerID := range []string{"anthropic-cache-breakpoints", "openai-prompt-cache-key", "bedrock-cache-points"} {
 		if _, configured := c.Optimizers[optimizerID]; !configured {
