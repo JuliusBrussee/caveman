@@ -191,26 +191,32 @@ func encodeMaskedWSTextFrame(payload []byte) []byte {
 		mask = [4]byte{0x12, 0x34, 0x56, 0x78}
 	}
 	n := len(payload)
-	out := make([]byte, 0, n+14)
-	out = append(out, 0x81) // FIN=1, opcode=1 (text)
+	var header [14]byte
+	headerLen := 2
+	header[0] = 0x81 // FIN=1, opcode=1 (text)
 	switch {
 	case n < 126:
-		out = append(out, 0x80|byte(n))
+		header[1] = 0x80 | byte(n)
 	case n <= 65535:
-		out = append(out, 0x80|126, byte(n>>8), byte(n))
+		header[1] = 0x80 | 126
+		header[2] = byte(n >> 8)
+		header[3] = byte(n)
+		headerLen = 4
 	default:
-		var lenBuf [8]byte
-		binary.BigEndian.PutUint64(lenBuf[:], uint64(n))
-		out = append(out, 0x80|127)
-		out = append(out, lenBuf[:]...)
+		header[1] = 0x80 | 127
+		binary.BigEndian.PutUint64(header[2:10], uint64(n))
+		headerLen = 10
 	}
-	out = append(out, mask[:]...)
-	start := len(out)
-	out = append(out, payload...)
+	copy(header[headerLen:headerLen+4], mask[:])
+	headerLen += 4
+	var out bytes.Buffer
+	_, _ = out.Write(header[:headerLen])
+	_, _ = out.Write(payload)
+	raw := out.Bytes()
 	for i := 0; i < n; i++ {
-		out[start+i] ^= mask[i&3]
+		raw[headerLen+i] ^= mask[i&3]
 	}
-	return out
+	return raw
 }
 
 func writeAll(w io.Writer, data []byte) error {

@@ -3,6 +3,7 @@ package gemini
 import (
 	"encoding/json"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/JuliusBrussee/caveman/proxy/providers/jsonsplice"
@@ -130,12 +131,9 @@ func insertObjectField(body []byte, obj jsonsplice.Span, field string) []byte {
 	for insertAt > obj.Start+1 && (body[insertAt-1] == ' ' || body[insertAt-1] == '\n' || body[insertAt-1] == '\r' || body[insertAt-1] == '\t') {
 		insertAt--
 	}
-	out := make([]byte, 0, len(body)+len(field)+2)
-	out = append(out, body[:insertAt]...)
+	var sep []byte
 	if insertAt > obj.Start+1 {
-		out = append(out, ',')
+		sep = []byte{','}
 	}
-	out = append(out, field...)
-	out = append(out, body[insertAt:]...)
-	return out
+	return slices.Concat(body[:insertAt], sep, []byte(field), body[insertAt:])
 }
