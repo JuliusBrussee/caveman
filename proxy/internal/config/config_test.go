@@ -890,3 +890,46 @@ func TestLoad_ProviderBaseURLWithoutForwardHeadersStillLoads(t *testing.T) {
 		t.Fatalf("base_url = %q, want the override", got)
 	}
 }
+
+func TestLoad_EpochCompactDefaultsAndFailClosed(t *testing.T) {
+	t.Run("default ttl_aware", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "caveman.yaml")
+		if err := os.WriteFile(path, []byte("mode: compress\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Load(path)
+		if err != nil {
+			t.Fatalf("load: %v", err)
+		}
+		if cfg.EpochCompact != "ttl_aware" {
+			t.Fatalf("EpochCompact = %q, want ttl_aware", cfg.EpochCompact)
+		}
+	})
+	t.Run("env override ttl_only", func(t *testing.T) {
+		t.Setenv("CAVEMAN_EPOCH_COMPACT", "ttl_only")
+		path := filepath.Join(t.TempDir(), "caveman.yaml")
+		if err := os.WriteFile(path, []byte("mode: compress\nepoch_compact: off\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Load(path)
+		if err != nil {
+			t.Fatalf("load: %v", err)
+		}
+		if cfg.EpochCompact != "ttl_only" {
+			t.Fatalf("EpochCompact = %q, want ttl_only", cfg.EpochCompact)
+		}
+	})
+	t.Run("unknown fails closed to off", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "caveman.yaml")
+		if err := os.WriteFile(path, []byte("mode: compress\nepoch_compact: aggressive_yolo\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Load(path)
+		if err != nil {
+			t.Fatalf("load: %v", err)
+		}
+		if cfg.EpochCompact != "off" {
+			t.Fatalf("EpochCompact = %q, want off", cfg.EpochCompact)
+		}
+	})
+}

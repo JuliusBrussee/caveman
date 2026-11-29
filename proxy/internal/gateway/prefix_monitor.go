@@ -73,6 +73,7 @@ const (
 	bustCauseRawRetry     = "raw_retry"
 	bustCauseLeverFreeze  = "lever_freeze"
 	bustCauseStreamSwitch = "stream_switch"
+	bustCauseEpochCompact = "epoch_compact"
 )
 
 // defaultPrefixMonitorCap bounds retained sessions. An evicted session's next
@@ -142,7 +143,12 @@ func (m *prefixMonitor) observe(session string, o observation) (cause string, in
 	if m == nil || session == "" || len(client) == 0 || len(forwarded) != len(client) || cached < 0 || cached > len(client) {
 		return "", -1
 	}
-	cur := prefixAnchor{client: digestEach(client), forwarded: digestEach(forwarded), raw: rebase || pinned > 0, seq: o.accepted}
+	cur := prefixAnchor{
+		client:    digestEach(client),
+		forwarded: digestEach(forwarded),
+		raw:       o.rebase == bustCauseRawRetry || o.rebase == bustCauseStreamSwitch || pinned > 0,
+		seq:       o.accepted,
+	}
 	if len(client) > 1 {
 		if d, ok := toolMultisetDigest(client[1]); ok {
 			cur.toolSetDigest, cur.hasToolSet = d, true
@@ -234,6 +240,9 @@ type acceptance struct {
 	// stripFrozen: the harm tripwire froze a tool-schema strip that would
 	// otherwise have run on this request.
 	stripFrozen bool
+	// epochCompacted: aged tool_result epoch compaction intentionally started a
+	// new frozen prefix epoch on this request.
+	epochCompacted bool
 	// sent is the Server.prefixSeq value taken before the request's forwarding
 	// was decided.
 	sent               uint64
@@ -263,6 +272,8 @@ func (s *Server) observeCachedPrefix(adapter providers.Adapter, meta providers.R
 	case a.streamRaw:
 		o.rebase = bustCauseStreamSwitch
 		s.recordLineage(adapter, client, cached, lineageStreamRaw)
+	case a.epochCompacted:
+		o.rebase = bustCauseEpochCompact
 	}
 	if a.stripFrozen {
 		o.rollover = sharedComponents(adapter)
@@ -312,6 +323,8 @@ func (s *Server) observeCachedPrefix(adapter providers.Adapter, meta providers.R
 			s.logger.Warn("the harm tripwire froze the tool-schema strip; the cached prefix restarts here", attrs...)
 		case bustCauseStreamSwitch:
 			s.logger.Warn("a compressed PAYG conversation streamed; the server-side retrieve tool cannot ride a stream, so its cached prefix restarts raw here", attrs...)
+		case bustCauseEpochCompact:
+			s.logger.Info("aged tool_result epoch compaction started a new frozen cached prefix", attrs...)
 		case bustCauseClient:
 			s.logger.Debug("client changed bytes the provider already cached", attrs...)
 		case "":

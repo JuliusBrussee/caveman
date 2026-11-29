@@ -69,6 +69,13 @@ type Config struct {
 	// "balanced", "aggressive", "max". Unknown values fail closed to "off".
 	// Also set via CAVEMAN_TRIM_LEVEL.
 	TrimLevel string `yaml:"trim_level"`
+	// EpochCompact selects aged tool_result epoch compaction in compress mode.
+	// Empty defaults to "ttl_aware" (opportunistic free compaction after prompt-
+	// cache TTL expiry plus conservative short-horizon break-even compaction on
+	// long sessions). "ttl_only" compacts strictly when cache TTL has expired
+	// (zero forced cache busts). "off" and unknown values fail closed to "off".
+	// Also set via CAVEMAN_EPOCH_COMPACT.
+	EpochCompact string `yaml:"epoch_compact"`
 	// ToolSchemaStrip selects the tool-schema annotation strip. It is DEFAULT OFF:
 	// only the explicit value "annotations" turns it on, and "", "off", and any
 	// unrecognized value all mean off. The strip changes model-visible bytes, so it
@@ -416,6 +423,9 @@ func (c Config) withDefaults() Config {
 	if trimLevel := env.String("CAVEMAN_TRIM_LEVEL", ""); trimLevel != "" {
 		c.TrimLevel = trimLevel
 	}
+	if epochCompact := env.String("CAVEMAN_EPOCH_COMPACT", ""); epochCompact != "" {
+		c.EpochCompact = epochCompact
+	}
 	if strip := env.String("CAVEMAN_TOOLSCHEMA_STRIP", ""); strip != "" {
 		c.ToolSchemaStrip = strip
 	}
@@ -459,6 +469,14 @@ func (c Config) withDefaults() Config {
 		c.TrimLevel = strings.ToLower(strings.TrimSpace(c.TrimLevel))
 	default:
 		c.TrimLevel = "off"
+	}
+	switch strings.ToLower(strings.TrimSpace(c.EpochCompact)) {
+	case "":
+		c.EpochCompact = "ttl_aware"
+	case "off", "ttl_only", "ttl_aware":
+		c.EpochCompact = strings.ToLower(strings.TrimSpace(c.EpochCompact))
+	default:
+		c.EpochCompact = "off"
 	}
 	// Normalize to explicit opt-in modes ("annotations" or "shrink") and one
 	// spelling of off so an unrecognized value can never read as enabled.

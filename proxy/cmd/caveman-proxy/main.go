@@ -423,7 +423,7 @@ func runServe(logger *slog.Logger) {
 		go checkRecoveryIntegrity(home, recovery, logger)
 	}
 	go func() {
-		logger.Info("caveman proxy listening", "addr", cfg.Listen, "mode", cfg.Mode, "trim_level", cfg.TrimLevel, "basis", "inferred", "inbound_auth", inboundAuth, "tls", serverTLS != nil)
+		logger.Info("caveman proxy listening", "addr", cfg.Listen, "mode", cfg.Mode, "trim_level", cfg.TrimLevel, "epoch_compact", cfg.EpochCompact, "basis", "inferred", "inbound_auth", inboundAuth, "tls", serverTLS != nil)
 		if err := srv.Serve(listener); err != nil && err != http.ErrServerClosed {
 			logger.Error("proxy stopped", "error", err)
 			cancel()

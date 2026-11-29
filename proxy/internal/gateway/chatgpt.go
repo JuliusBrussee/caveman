@@ -231,7 +231,7 @@ func (s *Server) chatgpt(w http.ResponseWriter, r *http.Request) {
 				allowNew := s.cacheEpochAllows(r, adapter, meta, logicalBody, evidence.SessionID)
 				compressEligible = allowNew
 				transform.Body = logicalBody
-				comp = s.rewriteRequest(adapter, logicalBody, meta, &transform, requestID, lockedRoutes, allowNew)
+				comp = s.rewriteRequest(adapter, logicalBody, meta, &transform, requestID, lockedRoutes, allowNew, evidence.SessionID)
 				if len(lockedRoutes) == 0 && rc.Optimizers[providers.CanonicalToolOrderOptimizerID] {
 					if rawTools, reassembleTools, ok := providers.ExtractToolCatalog(transform.Body, meta); ok {
 						if canonical, changed := providers.CanonicalizeToolCatalog(rawTools, meta); changed {
@@ -496,7 +496,8 @@ func (s *Server) chatgpt(w http.ResponseWriter, r *http.Request) {
 	cacheBustCause := ""
 	if logicalBody != nil && resp.StatusCode < 400 {
 		cacheBustCause = s.observeCachedPrefix(adapter, meta, logicalBody, logicalSent, acceptance{
-			rawRetry: rawRetried, sent: sentSeq, session: evidence.SessionID, requestID: requestID,
+			rawRetry: rawRetried, epochCompacted: comp != nil && comp.epochCompacted && !rawRetried,
+			sent: sentSeq, session: evidence.SessionID, requestID: requestID,
 		})
 	}
 	s.recordChatGPT(rc, r, requestID, traceID, suffix, start, resp.StatusCode, errCode, reqCapture, reqHash.Sum(nil), transformedChatGPTHash(reqHash.Sum(nil), transform.Body), requestHashComplete, respCapture, respBytes, stream, transform.OptimizerIDs, comp, compressEligible, transform.Body, cacheBustCause, nil, evidence)

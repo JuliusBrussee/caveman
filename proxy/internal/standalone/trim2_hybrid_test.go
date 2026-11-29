@@ -381,3 +381,30 @@ func TestAnthropicMultiTurnHybridPrefixStabilityAndCCRRecovery(t *testing.T) {
 		t.Fatalf("CCR recovery mismatch: got %d bytes, want %d bytes", len(recovered), len(toolBody))
 	}
 }
+
+func TestEngineCompressorEpochLineScorer(t *testing.T) {
+	store, err := ccr.OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	comp := NewEngineCompressorWithTrimLevel(store, nil, "balanced")
+	scorer, ok := comp.(gateway.EpochLineScorer)
+	if !ok {
+		t.Fatal("engineCompressor must implement gateway.EpochLineScorer")
+	}
+	payload := []byte("2026-10-11T03:00:00Z INFO heartbeat ok\n2026-10-11T03:00:01Z ERROR ledger-db connection timeout\n2026-10-11T03:00:02Z INFO heartbeat ok\n")
+	lines, scores, ok := scorer.ScoreLinesForEpoch(payload, "Why did ledger-db time out?")
+	if !ok || len(lines) != len(scores) || len(lines) < 3 {
+		t.Fatalf("ScoreLinesForEpoch failed: ok=%v lines=%d scores=%d", ok, len(lines), len(scores))
+	}
+	if scores[1] <= scores[0] || scores[1] <= scores[2] {
+		t.Fatalf("expected error line to outscore heartbeats, got scores=%v", scores)
+	}
+
+	offComp := NewEngineCompressorWithTrimLevel(store, nil, "off")
+	if _, _, ok := offComp.(gateway.EpochLineScorer).ScoreLinesForEpoch(payload, "Why did ledger-db time out?"); ok {
+		t.Fatal("ScoreLinesForEpoch must fail closed when trim_level is off")
+	}
+}
