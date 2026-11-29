@@ -42,7 +42,7 @@ func Example_goldenLog() {
 	fmt.Printf("engine %s compressor: %d tokens, error and frame kept: %v\n", eng.ContentType, eng.TokensAfter, evidence(string(eng.Output)))
 	for _, ask := range []string{"continue", "review the whole log", "ok fix it"} {
 		res := Compress(ctx, ask, Options{Point: "smart_max"})
-		fmt.Printf("%q: unchanged (%s)\n", ask, res.Reason)
+		fmt.Printf("%q: unchanged %v (%s)\n", ask, res.Unchanged && res.Output == ctx, res.Reason)
 	}
 	// Output:
 	// input: 404 lines, 10061 tokens
@@ -52,7 +52,7 @@ func Example_goldenLog() {
 	// max: 12 lines kept, 296 tokens, error and frame kept: true
 	// smart_max: 12 lines kept, 296 tokens, error and frame kept: true
 	// engine log compressor: 169 tokens, error and frame kept: true
-	// "continue": unchanged (exhaustive query)
-	// "review the whole log": unchanged (exhaustive query)
-	// "ok fix it": unchanged (vague query)
+	// "continue": unchanged true (exhaustive query)
+	// "review the whole log": unchanged true (exhaustive query)
+	// "ok fix it": unchanged true (vague query)
 }

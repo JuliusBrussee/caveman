@@ -37,7 +37,7 @@ score threshold with a token-budget optimizer.
 
 | Surface | What trim-2 does there |
 |---|---|
-| Proxy, `compress` mode | Prunes `tool_result` blocks, paired with the structural Engine (see [How the proxy uses it](#how-the-proxy-uses-it)) |
+| Proxy, `compress` mode | Prunes `tool_result` blocks, paired with the structural Engine (see [How the proxy uses it](#how-the-proxy-uses-it)). Runs on Anthropic, OpenAI (HTTP and Responses WebSocket), Azure, OpenAI-compatible, and Gemini requests; not on Bedrock or Vertex, where the proxy reads no query yet |
 | Aged epoch compaction | Scores the lines of old tool results so compaction keeps the highest-signal ones ([proxy docs](proxy-and-providers.md#compress-mode-in-50)) |
 | `caveman-mcp codemode` | Prunes oversized Code Mode execution outputs at `balanced`, with a fixed query that favors errors, failures, status and summary lines; keeps the smaller of the Engine's and trim-2's result, and returns it only after the original is in CCR |
 | Native runtime hooks | An inline PostToolUse path exists in `proxy/internal/nativeruntime`, but 5.0.0 ships it switched off: nothing sets its level yet |
@@ -171,7 +171,7 @@ $ kubectl logs deploy/checkout --since=1h
 … 126 lines …
 ```
 
-| Point | Lines kept of 404 | o200k tokens | Error and stack frame kept |
+| Point | Lines kept of 404 | o200k tokens (`inferred`) | Error and stack frame kept |
 |---|---:|---:|---|
 | Input | 404 | 10,061 | |
 | `conservative` | 42 | 1,051 | Yes |
@@ -193,8 +193,9 @@ through untouched.
 `Example_goldenLog` in [`engine/trim2/example_test.go`](../../engine/trim2/example_test.go)
 pins every number in this table, so `go test ./engine/trim2/` fails if a
 model, policy, or log-compressor change moves one. This is a synthetic log with
-one planted error. It shows what the model does; it is not a savings estimate
-for real sessions.
+one planted error, and its token counts are local `o200k_base` estimates
+(basis `inferred`), not provider-reported usage. It shows what the model does;
+it is not a savings estimate for real sessions.
 
 ## When it does nothing
 

@@ -225,8 +225,8 @@ compress, and pixel; other modes support controlled evaluation paths.
 
 Caveman 5.0 turns on its full cache-safe savings stack whenever the proxy runs
 in `compress` mode. `caveman wrap` uses `compress` by default; a bare
-`caveman start` stays in `record` unless `think.mode` or `CAVEMAN_MODE` says
-otherwise. The switch is `savings_profile` (`CAVEMAN_SAVINGS_PROFILE`):
+`caveman start` stays in `record` unless `think.mode`, `CAVEMAN_MODE`, or
+`mode` in `caveman.yaml` says otherwise. The switch is `savings_profile` (`CAVEMAN_SAVINGS_PROFILE`):
 
 | `savings_profile` | When it applies | What it turns on |
 |---|---|---|
@@ -237,26 +237,33 @@ Explicit settings win over the profile: `trim_level`, `toolschema_strip`, or
 an `optimizers` entry set to `false` keeps its value under `max`. `record`
 mode forwards bytes unchanged whatever the profile says.
 
-The layers, in the order a request meets them:
+The layers:
 
 | Layer | What it does | Setting |
 |---|---|---|
-| Tool-catalog shrink | Rewrites the tool catalog through `caveman-shrink`: drops annotation keywords and condenses long descriptions, keeping names, types, enums, `required`, defaults, and constraint sentences. Deterministic, so the cached prefix stays byte-stable; the original catalog goes to CCR | `toolschema_strip: shrink` |
-| Canonical tool order and MCP deferral | Sorts `tools[]` into one stable order and marks MCP tools for deferred loading where the provider supports it | `optimizers` ids above |
-| [trim-2](trim-2.md) line selection | Keeps the lines of each live `tool_result` that the current ask needs; pairs with the structural Engine | `trim_level` |
 | Cross-turn shingle delta | In a non-code `tool_result`, a run of at least 4 lines and 80 characters that already appears verbatim in an earlier tool result still in the request becomes `[… N lines identical to earlier tool output …]`, when that saves more than 45 bytes. Blocks under 512 bytes and source-file reads are skipped | Always on in `compress` |
+| [trim-2](trim-2.md) line selection | Keeps the lines of each live `tool_result` that the current ask needs; pairs with the structural Engine | `trim_level` |
 | Aged epoch compaction | Compacts old tool results once keeping them costs more than rewriting them (see below) | `epoch_compact` |
+| Canonical tool order and MCP deferral | Sorts `tools[]` into one stable order and marks MCP tools for deferred loading where the provider supports it | `optimizers` ids above |
+| Tool-catalog shrink | Rewrites the tool catalog through `caveman-shrink`: drops annotation keywords and condenses long descriptions, keeping names, types, enums, `required`, defaults, and constraint sentences. Deterministic, so the cached prefix stays byte-stable; the original catalog goes to CCR | `toolschema_strip: shrink` |
 | Anthropic `clear_thinking` | On direct pay-as-you-go `/v1/messages` requests with extended thinking, adds `context_management` with `clear_thinking_20251015`, keeping the 2 most recent thinking turns. Skipped when the caller already sends `context_management` | `anthropic-clear-thinking`, `CAVEMAN_CLEAR_THINKING=1` |
-| Anthropic split cache TTL | Upgrades only the tools and system cache breakpoints to a 1-hour TTL; the growing message history keeps 5 minutes | `anthropic-split-cache-ttl`, `CAVEMAN_SPLIT_CACHE_TTL=1` |
+| Anthropic split cache TTL | On pay-as-you-go Anthropic requests, upgrades only the tools and system cache breakpoints to a 1-hour TTL; the growing message history keeps 5 minutes | `anthropic-split-cache-ttl`, `CAVEMAN_SPLIT_CACHE_TTL=1` |
 | Turn-effort stepping | Lowers reasoning effort on mechanical continuation turns ("continue", "go ahead") with append-only per-message effort marks on models that support them (Claude 5 and later, OpenAI Responses GPT-6 and later). Never edits the top-level effort, which would invalidate the cache | `turn-effort-step`, `CAVEMAN_TURN_EFFORT=1` |
-| Gemini turn thinking | On Gemini 3 and 4 `generateContent` requests whose latest turn is only a clean function response (no human prompt, no error output), sets `thinkingConfig.thinkingLevel` to `LOW`. Never writes `thinkingBudget` and never overrides a caller's value | `gemini-turn-thinking`, `CAVEMAN_TURN_EFFORT=1` |
+| Gemini turn thinking | On Gemini 3 and 4 `generateContent` requests (Gemini API or Vertex) whose latest turn is only a clean function response (no human prompt, no error output), sets `thinkingConfig.thinkingLevel` to `LOW`. Never writes `thinkingBudget` and never overrides a caller's value | `gemini-turn-thinking` or `turn-effort-step`: either one turns it on, so turning it off under `max` takes both set to `false` |
 
 Every lossy layer stores the exact original before it sends the smaller form,
 and every rewrite is a pure function of the block's bytes. The first decision
 for a block is memoised in the PrefixCache and re-sent on every later turn, so
-none of these layers moves bytes inside a prefix the provider already cached.
-`TestCacheEconomicsGate` runs the stack across providers and fails on a cache
-bust caused by Caveman or a turn that costs more than it saves.
+the content layers only change blocks the provider has not cached yet. Aged
+epoch compaction is the one deliberate exception: it rewrites cached history,
+and only when its trigger (below) says that pays.
+
+`TestCacheEconomicsGate` replays 3-, 10- and 18-turn sessions on Anthropic,
+OpenAI Responses, Gemini, and an OpenAI-compatible mount, with structural
+compression, canonical tool order, and `ttl_aware` epoch compaction; trim-2
+and the provider levers are not in it. It fails on a cache bust caused by
+Caveman, a recovery handle that does not resolve, or a session whose
+cache-weighted input costs more than sending it uncompressed.
 
 ### Aged epoch compaction
 
@@ -296,10 +303,16 @@ requests. Bedrock `/invoke` for other model vendors and every count-tokens
 route stay byte-for-byte pass-through. `TestProviderAdapterConformanceContract`
 holds all eight adapter shapes to one contract.
 
+trim-2 needs the human ask as its query. The proxy reads it from Anthropic,
+OpenAI, Azure, OpenAI-compatible, and Gemini requests only, so on Bedrock and
+Vertex the structural Engine runs without trim-2.
+
 The Responses API WebSocket routes (`/v1/responses`, `/openai/v1/responses`,
 `/chatgpt/responses`) compress complete, unfragmented, masked text frames
 carrying `"type":"response.create"`. Binary, control, compressed (RSV),
-fragmented, oversized, and non-shrinking frames are forwarded verbatim.
+fragmented, oversized, and non-shrinking frames are forwarded verbatim. A
+frame gets content compression, trim-2 included, and canonical tool order; the
+tool-catalog shrink and the provider levers run on HTTP requests only.
 
 ## Streaming
 

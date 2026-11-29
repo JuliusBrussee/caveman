@@ -51,7 +51,9 @@ down to 169 tokens. It keeps the error and the stack frame too. It wins
 because 400 of the 404 lines are one template with the numbers changed, and
 folding repetition doesn't require knowing the question. In 5.0 the proxy runs
 both and sends whichever result is smaller, so an agent reading this log gets
-the older compressor's 169 tokens.
+the older compressor's 169 tokens. (Every token count in this post is
+Caveman's local `o200k_base` count, labelled `inferred`. Your provider's bill
+counts its own way.)
 
 We lead with a losing example because it explains what trim-2 is for. It
 isn't a replacement for the compressors Caveman already had. It covers the
@@ -208,14 +210,16 @@ to be opt-in:
 - **A stable prompt head.** The tool catalog gets shrunk, sorted into one
   order, and MCP tools are deferred. All of it is deterministic, so the start
   of the prompt never moves.
-- **Provider levers.** Anthropic's `clear_thinking`, a split cache lifetime
-  (an hour for tools and system prompt, five minutes for the growing
-  conversation), lower effort on mechanical "continue" turns, and low
-  thinking on Gemini's clean tool-loop turns.
+- **Provider levers.** On Anthropic API keys, `clear_thinking` and a split
+  cache lifetime (an hour for tools and system prompt, five minutes for the
+  growing conversation). Everywhere it's supported, lower effort on mechanical
+  "continue" turns, and low thinking on Gemini's clean tool-loop turns.
 
-The same pipeline now covers Bedrock (Converse and Anthropic-wire Invoke) and
-the Responses API over WebSocket, alongside Anthropic, OpenAI, Azure, Gemini,
-and Vertex. On the CLI side, support for all ten agents moved behind one typed
+Structural compression now covers Bedrock (Converse and Anthropic-wire
+Invoke) as well as Anthropic, OpenAI, Azure, Gemini, and Vertex. trim-2 doesn't
+run on Bedrock or Vertex yet, because the proxy doesn't read your question out
+of those requests. The Responses API over WebSocket gets content compression,
+trim-2 included, but not the catalog shrink or the provider levers. On the CLI side, support for all ten agents moved behind one typed
 adapter interface with a shared contract test. The
 [release notes](../releases/v5.0.0.md) have the full list, and
 [Compress mode in 5.0](../technical/proxy-and-providers.md#compress-mode-in-50)
