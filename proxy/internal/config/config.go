@@ -471,10 +471,32 @@ func (c Config) withDefaults() Config {
 	default:
 		c.SubscriptionCompress = "off"
 	}
+	switch strings.ToLower(strings.TrimSpace(c.SavingsProfile)) {
+	case "":
+		// Compress mode defaults to the cache-safe max savings profile (smart_max
+		// birth pruning + schema shrink + canonical tools + defer + split-TTL +
+		// effort/thinking stepping). Record mode stays standard (pass-through).
+		if c.Mode == "compress" {
+			c.SavingsProfile = "max"
+		} else {
+			c.SavingsProfile = "standard"
+		}
+	case "max":
+		c.SavingsProfile = "max"
+	case "standard":
+		c.SavingsProfile = "standard"
+	default:
+		// Unknown explicit profile fails closed to standard.
+		c.SavingsProfile = "standard"
+	}
 	switch strings.ToLower(strings.TrimSpace(c.TrimLevel)) {
 	case "":
-		c.TrimLevel = "balanced"
-	case "off", "conservative", "balanced", "aggressive", "max":
+		if c.SavingsProfile == "max" {
+			c.TrimLevel = "smart_max"
+		} else {
+			c.TrimLevel = "balanced"
+		}
+	case "off", "conservative", "balanced", "smart_max", "aggressive", "max":
 		c.TrimLevel = strings.ToLower(strings.TrimSpace(c.TrimLevel))
 	default:
 		c.TrimLevel = "off"
@@ -486,12 +508,6 @@ func (c Config) withDefaults() Config {
 		c.EpochCompact = strings.ToLower(strings.TrimSpace(c.EpochCompact))
 	default:
 		c.EpochCompact = "off"
-	}
-	switch strings.ToLower(strings.TrimSpace(c.SavingsProfile)) {
-	case "max":
-		c.SavingsProfile = "max"
-	default:
-		c.SavingsProfile = "standard"
 	}
 	if c.SavingsProfile == "max" && c.ToolSchemaStrip == "" {
 		c.ToolSchemaStrip = "shrink"

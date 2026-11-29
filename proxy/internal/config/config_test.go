@@ -935,7 +935,7 @@ func TestLoad_EpochCompactDefaultsAndFailClosed(t *testing.T) {
 }
 
 func TestLoad_SavingsProfileMaxAndOverrides(t *testing.T) {
-	t.Run("default standard", func(t *testing.T) {
+	t.Run("compress mode defaults to max profile with smart_max trim_level", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "caveman.yaml")
 		if err := os.WriteFile(path, []byte("mode: compress\n"), 0o600); err != nil {
 			t.Fatal(err)
@@ -944,14 +944,37 @@ func TestLoad_SavingsProfileMaxAndOverrides(t *testing.T) {
 		if err != nil {
 			t.Fatalf("load: %v", err)
 		}
-		if cfg.SavingsProfile != "standard" {
-			t.Fatalf("SavingsProfile = %q, want standard", cfg.SavingsProfile)
+		if cfg.SavingsProfile != "max" || cfg.TrimLevel != "smart_max" || cfg.ToolSchemaStrip != "shrink" {
+			t.Fatalf("got profile=%q trim=%q strip=%q, want max/smart_max/shrink", cfg.SavingsProfile, cfg.TrimLevel, cfg.ToolSchemaStrip)
 		}
-		if cfg.ToolSchemaStrip != "off" {
-			t.Fatalf("ToolSchemaStrip = %q, want off in standard profile", cfg.ToolSchemaStrip)
+		for _, id := range []string{
+			"canonical-tool-order",
+			"anthropic-defer-mcp-tools",
+			"openai-defer-mcp-tools",
+			"anthropic-clear-thinking",
+			"anthropic-split-cache-ttl",
+			"gemini-turn-thinking",
+			"turn-effort-step",
+		} {
+			if !cfg.Optimizers[id] {
+				t.Errorf("expected optimizer %q enabled by default in compress mode", id)
+			}
 		}
 	})
-	t.Run("max profile enables bundle and respects explicit opt-out", func(t *testing.T) {
+	t.Run("explicit standard profile opts down cleanly", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "caveman.yaml")
+		if err := os.WriteFile(path, []byte("mode: compress\nsavings_profile: standard\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Load(path)
+		if err != nil {
+			t.Fatalf("load: %v", err)
+		}
+		if cfg.SavingsProfile != "standard" || cfg.TrimLevel != "balanced" || cfg.ToolSchemaStrip != "off" {
+			t.Fatalf("got profile=%q trim=%q strip=%q, want standard/balanced/off", cfg.SavingsProfile, cfg.TrimLevel, cfg.ToolSchemaStrip)
+		}
+	})
+	t.Run("max profile respects explicit opt-out", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "caveman.yaml")
 		body := "mode: compress\nsavings_profile: max\noptimizers:\n  turn-effort-step: false\n"
 		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
@@ -963,11 +986,6 @@ func TestLoad_SavingsProfileMaxAndOverrides(t *testing.T) {
 		}
 		if cfg.SavingsProfile != "max" || cfg.ToolSchemaStrip != "shrink" {
 			t.Fatalf("got profile=%q strip=%q, want max/shrink", cfg.SavingsProfile, cfg.ToolSchemaStrip)
-		}
-		for _, id := range []string{"canonical-tool-order", "anthropic-defer-mcp-tools", "openai-defer-mcp-tools", "anthropic-clear-thinking"} {
-			if !cfg.Optimizers[id] {
-				t.Errorf("expected optimizer %q enabled in max profile", id)
-			}
 		}
 		if cfg.Optimizers["turn-effort-step"] {
 			t.Error("explicit optimizers.turn-effort-step: false must not be overwritten by max profile")
@@ -983,8 +1001,8 @@ func TestLoad_SavingsProfileMaxAndOverrides(t *testing.T) {
 		if err != nil {
 			t.Fatalf("load: %v", err)
 		}
-		if cfg.SavingsProfile != "standard" {
-			t.Fatalf("SavingsProfile = %q, want standard", cfg.SavingsProfile)
+		if cfg.SavingsProfile != "standard" || cfg.TrimLevel != "balanced" {
+			t.Fatalf("got profile=%q trim=%q, want standard/balanced", cfg.SavingsProfile, cfg.TrimLevel)
 		}
 	})
 }

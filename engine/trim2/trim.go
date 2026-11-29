@@ -125,6 +125,14 @@ var Points = map[string]Policy{
 		TopK: 3, Headers: 1, CodeHeaders: 2,
 		Gap: 1, MaxGapBytes: 40, MinChars: 512, MinCodeChars: 512, MinQueryTerms: 1, MinCut: 0.05,
 	},
+	// smart_max pairs Edit-safe balanced pruning on source code and diffs with
+	// max pruning on high-volume non-code outputs (logs, search, prose, dumps).
+	// Shape dispatch happens deterministically from context bytes inside Compress.
+	"smart_max": {
+		Lambda: 0.0190, ProbPower: 1.15, TokenBeta: 0.50, MarkerTokens: 5.5, Cohesion: 0.02, MeanScale: 0.40,
+		TopK: 3, Headers: 1, CodeHeaders: 3, CodeContext: 1, CodePadMinShare: 0,
+		Gap: 1, MaxGapBytes: 40, MinChars: 512, MinCodeChars: 900, MinQueryTerms: 1, MinCut: 0.05,
+	},
 }
 
 // DefaultPoint is used when Options.Point is empty.
@@ -179,6 +187,14 @@ func Compress(context, query string, opts Options) Result {
 		return unchanged(context, name, policy, "context over 200,000 lines")
 	case strings.Contains(context, "…") && markerLine.MatchString(context):
 		return unchanged(context, name, policy, "context has a line that reads as an elision marker")
+	}
+	if opts.Policy == nil && name == "smart_max" {
+		shape := ClassifyShape(strings.Split(context, "\n"))
+		if shape == ShapeCode || shape == ShapeDiff {
+			policy = Points["balanced"]
+		} else {
+			policy = Points["max"]
+		}
 	}
 	if policy.MinCodeChars > policy.MinChars && len(context) < policy.MinCodeChars {
 		if ClassifyShape(strings.Split(context, "\n")) == ShapeCode {

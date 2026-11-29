@@ -16,7 +16,7 @@ const minInlineTrimBytes = 1536
 // "aggressive", "max" ("" or "off" disables inline trim-2).
 func (r *Runtime) SetInlineTrimLevel(level string) {
 	switch strings.ToLower(strings.TrimSpace(level)) {
-	case "conservative", "balanced", "aggressive", "max":
+	case "conservative", "balanced", "smart_max", "aggressive", "max":
 		r.inlineTrimLevel = strings.ToLower(strings.TrimSpace(level))
 	default:
 		r.inlineTrimLevel = ""
@@ -29,7 +29,7 @@ func (r *Runtime) effectiveInlineTrimLevel() string {
 	}
 	envLevel := strings.ToLower(strings.TrimSpace(os.Getenv("CAVEMAN_NATIVE_TRIM_LEVEL")))
 	switch envLevel {
-	case "conservative", "balanced", "aggressive", "max":
+	case "conservative", "balanced", "smart_max", "aggressive", "max":
 		return envLevel
 	default:
 		return ""

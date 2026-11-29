@@ -415,7 +415,7 @@ func normalizeTrimLevel(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "":
 		return trim2.DefaultPoint
-	case "off", "conservative", "balanced", "aggressive", "max":
+	case "off", "conservative", "balanced", "smart_max", "aggressive", "max":
 		return strings.ToLower(strings.TrimSpace(raw))
 	default:
 		return "off"
@@ -589,7 +589,7 @@ func (c *engineCompressor) EstimateSegmentRichQuery(segment []byte, userQuery, r
 
 func (c *engineCompressor) trim2BestOfAllowed(contentType string) bool {
 	switch c.trimLevel {
-	case "balanced":
+	case "balanced", "smart_max":
 		switch contentType {
 		case "json", "tabular", "html", "config", "test-report":
 			return false

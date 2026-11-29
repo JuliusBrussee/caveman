@@ -389,6 +389,42 @@ func TestCodeEditSpanContiguity(t *testing.T) {
 	}
 }
 
+func TestSmartMaxShapeAsymmetry(t *testing.T) {
+	// On source code, smart_max must produce the exact Edit-safe output of balanced.
+	code := strings.Repeat(strings.Join([]string{
+		"package auth",
+		"func VerifyToken(tok string) error {",
+		"    if tok == \"\" {",
+		"        return errors.New(\"empty token\")",
+		"    }",
+		"    return nil",
+		"}",
+	}, "\n")+"\n", 15)
+	query := "Why does VerifyToken return empty token error?"
+	gotCode := Compress(code, query, Options{Point: "smart_max"})
+	wantCode := Compress(code, query, Options{Point: "balanced"})
+	if gotCode.Output != wantCode.Output || gotCode.Unchanged != wantCode.Unchanged {
+		t.Fatalf("smart_max on code diverged from balanced: got unchanged=%v len=%d, want unchanged=%v len=%d",
+			gotCode.Unchanged, len(gotCode.Output), wantCode.Unchanged, len(wantCode.Output))
+	}
+
+	// On non-code logs, smart_max must produce the exact max-grade cut.
+	log := logContext()
+	logQuery := "why did connection timeout happen?"
+	gotLog := Compress(log, logQuery, Options{Point: "smart_max"})
+	wantLog := Compress(log, logQuery, Options{Point: "max"})
+	if gotLog.Output != wantLog.Output || gotLog.Unchanged != wantLog.Unchanged {
+		t.Fatalf("smart_max on log diverged from max: got unchanged=%v len=%d, want unchanged=%v len=%d",
+			gotLog.Unchanged, len(gotLog.Output), wantLog.Unchanged, len(wantLog.Output))
+	}
+
+	// Deterministic across repeated calls (required for 0 cache busts).
+	gotLog2 := Compress(log, logQuery, Options{Point: "smart_max"})
+	if gotLog2.Output != gotLog.Output {
+		t.Fatal("smart_max output was not deterministic")
+	}
+}
+
 // benchContext mixes log, code and prose lines up to about n cl100k tokens
 // (four bytes a token).
 func benchContext(n int) string {
