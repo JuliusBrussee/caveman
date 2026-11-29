@@ -782,6 +782,9 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 	if run != nil && run.dropBlocks {
 		upstreamHeaders = withBeta(upstreamHeaders, bindingBeta)
 	}
+	if slices.Contains(transform.OptimizerIDs, "anthropic-clear-thinking") {
+		upstreamHeaders = withBeta(upstreamHeaders, "context-management-2025-06-27")
+	}
 	healHeaders := upstreamHeaders // the marks heal carries no marks, so no per-message beta
 	if run != nil && run.marked && !run.wire.responses {
 		upstreamHeaders = withPerMessageBeta(upstreamHeaders)
@@ -1804,6 +1807,7 @@ func (s *Server) rewriteRequest(
 
 	var (
 		epochConvKey     string
+		epochEcon        providerEpochEconomics
 		epochTTLExpired  bool
 		epochTurnCount   int
 		epochLastCompact int
@@ -1813,7 +1817,8 @@ func (s *Server) rewriteRequest(
 	)
 	if s.epoch != nil && len(lockedRoutes) == 0 && s.prefixCache != nil {
 		epochConvKey = epochConversationKey(sessionID, meta.Provider, meta.Model, blocks)
-		epochTTLExpired, epochTurnCount, epochLastCompact, _, epochFrozen = s.epoch.beginTurn(epochConvKey, body)
+		epochEcon = epochEconomicsFor(meta.Provider, meta.Model, body)
+		epochTTLExpired, epochTurnCount, epochLastCompact, _, epochFrozen = s.epoch.beginTurn(epochConvKey, epochEcon)
 	}
 
 	query, richQuery := extractRichCompressionQuery(meta.Provider, meta.Endpoint, body)
@@ -2061,18 +2066,26 @@ func (s *Server) rewriteRequest(
 			if len(replacements[i]) > 0 {
 				wire = replacements[i]
 			}
+			cmdKey, hasCmd := agedReadOnlyCommandKey(block.content)
 			candidates = append(candidates, epochToolCandidate{
 				blockIdx:     i,
 				digest:       blockDigests[i],
+				cmdKey:       cmdKey,
+				hasCmdKey:    hasCmd,
+				isCode:       isEditSensitiveToolBody(block.content),
 				currentWire:  wire,
 				currentTok:   countBlockTokens(wire),
 				alreadyEpoch: blockEpochFrozen[i],
 			})
 		}
-		if trigger, drainEnd := s.epoch.shouldTriggerEpoch(epochTTLExpired, epochTurnCount, epochLastCompact, candidates); trigger {
+		if trigger, drainEnd := s.epoch.shouldTriggerEpoch(epochEcon, epochTTLExpired, epochTurnCount, epochLastCompact, candidates); trigger {
 			latestDigestPos := make(map[[32]byte]int, len(candidates))
+			latestCmdPos := make(map[[32]byte]int)
 			for ci, c := range candidates {
 				latestDigestPos[c.digest] = ci
+				if c.hasCmdKey {
+					latestCmdPos[c.cmdKey] = ci
+				}
 			}
 			epochScorer, _ := s.compressor.(EpochLineScorer)
 			epochQuery := richQuery
@@ -2102,8 +2115,8 @@ func (s *Server) rewriteRequest(
 					}
 					handle = h
 				}
-				superseded := latestDigestPos[c.digest] > ci
-				out, newTok, ok := compactAgedToolBlock(blocks[c.blockIdx].content, c.currentWire, epochQuery, superseded, handle, epochScorer)
+				superseded := latestDigestPos[c.digest] > ci || (c.hasCmdKey && latestCmdPos[c.cmdKey] > ci)
+				out, newTok, ok := compactAgedToolBlock(blocks[c.blockIdx].content, c.currentWire, epochQuery, superseded, c.isCode, handle, epochScorer)
 				if !ok || newTok >= c.currentTok {
 					continue
 				}
@@ -2117,9 +2130,9 @@ func (s *Server) rewriteRequest(
 				})
 				epochSavedTok += c.currentTok - newTok
 			}
-			minSave := epochMinSaveHot
+			minSave := epochEcon.minSaveHot
 			if epochTTLExpired {
-				minSave = epochMinSaveTTLExpired
+				minSave = epochEcon.minSaveTTL
 			}
 			if epochSavedTok >= minSave && len(planned) > 0 {
 				epochPending = make(map[[32]byte]compactedEpochEntry, len(planned))

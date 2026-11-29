@@ -39,7 +39,8 @@ func (a Adapter) ApplyProviderNativeTransforms(ctx context.Context, body provide
 	explicitEnabled := policy.OptimizerEnabled(OptimizerID)
 	automaticEnabled := policy.OptimizerEnabled(AutomaticPromptCacheOptimizerID)
 	deferEnabled := policy.OptimizerEnabled(DeferMCPToolsOptimizerID)
-	if !explicitEnabled && !automaticEnabled && !deferEnabled {
+	clearThinkingEnabled := policy.OptimizerEnabled(ClearThinkingOptimizerID)
+	if !explicitEnabled && !automaticEnabled && !deferEnabled && !clearThinkingEnabled {
 		return passthrough, nil
 	}
 	if policy.AuthMode != "" && policy.AuthMode != "payg" {
@@ -57,6 +58,16 @@ func (a Adapter) ApplyProviderNativeTransforms(ctx context.Context, body provide
 			cur = deferred
 			optimizerIDs = append(optimizerIDs, DeferMCPToolsOptimizerID)
 			// Re-decode so breakpoint placement below sees the newly deferred tools.
+			root = nil
+			if json.Unmarshal(cur, &root) != nil {
+				return providers.TransformResult{Body: cur, OptimizerIDs: optimizerIDs}, nil
+			}
+		}
+	}
+	if clearThinkingEnabled && clearThinkingEligibleEndpoint(meta) {
+		if cleared, ok := applyClearThinking(cur, root); ok {
+			cur = cleared
+			optimizerIDs = append(optimizerIDs, ClearThinkingOptimizerID)
 			root = nil
 			if json.Unmarshal(cur, &root) != nil {
 				return providers.TransformResult{Body: cur, OptimizerIDs: optimizerIDs}, nil
