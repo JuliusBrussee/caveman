@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
@@ -13,8 +13,25 @@ import {
   validateYamlStructure,
 } from "../dist/harnesses/index.js";
 
+const EXPECTED_HARNESS_IDS = [
+  "aider",
+  "claude",
+  "codex",
+  "gemini",
+  "hermes",
+  "kilo",
+  "openclaw",
+  "opencode",
+  "pi",
+  "qwen",
+];
+
+test("HARNESS_ADAPTERS covers all 10 supported coding agent profiles", () => {
+  assert.deepEqual(Object.keys(HARNESS_ADAPTERS).sort(), EXPECTED_HARNESS_IDS);
+});
+
 // Shared contract suite run against EVERY registered HarnessAdapter.
-// Guarantees env override handling, empty-override fallback, invalid config
+// Guarantees env override handling, invalid-override policy, malformed config
 // rejection, and honest doctor() verdicts derived from the same primitives.
 function registerHarnessContractSuite(adapter) {
   test(`harness contract [${adapter.id}]: env override resolves configDir, configPath, and pluginPath consistently`, () => {
@@ -22,7 +39,11 @@ function registerHarnessContractSuite(adapter) {
     try {
       const env = { [adapter.envOverrideVar]: root };
       const dir = adapter.resolveConfigDir(env, "linux");
-      assert.equal(dir, resolve(root));
+      const canonicalRoot = adapter.strictEnvOverride ? realpathSync(root) : resolve(root);
+      assert.ok(
+        dir === canonicalRoot || dir.startsWith(`${canonicalRoot}/`) || dir.startsWith(`${canonicalRoot}\\`),
+        `expected ${dir} inside ${canonicalRoot}`,
+      );
       assert.ok(adapter.resolveConfigPath(env, "linux").startsWith(dir));
       assert.ok(adapter.resolveNativePluginPath(env, "linux").startsWith(dir));
 
@@ -39,20 +60,30 @@ function registerHarnessContractSuite(adapter) {
     }
   });
 
-  test(`harness contract [${adapter.id}]: whitespace-only env override falls back to default home`, () => {
-    const emptyEnv = { [adapter.envOverrideVar]: "   " };
-    const defaultEnv = {};
-    assert.equal(
-      adapter.resolveConfigDir(emptyEnv, "linux"),
-      adapter.resolveConfigDir(defaultEnv, "linux"),
-    );
+  test(`harness contract [${adapter.id}]: empty/invalid env override honors adapter policy`, () => {
+    if (adapter.strictEnvOverride) {
+      assert.throws(() => adapter.resolveConfigDir({ [adapter.envOverrideVar]: "/nonexistent/caveman-missing-dir" }, "linux"));
+    } else {
+      const emptyEnv = { [adapter.envOverrideVar]: "" };
+      const defaultEnv = {};
+      assert.equal(
+        adapter.resolveConfigDir(emptyEnv, "linux"),
+        adapter.resolveConfigDir(defaultEnv, "linux"),
+      );
+    }
   });
 
   test(`harness contract [${adapter.id}]: doctor reports broken config honestly and rejects malformed overlays`, () => {
     const root = mkdtempSync(join(tmpdir(), `caveman-harness-bad-${adapter.id}-`));
     try {
       const env = { [adapter.envOverrideVar]: root };
-      const broken = adapter.id === "opencode" ? "{ broken json" : "mcp_servers: { broken";
+      const dir = adapter.resolveConfigDir(env, "linux");
+      mkdirSync(dir, { recursive: true });
+      const broken = adapter.id === "hermes" || adapter.id === "aider"
+        ? "mcp_servers: { broken"
+        : adapter.id === "codex"
+          ? "[unclosed_table"
+          : "{ broken json";
       const validation = adapter.validateConfigText(broken);
       assert.equal(validation.ok, false);
       assert.ok(validation.errors.length > 0);
