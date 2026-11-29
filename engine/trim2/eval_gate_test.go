@@ -646,7 +646,8 @@ func runEvalSuite(t *testing.T, label string, suite []evalCase, logAllMisses boo
 		crlfCtx := strings.ReplaceAll(tc.context, "\n", "\r\n")
 		rLF := Compress(tc.context, tc.query, Options{Point: "smart_max"})
 		rCR := Compress(crlfCtx, tc.query, Options{Point: "smart_max"})
-		if rLF.KeptLines != rCR.KeptLines || rLF.Unchanged != rCR.Unchanged {
+		if rLF.KeptLines != rCR.KeptLines || rLF.Unchanged != rCR.Unchanged ||
+			strings.ReplaceAll(rCR.Output, "\r\n", "\n") != rLF.Output {
 			crlfDrifts++
 			t.Logf("  [CRLF DRIFT] %-32s LF=%dL(unch=%v) CRLF=%dL(unch=%v)",
 				tc.name, rLF.KeptLines, rLF.Unchanged, rCR.KeptLines, rCR.Unchanged)

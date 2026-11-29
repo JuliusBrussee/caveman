@@ -572,4 +572,14 @@ func TestHybridTrim2ProtectsStructuredJSONAndHTML(t *testing.T) {
 	if !bytes.Contains(outHTML, []byte("svc-27")) || !bytes.Contains(outHTML, []byte("CRITICAL")) {
 		t.Fatalf("aggressive hybrid dropped HTML dashboard SLO breach rows:\n%s", string(outHTML))
 	}
+
+	// 3. Exhaustive whole-file review of a Go file containing diff header literals
+	// must fail closed verbatim even though trim-2's shape classifier sees diff headers.
+	goWithDiffLit := []byte("package sample\n\nconst fixture = \"diff --git a/x.go b/x.go\\n@@ -1,2 +1,2 @@\\n-old\\n+new\\n\"\n\n" +
+		strings.Repeat("func helperFunc(v int) int {\n\tif v < 0 {\n\t\treturn 0\n\t}\n\treturn v + 1\n}\n\n", 18))
+	exQ := "Review this entire file line by line"
+	outGo, _, _ := smartComp.CompressSegmentRichQuery(goWithDiffLit, exQ, exQ)
+	if !bytes.Equal(outGo, goWithDiffLit) {
+		t.Fatalf("exhaustive review elided Go file containing diff literal: orig=%d got=%d", len(goWithDiffLit), len(outGo))
+	}
 }

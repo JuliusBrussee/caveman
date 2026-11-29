@@ -328,8 +328,13 @@ func applyCodeUnitPooling(lines []string, scores []float64, blank []bool, indent
 			if hop == 1 {
 				decay = 0.60
 			}
+			// Snapshot prior-hop scores so declaration order never changes propagation.
+			prev := make([]float64, len(units))
+			for ui := range units {
+				prev[ui] = max(unitPeak[ui], propagated[ui])
+			}
 			for ui, callees := range adj {
-				src := max(unitPeak[ui], propagated[ui])
+				src := prev[ui]
 				if src < hotThresh {
 					continue
 				}

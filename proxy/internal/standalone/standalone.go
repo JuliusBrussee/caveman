@@ -563,6 +563,9 @@ func (c *engineCompressor) isExhaustiveCodeRead(segment []byte, userQuery string
 	if len(dc.TrailingReminder) > 0 && bytes.HasSuffix(segment, dc.TrailingReminder) {
 		body = segment[:len(segment)-len(dc.TrailingReminder)]
 	}
+	if c.eng.Detect(body) == "code" {
+		return true
+	}
 	return trim2.ClassifyShape(strings.Split(string(body), "\n")) == trim2.ShapeCode
 }
 

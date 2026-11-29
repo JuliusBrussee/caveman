@@ -11,7 +11,6 @@ import (
 
 	"modernc.org/quickjs"
 
-	"github.com/JuliusBrussee/caveman/engine/trim2"
 	"github.com/JuliusBrussee/caveman/mcp"
 )
 
@@ -308,6 +307,7 @@ func (g *Gateway) handleExecuteJS(args executeArgs, maxOut int, allowWrites bool
 		doneCh        = make(chan jsCallCompletion, maxJSToolCalls+4)
 	)
 
+	trimCalls := 0
 	if err := vm.RegisterHostFunc("__caveman_trim", func(hArgs []any) (any, error) {
 		if len(hArgs) < 2 {
 			return "", nil
@@ -323,11 +323,9 @@ func (g *Gateway) handleExecuteJS(args executeArgs, maxOut int, allowWrites bool
 				level = strings.TrimSpace(l)
 			}
 		}
-		res := trim2.Compress(text, query, trim2.Options{Point: level})
-		if res.Unchanged || res.Output == "" {
-			return text, nil
-		}
-		return res.Output, nil
+		trimCalls++
+		key := fmt.Sprintf("trim_%d", trimCalls)
+		return g.trimTextWithRecovery(text, query, level, key, ccrHandles), nil
 	}); err != nil {
 		return mcp.ToolError("cave_js_error", fmt.Sprintf("register QuickJS trim: %v", err))
 	}

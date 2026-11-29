@@ -291,7 +291,7 @@ func TestCodemodeTrimPipelineOpQuickJSHelperAndOversizedStringResult(t *testing.
 		}
 	}
 
-	// 1. Oversized multi-line string result auto-trims inner string while keeping valid JSON + CCR handle.
+	// 1. Oversized multi-line string result auto-trims inner string while keeping 100% valid JSON + CCR recovery_handle.
 	args1, _ := json.Marshal(map[string]any{
 		"steps": []map[string]any{{"id": "s1", "op": "call", "tool": "logs.get_logs"}},
 	})
@@ -300,11 +300,24 @@ func TestCodemodeTrimPipelineOpQuickJSHelperAndOversizedStringResult(t *testing.
 		t.Fatalf("auto-trim call failed: %+v", res1)
 	}
 	txt1 := res1.Content[0].Text
-	if len(txt1) >= len(rawLog)/2 || !strings.Contains(txt1, "ledger-db timeout") || !strings.Contains(txt1, "<<ccr:") {
-		t.Fatalf("oversized string result was not trimmed with CCR handle: len=%d (raw=%d)\n%s", len(txt1), len(rawLog), txt1)
+	if !json.Valid([]byte(txt1)) {
+		t.Fatalf("auto-trimmed result must remain valid JSON, got:\n%s", txt1)
+	}
+	var env1 struct {
+		Result         string `json:"result"`
+		RecoveryHandle string `json:"recovery_handle"`
+	}
+	if err := json.Unmarshal([]byte(txt1), &env1); err != nil {
+		t.Fatalf("unmarshal auto-trimmed envelope: %v", err)
+	}
+	if len(txt1) >= len(rawLog)/2 || !strings.Contains(env1.Result, "ledger-db timeout") || env1.RecoveryHandle == "" {
+		t.Fatalf("oversized string result was not trimmed with valid recovery_handle: len=%d (raw=%d)\n%s", len(txt1), len(rawLog), txt1)
+	}
+	if orig, err := store.Get(env1.RecoveryHandle); err != nil || !strings.Contains(string(orig), "processed batch 200 ok") {
+		t.Fatalf("recovery_handle %q did not restore original envelope: err=%v", env1.RecoveryHandle, err)
 	}
 
-	// 2. Explicit `op: "trim"` pipeline step lets the model prune with its own query.
+	// 2. Explicit `op: "trim"` pipeline step archives exact original to CCR and returns handle.
 	args2, _ := json.Marshal(map[string]any{
 		"steps": []map[string]any{
 			{"id": "s1", "op": "call", "tool": "logs.get_logs"},
@@ -315,13 +328,28 @@ func TestCodemodeTrimPipelineOpQuickJSHelperAndOversizedStringResult(t *testing.
 	if res2.IsError || !strings.Contains(res2.Content[0].Text, "ledger-db timeout") || len(res2.Content[0].Text) >= len(rawLog)/2 {
 		t.Fatalf("op=trim failed: len=%d err=%v text=%s", len(res2.Content[0].Text), res2.IsError, res2.Content[0].Text)
 	}
+	var env2 struct {
+		CCRHandles map[string]string `json:"ccr_handles"`
+	}
+	if err := json.Unmarshal([]byte(res2.Content[0].Text), &env2); err != nil || env2.CCRHandles["s2"] == "" {
+		t.Fatalf("op=trim did not record CCR handle for trimmed step: %s", res2.Content[0].Text)
+	}
 
-	// 3. QuickJS `caveman.trim(text, query)` helper works inside sandboxed code.
+	// 3. QuickJS `caveman.trim(text, query)` on a computed string (never archived by upstream) MUST archive original in CCR before trimming!
 	args3, _ := json.Marshal(map[string]any{
-		"code": `const raw = await mcp.logs.get_logs({}); return caveman.trim(raw, "Why did ledger-db timeout happen?");`,
+		"code": `let lines = []; for (let i = 0; i < 120; i++) { lines.push("2026-11-29T10:00:00Z INFO computed row " + i + " ok"); } lines.push("2026-11-29T10:05:00Z ERROR computed ledger-db timeout"); return caveman.trim(lines.join("\n"), "Why did ledger-db timeout happen?");`,
 	})
 	res3 := execTool.Handler(args3)
-	if res3.IsError || !strings.Contains(res3.Content[0].Text, "ledger-db timeout") || len(res3.Content[0].Text) >= len(rawLog)/2 {
-		t.Fatalf("QuickJS caveman.trim failed: len=%d err=%v text=%s", len(res3.Content[0].Text), res3.IsError, res3.Content[0].Text)
+	if res3.IsError || !strings.Contains(res3.Content[0].Text, "computed ledger-db timeout") {
+		t.Fatalf("QuickJS caveman.trim failed: err=%v text=%s", res3.IsError, res3.Content[0].Text)
+	}
+	var env3 struct {
+		CCRHandles map[string]string `json:"ccr_handles"`
+	}
+	if err := json.Unmarshal([]byte(res3.Content[0].Text), &env3); err != nil || env3.CCRHandles["trim_1"] == "" {
+		t.Fatalf("QuickJS caveman.trim did not archive computed string to CCR: %s", res3.Content[0].Text)
+	}
+	if rec, err := store.Get(env3.CCRHandles["trim_1"]); err != nil || !strings.Contains(string(rec), "computed row 77 ok") {
+		t.Fatalf("QuickJS caveman.trim CCR handle did not restore computed input: err=%v", err)
 	}
 }

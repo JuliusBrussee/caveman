@@ -142,8 +142,8 @@ search results, prose, and dumps are what an agent skims, so they get `max`.
 The dispatch is a pure function of the context bytes, which keeps the result
 stable across turns.
 
-Token counts are strictly non-increasing from `conservative` through `balanced`,
-`aggressive`, and `max` across all payload shapes.
+Across the benchmarked dev and held-out suites, token counts are non-increasing
+from `conservative` through `balanced`, `aggressive`, and `max`.
 
 ## A worked example
 

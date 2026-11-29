@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/JuliusBrussee/caveman/proxy/providers"
+	"github.com/JuliusBrussee/caveman/proxy/providers/jsonsplice"
 )
 
 // maxCompressionQueryBytes bounds relevance-scoring work. Query context never
@@ -321,7 +322,7 @@ func extractBlockCompressionQueries(
 	case "anthropic":
 		entries = collectMessagesToolEntries(root["messages"], map[string]bool{"text": true})
 	case "gemini":
-		entries = collectGeminiToolEntries(root["contents"])
+		entries = collectGeminiToolEntries(body)
 	default:
 		return out
 	}
@@ -348,12 +349,17 @@ func extractBlockCompressionQueries(
 	return out
 }
 
+type toolCallMeta struct {
+	userQuery string
+	intent    string
+}
+
 func collectMessagesToolEntries(raw any, allowedBlockTypes map[string]bool) []chronologicalToolEntry {
 	messages, _ := raw.([]any)
 	var entries []chronologicalToolEntry
 	var curUser string
 	var curAssistantText string
-	toolByID := map[string]string{}
+	toolByID := map[string]toolCallMeta{}
 	recoveryIDs := map[string]bool{}
 
 	for _, rawMsg := range messages {
@@ -361,39 +367,45 @@ func collectMessagesToolEntries(raw any, allowedBlockTypes map[string]bool) []ch
 		role, _ := msg["role"].(string)
 		switch role {
 		case "user":
-			if q := compressionText(msg["content"], allowedBlockTypes); q != "" {
-				curUser = q
-			}
+			// Walk blocks in order so a follow-up text block appearing AFTER a
+			// tool_result in the same user message never retroactively overrides
+			// the query that originated the tool call.
 			if blocks, ok := msg["content"].([]any); ok {
 				for _, rawBlk := range blocks {
 					blk, _ := rawBlk.(map[string]any)
-					if blk["type"] != "tool_result" {
-						continue
-					}
-					id, _ := blk["tool_use_id"].(string)
-					if id != "" && recoveryIDs[id] {
-						continue
-					}
-					intent := toolByID[id]
-					if intent == "" {
-						intent = curAssistantText
-					} else if curAssistantText != "" {
-						intent = curAssistantText + "\n" + intent
-					}
-					uQ, rQ := combineRichQuery(curUser, intent)
-					if s, ok := blk["content"].(string); ok {
-						entries = append(entries, chronologicalToolEntry{content: s, userQuery: uQ, richQuery: rQ})
-					} else if sub, ok := blk["content"].([]any); ok {
-						for _, rawSub := range sub {
-							sb, _ := rawSub.(map[string]any)
-							if sb["type"] == "text" {
-								if s, ok := sb["text"].(string); ok {
-									entries = append(entries, chronologicalToolEntry{content: s, userQuery: uQ, richQuery: rQ})
+					typ, _ := blk["type"].(string)
+					if typ == "tool_result" {
+						id, _ := blk["tool_use_id"].(string)
+						if id != "" && recoveryIDs[id] {
+							continue
+						}
+						meta, hasMeta := toolByID[id]
+						origUser := curUser
+						if hasMeta && meta.userQuery != "" {
+							origUser = meta.userQuery
+						}
+						intent := meta.intent
+						if intent == "" {
+							intent = curAssistantText
+						}
+						uQ, rQ := combineRichQuery(origUser, intent)
+						if s, ok := blk["content"].(string); ok {
+							entries = append(entries, chronologicalToolEntry{content: s, userQuery: uQ, richQuery: rQ})
+						} else if sub, ok := blk["content"].([]any); ok {
+							for _, rawSub := range sub {
+								sb, _ := rawSub.(map[string]any)
+								if sb["type"] == "text" {
+									if s, ok := sb["text"].(string); ok {
+										entries = append(entries, chronologicalToolEntry{content: s, userQuery: uQ, richQuery: rQ})
+									}
 								}
 							}
 						}
 					}
 				}
+			}
+			if q := compressionText(msg["content"], allowedBlockTypes); q != "" {
+				curUser = q
 			}
 		case "assistant":
 			var txtParts []string
@@ -402,22 +414,38 @@ func collectMessagesToolEntries(raw any, allowedBlockTypes map[string]bool) []ch
 			} else if blocks, ok := msg["content"].([]any); ok {
 				for _, rawBlk := range blocks {
 					blk, _ := rawBlk.(map[string]any)
-					switch blk["type"] {
-					case "text":
+					if blk["type"] == "text" {
 						if t, _ := blk["text"].(string); strings.TrimSpace(t) != "" {
 							txtParts = append(txtParts, tailUTF8(strings.TrimSpace(t), 300))
 						}
-					case "tool_use":
-						id, _ := blk["id"].(string)
-						name, _ := blk["name"].(string)
-						if name != "" {
-							if providers.IsRecoveryToolName(name) && id != "" {
-								recoveryIDs[id] = true
-							}
-							args, _ := blk["input"].(map[string]any)
-							if id != "" {
-								toolByID[id] = formatToolCallSummary(name, args)
-							}
+					}
+				}
+			}
+			curAssistantText = strings.Join(txtParts, "\n")
+			attachIntent := func(summary string) string {
+				if curAssistantText == "" {
+					return summary
+				}
+				if summary == "" {
+					return curAssistantText
+				}
+				return curAssistantText + "\n" + summary
+			}
+			if blocks, ok := msg["content"].([]any); ok {
+				for _, rawBlk := range blocks {
+					blk, _ := rawBlk.(map[string]any)
+					if blk["type"] != "tool_use" {
+						continue
+					}
+					id, _ := blk["id"].(string)
+					name, _ := blk["name"].(string)
+					if name != "" {
+						if providers.IsRecoveryToolName(name) && id != "" {
+							recoveryIDs[id] = true
+						}
+						args, _ := blk["input"].(map[string]any)
+						if id != "" {
+							toolByID[id] = toolCallMeta{userQuery: curUser, intent: attachIntent(formatToolCallSummary(name, args))}
 						}
 					}
 				}
@@ -437,24 +465,26 @@ func collectMessagesToolEntries(raw any, allowedBlockTypes map[string]bool) []ch
 							_ = json.Unmarshal([]byte(argStr), &parsed)
 						}
 						if id != "" {
-							toolByID[id] = formatToolCallSummary(name, parsed)
+							toolByID[id] = toolCallMeta{userQuery: curUser, intent: attachIntent(formatToolCallSummary(name, parsed))}
 						}
 					}
 				}
 			}
-			curAssistantText = strings.Join(txtParts, "\n")
 		case "tool":
 			id, _ := msg["tool_call_id"].(string)
 			if id != "" && recoveryIDs[id] {
 				continue
 			}
-			intent := toolByID[id]
+			meta, hasMeta := toolByID[id]
+			origUser := curUser
+			if hasMeta && meta.userQuery != "" {
+				origUser = meta.userQuery
+			}
+			intent := meta.intent
 			if intent == "" {
 				intent = curAssistantText
-			} else if curAssistantText != "" {
-				intent = curAssistantText + "\n" + intent
 			}
-			uQ, rQ := combineRichQuery(curUser, intent)
+			uQ, rQ := combineRichQuery(origUser, intent)
 			if s, ok := msg["content"].(string); ok {
 				entries = append(entries, chronologicalToolEntry{content: s, userQuery: uQ, richQuery: rQ})
 			} else if sub, ok := msg["content"].([]any); ok {
@@ -474,7 +504,7 @@ func collectOpenAIResponsesToolEntries(raw any) []chronologicalToolEntry {
 	items, _ := raw.([]any)
 	var entries []chronologicalToolEntry
 	var curUser string
-	toolByID := map[string]string{}
+	toolByID := map[string]toolCallMeta{}
 	recoveryIDs := map[string]bool{}
 	allowed := map[string]bool{"text": true, "input_text": true}
 
@@ -501,7 +531,7 @@ func collectOpenAIResponsesToolEntries(raw any) []chronologicalToolEntry {
 					_ = json.Unmarshal([]byte(argStr), &parsed)
 				}
 				if id != "" {
-					toolByID[id] = formatToolCallSummary(name, parsed)
+					toolByID[id] = toolCallMeta{userQuery: curUser, intent: formatToolCallSummary(name, parsed)}
 				}
 			}
 		case "custom_tool_call":
@@ -528,7 +558,7 @@ func collectOpenAIResponsesToolEntries(raw any) []chronologicalToolEntry {
 					appendToolArgsSummary(&b, parsed)
 				}
 				if id != "" {
-					toolByID[id] = strings.TrimSpace(b.String())
+					toolByID[id] = toolCallMeta{userQuery: curUser, intent: strings.TrimSpace(b.String())}
 				}
 			}
 		case "function_call_output", "custom_tool_call_output":
@@ -536,7 +566,12 @@ func collectOpenAIResponsesToolEntries(raw any) []chronologicalToolEntry {
 			if id != "" && recoveryIDs[id] {
 				continue
 			}
-			uQ, rQ := combineRichQuery(curUser, toolByID[id])
+			meta, hasMeta := toolByID[id]
+			origUser := curUser
+			if hasMeta && meta.userQuery != "" {
+				origUser = meta.userQuery
+			}
+			uQ, rQ := combineRichQuery(origUser, meta.intent)
 			if s, ok := item["output"].(string); ok {
 				entries = append(entries, chronologicalToolEntry{content: s, userQuery: uQ, richQuery: rQ})
 			} else if arr, ok := item["output"].([]any); ok {
@@ -552,52 +587,124 @@ func collectOpenAIResponsesToolEntries(raw any) []chronologicalToolEntry {
 	return entries
 }
 
-func collectGeminiToolEntries(raw any) []chronologicalToolEntry {
-	contents, _ := raw.([]any)
+// collectGeminiToolEntries walks Gemini `contents` directly over wire JSON spans
+// so multi-field functionResponse objects preserve exact byte order (matching
+// gemini.CollectCandidates), parallel calls match by ID or FIFO order per name,
+// and follow-up text after a functionResponse never overrides its prompt.
+func collectGeminiToolEntries(body []byte) []chronologicalToolEntry {
+	root, ok := jsonsplice.Root(body)
+	if !ok {
+		return nil
+	}
+	contentsSpan, ok := jsonsplice.Field(body, root, "contents")
+	if !ok {
+		return nil
+	}
+	items, ok := jsonsplice.Elements(body, contentsSpan)
+	if !ok {
+		return nil
+	}
 	var entries []chronologicalToolEntry
 	var curUser string
-	lastCallByName := map[string]string{}
+	callByID := map[string]toolCallMeta{}
+	callQueueByName := map[string][]toolCallMeta{}
 
-	for _, rawContent := range contents {
-		content, _ := rawContent.(map[string]any)
-		role, _ := content["role"].(string)
-		parts, _ := content["parts"].([]any)
+	for _, item := range items {
+		roleSpan, ok := jsonsplice.Field(body, item, "role")
+		if !ok {
+			continue
+		}
+		role, ok := jsonsplice.String(body, roleSpan)
+		if !ok {
+			continue
+		}
+		partsSpan, ok := jsonsplice.Field(body, item, "parts")
+		if !ok {
+			continue
+		}
+		parts, ok := jsonsplice.Elements(body, partsSpan)
+		if !ok {
+			continue
+		}
 		switch role {
 		case "user":
-			if q := geminiUserText(parts); q != "" {
-				curUser = q
-			}
-			for _, rawPart := range parts {
-				part, _ := rawPart.(map[string]any)
-				fr, ok := part["functionResponse"].(map[string]any)
-				if !ok {
+			var msgTexts []string
+			for _, part := range parts {
+				if frSpan, found := jsonsplice.Field(body, part, "functionResponse"); found {
+					var name, id string
+					if ns, ok := jsonsplice.Field(body, frSpan, "name"); ok {
+						name, _ = jsonsplice.String(body, ns)
+					}
+					if providers.IsRecoveryToolName(name) {
+						continue
+					}
+					if is, ok := jsonsplice.Field(body, frSpan, "id"); ok {
+						id, _ = jsonsplice.String(body, is)
+					}
+					respSpan, found := jsonsplice.Field(body, frSpan, "response")
+					if !found {
+						continue
+					}
+					var meta toolCallMeta
+					hasMeta := false
+					if id != "" {
+						meta, hasMeta = callByID[id]
+					}
+					if !hasMeta && name != "" && len(callQueueByName[name]) > 0 {
+						meta = callQueueByName[name][0]
+						callQueueByName[name] = callQueueByName[name][1:]
+						hasMeta = true
+					}
+					origUser := curUser
+					if hasMeta && meta.userQuery != "" {
+						origUser = meta.userQuery
+					}
+					uQ, rQ := combineRichQuery(origUser, meta.intent)
+					if fields, ok := jsonsplice.ObjectFields(body, respSpan); ok {
+						for _, f := range fields {
+							if s, ok := jsonsplice.String(body, f.Value); ok {
+								entries = append(entries, chronologicalToolEntry{content: s, userQuery: uQ, richQuery: rQ})
+							}
+						}
+					}
 					continue
 				}
-				name, _ := fr["name"].(string)
-				if providers.IsRecoveryToolName(name) {
-					continue
-				}
-				resp, ok := fr["response"].(map[string]any)
-				if !ok {
-					continue
-				}
-				uQ, rQ := combineRichQuery(curUser, lastCallByName[name])
-				for _, v := range resp {
-					if s, ok := v.(string); ok {
-						entries = append(entries, chronologicalToolEntry{content: s, userQuery: uQ, richQuery: rQ})
+				if ts, found := jsonsplice.Field(body, part, "text"); found {
+					if s, ok := jsonsplice.String(body, ts); ok {
+						if t := strings.TrimSpace(s); t != "" && !isHarnessEnvelopeText(t) {
+							msgTexts = append(msgTexts, t)
+						}
 					}
 				}
+			}
+			if len(msgTexts) > 0 {
+				curUser = tailUTF8(strings.Join(msgTexts, "\n"), maxCompressionQueryBytes)
 			}
 		case "model":
-			for _, rawPart := range parts {
-				part, _ := rawPart.(map[string]any)
-				if fc, ok := part["functionCall"].(map[string]any); ok {
-					name, _ := fc["name"].(string)
-					if name != "" {
-						args, _ := fc["args"].(map[string]any)
-						lastCallByName[name] = formatToolCallSummary(name, args)
-					}
+			for _, part := range parts {
+				fcSpan, found := jsonsplice.Field(body, part, "functionCall")
+				if !found {
+					continue
 				}
+				var name, id string
+				if ns, ok := jsonsplice.Field(body, fcSpan, "name"); ok {
+					name, _ = jsonsplice.String(body, ns)
+				}
+				if name == "" {
+					continue
+				}
+				if is, ok := jsonsplice.Field(body, fcSpan, "id"); ok {
+					id, _ = jsonsplice.String(body, is)
+				}
+				var args map[string]any
+				if as, ok := jsonsplice.Field(body, fcSpan, "args"); ok {
+					_ = json.Unmarshal(body[as.Start:as.End], &args)
+				}
+				meta := toolCallMeta{userQuery: curUser, intent: formatToolCallSummary(name, args)}
+				if id != "" {
+					callByID[id] = meta
+				}
+				callQueueByName[name] = append(callQueueByName[name], meta)
 			}
 		}
 	}
