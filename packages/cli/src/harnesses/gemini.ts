@@ -6,7 +6,7 @@ import type { HarnessAdapter, HarnessConfigValidation, HarnessDoctorReport } fro
 
 export function geminiConfigDir(env: NodeJS.ProcessEnv = process.env): string {
   // GEMINI_CLI_HOME replaces the home directory, not the .gemini directory.
-  const base = env.GEMINI_CLI_HOME?.trim() || homedir();
+  const base = env.GEMINI_CLI_HOME?.trim() ? env.GEMINI_CLI_HOME! : homedir();
   return resolve(base, ".gemini");
 }
 
