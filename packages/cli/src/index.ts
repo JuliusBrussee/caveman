@@ -57,14 +57,23 @@ import { isDeepStrictEqual, parseEnv } from "node:util";
 import { PROFILES, type AgentProfile } from "./agents.generated.js";
 import { autopilotStatusText, claimLearnNudge, confirmLearnNudge, maybeSpawnAutopilot, runAutopilot } from "./learn-autopilot.js";
 import {
+  claudeConfigDir,
+  claudeGlobalConfigPath,
+  codexHomeDir,
+  geminiConfigDir,
   hermesConfigPath,
   hermesHome,
+  kiloConfigLocation,
+  kiloConfigPath,
+  openClawConfigPath,
+  openClawStateDir,
   opencodeConfigDir,
   opencodeConfigPath,
   opencodeNativePluginPath,
+  qwenResolveHomeRoot,
   readTopLevelYamlScalar,
 } from "./harnesses/index.js";
-export { hermesHome };
+export { claudeConfigDir, claudeGlobalConfigPath, codexHomeDir, geminiConfigDir, hermesHome };
 import {
   BINARY_RELEASE,
   BINARY_RELEASE_BASE_DEFAULT,
@@ -8020,51 +8029,14 @@ function appendUrlPath(base: string, path: string): string {
   return `${trimTrailingSlashes(base)}${path}`;
 }
 
-export function claudeConfigDir(env: NodeJS.ProcessEnv = process.env): string {
-  return env.CLAUDE_CONFIG_DIR ? resolve(env.CLAUDE_CONFIG_DIR) : join(homedir(), ".claude");
-}
-
-export function claudeGlobalConfigPath(env: NodeJS.ProcessEnv = process.env): string {
-  // Claude keeps its default global/MCP config beside ~/.claude, but moves
-  // that file inside a nonempty CLAUDE_CONFIG_DIR override.
-  return env.CLAUDE_CONFIG_DIR ? join(claudeConfigDir(env), ".claude.json") : join(homedir(), ".claude.json");
-}
-
-export function geminiConfigDir(env: NodeJS.ProcessEnv = process.env): string {
-  // GEMINI_CLI_HOME replaces the home directory, not the .gemini directory.
-  return resolve(env.GEMINI_CLI_HOME || homedir(), ".gemini");
-}
+// claudeConfigDir, claudeGlobalConfigPath, geminiConfigDir, and codexHomeDir
+// live in ./harnesses/{claude,gemini,codex}.ts (imported and re-exported above).
 
 function agentUserPath(agent: string, path: string): string {
   const prefix = agent === "claude" ? "~/.claude/" : agent === "codex" ? "~/.codex/" : undefined;
   if (!prefix || !path.startsWith(prefix)) return path;
   const root = agent === "claude" ? claudeConfigDir() : codexHomeDir();
   return join(root, path.slice(prefix.length));
-}
-
-export function codexHomeDir(env: NodeJS.ProcessEnv = process.env): string {
-  const configured = env.CODEX_HOME;
-  if (!configured) return join(homedir(), ".codex");
-  // Match Codex's own home resolver: a nonempty override may be relative, but
-  // must already be a directory and is canonicalized before use. Never fall
-  // back to another account's default home when the override is invalid.
-  let metadata: ReturnType<typeof statSync>;
-  try {
-    metadata = statSync(configured);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      throw new Error(`CODEX_HOME points to ${JSON.stringify(configured)}, but that path does not exist`);
-    }
-    throw new Error(`failed to read CODEX_HOME ${JSON.stringify(configured)}: ${(error as Error).message}`);
-  }
-  if (!metadata.isDirectory()) {
-    throw new Error(`CODEX_HOME points to ${JSON.stringify(configured)}, but that path is not a directory`);
-  }
-  try {
-    return realpathSync(configured);
-  } catch (error) {
-    throw new Error(`failed to canonicalize CODEX_HOME ${JSON.stringify(configured)}: ${(error as Error).message}`);
-  }
 }
 
 function codexAuthPath(): string {
@@ -15576,54 +15548,8 @@ function removeMcpJson(path: string, keyPath: string[]): boolean {
   }
 }
 
-type KiloConfigLocation = {
-  path: string;
-  jsonc: boolean;
-  source: "KILO_CONFIG_DIR" | "KILO_CONFIG" | "XDG_CONFIG_HOME";
-};
-
-function kiloPathFromEnv(value: string, name: string): string {
-  if (/[\0\r\n]/.test(value)) throw new Error(`${name} contains an invalid path character`);
-  // Kilo passes env paths directly to its loader. Shell-style "~/" expansion
-  // does not occur inside an environment value; relative paths resolve from cwd.
-  return normalize(isAbsolute(value) ? value : resolve(value));
-}
-
-function kiloConfigInDirectory(directory: string, source: KiloConfigLocation["source"]): KiloConfigLocation {
-  // Mirror pinned Kilo's native global writer: prefer an existing canonical
-  // config in this order, otherwise create kilo.json. JSONC stays read-only here
-  // because a JSON stringify would destroy comments.
-  const candidates = ["kilo.jsonc", "kilo.json", "opencode.jsonc", "opencode.json"];
-  const selected = candidates.map((name) => join(directory, name)).find((path) => existsSync(path))
-    ?? join(directory, "kilo.json");
-  return { path: selected, jsonc: extname(selected).toLowerCase() === ".jsonc", source };
-}
-
-// Kilo 7.5.6's native config writer targets KILO_CONFIG_DIR when present. That
-// directory is also loaded after KILO_CONFIG, so it must win for effective MCP
-// ownership. Explicit KILO_CONFIG wins only without a custom config directory;
-// xdg-basedir is the final fallback.
-function kiloConfigLocation(): KiloConfigLocation {
-  const configuredDirectory = process.env.KILO_CONFIG_DIR;
-  if (configuredDirectory) {
-    return kiloConfigInDirectory(kiloPathFromEnv(configuredDirectory, "KILO_CONFIG_DIR"), "KILO_CONFIG_DIR");
-  }
-  const explicit = process.env.KILO_CONFIG;
-  if (explicit) {
-    const path = kiloPathFromEnv(explicit, "KILO_CONFIG");
-    return { path, jsonc: extname(path).toLowerCase() === ".jsonc", source: "KILO_CONFIG" };
-  }
-  // Pinned Kilo strips accidental newlines from xdg-basedir output before use.
-  const configuredRoot = process.env.XDG_CONFIG_HOME || join(homedir(), ".config");
-  const cleanedRoot = configuredRoot.replace(/[\r\n]+/g, "");
-  if (!cleanedRoot) throw new Error("Kilo config root resolves to an empty path");
-  const root = normalize(isAbsolute(cleanedRoot) ? cleanedRoot : resolve(cleanedRoot));
-  return kiloConfigInDirectory(join(root, "kilo"), "XDG_CONFIG_HOME");
-}
-
-function kiloConfigPath(): string {
-  return kiloConfigLocation().path;
-}
+// kiloConfigLocation and kiloConfigPath live in ./harnesses/additional.ts
+// (imported above).
 
 function kiloMcpEntry(mcp: { command: string; args: string[] }): Record<string, unknown> {
   return {
@@ -15862,11 +15788,7 @@ function qwenReadDotEnv(path: string): Record<string, string> | null {
   }
 }
 
-function qwenResolveHomeRoot(value: string | undefined): string {
-  const configured = value?.trim();
-  const root = configured ? expandTilde(configured) : join(homedir(), ".qwen");
-  return isAbsolute(root) ? root : resolve(root);
-}
+// qwenResolveHomeRoot lives in ./harnesses/additional.ts (imported above).
 
 // Qwen resolves QWEN_HOME from user-level dotenv before reading settings.
 // Mirror that bootstrap so install, uninstall, and recovery checks all inspect
@@ -20055,15 +19977,8 @@ function enableHermesPluginInConfig(): boolean {
   }
 }
 
-function openClawStateDir(): string {
-  const configured = process.env.OPENCLAW_STATE_DIR?.trim();
-  return configured ? expandTilde(configured) : join(homedir(), ".openclaw");
-}
-
-function openClawConfigPath(): string {
-  const configured = process.env.OPENCLAW_CONFIG_PATH?.trim();
-  return configured ? expandTilde(configured) : join(openClawStateDir(), "openclaw.json");
-}
+// openClawStateDir and openClawConfigPath live in ./harnesses/additional.ts
+// (imported above).
 
 function readOpenClawConfigForEdit(path: string): JsonObject | undefined {
   try {
