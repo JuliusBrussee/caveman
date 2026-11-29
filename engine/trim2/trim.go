@@ -101,18 +101,18 @@ type Policy struct {
 	MinCut float64 `json:"min_cut,omitempty"`
 }
 
-// Points are the named operating points, tuned on the benchmark dev splits.
+// Points are the named operating points, from conservative to maximum compression.
 var Points = map[string]Policy{
 	"conservative": {
 		Lambda: 0.0060, ProbPower: 1.15, TokenBeta: 0.50, MarkerTokens: 5.5, Cohesion: 0.02, MeanScale: 0.85,
 		ShapeScale: map[string]float64{ShapeCode: 0.90, ShapeDiff: 1.05, ShapeGrep: 1.25, ShapeStructured: 1.20, ShapeLog: 1.50, ShapeProse: 1.25},
-		TopK: 3, Headers: 1, CodeHeaders: 2, CodeContext: 1, CodePadMinShare: 0.55,
+		TopK: 3, Headers: 1, CodeHeaders: 3, CodeContext: 1, CodePadMinShare: 0,
 		Gap: 1, MaxGapBytes: 40, MinChars: 512, MinCodeChars: 1200, MinQueryTerms: 2, MinCut: 0.05,
 	},
 	"balanced": {
 		Lambda: 0.0130, ProbPower: 1.0, TokenBeta: 0.50, MarkerTokens: 5.5, Cohesion: 0.02, MeanScale: 0.40,
 		ShapeScale: map[string]float64{ShapeCode: 0.85, ShapeDiff: 1.00, ShapeGrep: 1.20, ShapeStructured: 1.15, ShapeLog: 1.45, ShapeProse: 1.05},
-		TopK: 3, Headers: 1, CodeHeaders: 2, CodeContext: 1, CodePadMinShare: 0.60,
+		TopK: 3, Headers: 1, CodeHeaders: 3, CodeContext: 1, CodePadMinShare: 0,
 		Gap: 1, MaxGapBytes: 40, MinChars: 512, MinCodeChars: 900, MinQueryTerms: 2, MinCut: 0.05,
 	},
 	"aggressive": {
@@ -496,7 +496,7 @@ func selectViterbi(lines []string, score []float64, blank []bool, order []int, s
 	}
 	mPen := lam * mtEff
 	// Scale cohesion proportionally to effLam so low-lambda conservative policies
-	// never hit an artificial drop floor (CavePolicy v1 invariant).
+	// never hit an artificial drop floor.
 	cohWeight := p.Cohesion
 	if cap := 0.8 * lam; cohWeight > cap {
 		cohWeight = cap

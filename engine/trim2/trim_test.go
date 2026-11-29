@@ -305,9 +305,9 @@ func TestModelHeaderBounds(t *testing.T) {
 	}
 }
 
-// TestPredictionParity replays strictly public Hugging Face rows scored at
-// export time (testdata/parity.bin) and wants the exact same raw scores, bit
-// for bit, for both stage-1 (134 features) and stage-2 (174 features).
+// TestPredictionParity replays precomputed reference feature vectors
+// (testdata/parity.bin) and checks bit-exact raw scores for both stage-1 and
+// stage-2 forests.
 func TestPredictionParity(t *testing.T) {
 	b, err := os.ReadFile("testdata/parity.bin")
 	if err != nil {
@@ -333,11 +333,11 @@ func TestPredictionParity(t *testing.T) {
 			}
 			want1 := math.Float64frombits(binary.LittleEndian.Uint64(raws1[i*8:]))
 			if got1 := m.raw(row[:nFeatures]); got1 != want1 {
-				t.Fatalf("stage-1 row %d: Go %v, LightGBM %v", i, got1, want1)
+				t.Fatalf("stage-1 row %d: got %v, want %v", i, got1, want1)
 			}
 			want2 := math.Float64frombits(binary.LittleEndian.Uint64(raws2[i*8:]))
 			if got2 := m.stage2.raw(row); got2 != want2 {
-				t.Fatalf("stage-2 row %d: Go %v, LightGBM %v", i, got2, want2)
+				t.Fatalf("stage-2 row %d: got %v, want %v", i, got2, want2)
 			}
 		}
 		return
@@ -353,7 +353,38 @@ func TestPredictionParity(t *testing.T) {
 		}
 		want := math.Float64frombits(binary.LittleEndian.Uint64(raws[i*8:]))
 		if got := m.raw(row); got != want {
-			t.Fatalf("row %d: Go %v, LightGBM %v", i, got, want)
+			t.Fatalf("row %d: got %v, want %v", i, got, want)
+		}
+	}
+}
+
+func TestCodeEditSpanContiguity(t *testing.T) {
+	lines := []string{
+		"package billing",
+		"func ProcessCharge(amount int, dryRun bool) error {",
+		"\tif amount > 0 {",
+		"\t\tif !dryRun {",
+		"\t\t\tprevLine := prepareLedger(amount)",
+		"\t\t\treturn commitLedger(prevLine)",
+		"\t\t\t_ = auditTrail(amount)",
+		"\t\t}",
+		"\t}",
+		"\treturn nil",
+		"}",
+	}
+	// Only line 5 has a moderate score (below 0.5*best) while line 1 has bestScore.
+	scores := []float64{0, 0.95, 0, 0, 0.01, 0.35, 0.01, 0, 0, 0, 0}
+	for _, pt := range []string{"conservative", "balanced"} {
+		p := Points[pt]
+		p.Lambda = 0
+		p.Floor = 0.30
+		out, _ := p.Apply(lines, scores)
+		wantHunk := "\t\t\tprevLine := prepareLedger(amount)\n\t\t\treturn commitLedger(prevLine)\n\t\t\t_ = auditTrail(amount)"
+		if !strings.Contains(out, wantHunk) {
+			t.Fatalf("%s dropped adjacent Edit anchor lines:\n%s", pt, out)
+		}
+		if !strings.Contains(out, "if !dryRun {") || !strings.Contains(out, "if amount > 0 {") {
+			t.Fatalf("%s dropped enclosing control guards:\n%s", pt, out)
 		}
 	}
 }

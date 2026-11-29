@@ -11,8 +11,7 @@ import (
 )
 
 // FeatureNames lists the per-line features in the order LineFeatures writes
-// them. The embedded model was trained on exactly this order; training and
-// inference both call LineFeatures, so there is one code path.
+// them. The embedded model expects this exact column order.
 var FeatureNames = []string{
 	// Original 67 trim-1 features
 	"bm25", "bm25_norm", "bm25_rank", "bm25_win_sum", "cover_win_sum", "bm25_tail_norm",
