@@ -1580,21 +1580,23 @@ func (s *Server) estimateRequest(adapter providers.Adapter, body []byte, meta pr
 		return nil
 	}
 	query, richQuery := extractRichCompressionQuery(meta.Provider, meta.Endpoint, body)
+	blockQueries := extractBlockCompressionQueries(meta.Provider, meta.Endpoint, body, blocks, query, richQuery)
 	richEst, richAware := s.compressor.(RichQueryAwareEstimator)
 	queryEst, queryAware := s.compressor.(QueryAwareEstimator)
 	var before, after int
-	for _, blk := range blocks {
+	for i, blk := range blocks {
 		if !blk.live {
 			continue
 		}
+		bQuery, bRich := blockQueries[i].userQuery, blockQueries[i].richQuery
 		cp := append([]byte(nil), blk.content...) // never let the estimator alias forwarded bytes
 		_, tb, ta := s.safeEngineCall("estimate", "", func() ([]byte, int, int) {
-			if richAware && blk.kind == "tool_result" && (query != "" || richQuery != "") {
-				b, a := richEst.EstimateSegmentRichQuery(cp, query, richQuery)
+			if richAware && blk.kind == "tool_result" && (bQuery != "" || bRich != "") {
+				b, a := richEst.EstimateSegmentRichQuery(cp, bQuery, bRich)
 				return nil, b, a
 			}
-			if queryAware && query != "" {
-				b, a := queryEst.EstimateSegmentQuery(cp, query)
+			if queryAware && bQuery != "" {
+				b, a := queryEst.EstimateSegmentQuery(cp, bQuery)
 				return nil, b, a
 			}
 			b, a := est.EstimateSegment(cp)
@@ -1807,6 +1809,8 @@ func (s *Server) rewriteRequest(
 	dedupApplied := false
 	deltaApplied := false
 	seenToolBlocks := make(map[[32]byte]int, len(blocks))
+	seenToolQuery := make(map[[32]byte]string, len(blocks))
+	seenToolReplaced := make(map[[32]byte]bool, len(blocks))
 	deltaIdx := newCrossTurnDeltaIndex()
 	blockDigests := make([][32]byte, len(blocks))
 	blockEpochFrozen := make([]bool, len(blocks))
@@ -1828,6 +1832,7 @@ func (s *Server) rewriteRequest(
 	}
 
 	query, richQuery := extractRichCompressionQuery(meta.Provider, meta.Endpoint, body)
+	blockQueries := extractBlockCompressionQueries(meta.Provider, meta.Endpoint, body, blocks, query, richQuery)
 	queryComp, queryAware := s.compressor.(QueryAwareCompressor)
 	var toolResultScopeSuffix string
 	if scoped, ok := s.compressor.(CacheScopeQualifier); ok {
@@ -1875,12 +1880,15 @@ func (s *Server) rewriteRequest(
 				continue
 			}
 		}
-		// Both tool-schema mode and trim_level scope the replacement cache key so
-		// switching trim_level (including turning it off) never replays prior cuts
-		// from a different operating point across sessions.
+		bQuery, bRich := blockQueries[i].userQuery, blockQueries[i].richQuery
+		// Scope tool_result replacement cache keys by active trim_level AND the
+		// block's chronologically-local query digest so:
+		//  1. Frozen blocks always resolve the exact same scope across turns (0 cache bust).
+		//  2. Different sessions / questions never replay another query's trim-2 cut.
+		//  3. Exhaustive review queries never hit a prior narrow-query cut.
 		cacheScope := "unlocked" + s.toolSchemaCacheScope()
 		if len(lockedRoutes) == 0 && block.kind == "tool_result" && toolResultScopeSuffix != "" {
-			cacheScope += toolResultScopeSuffix
+			cacheScope += toolResultScopeSuffix + queryScopeDigest(bQuery, bRich)
 		}
 		if len(lockedRoutes) > 0 {
 			route := lockedRoutes[routeByBlock[i]]
@@ -1894,14 +1902,26 @@ func (s *Server) rewriteRequest(
 		//      turn AND re-substitutes that exact stub once frozen (0 cache bust).
 		//   3. If compaction drops the 1st occurrence, the surviving copy becomes
 		//      occurrence 0 and renders its real content (no dangling pointer).
+		//   4. If the 1st occurrence was query-trimmed under a different question,
+		//      do not collapse a re-read under a new question to a stub pointing
+		//      at the earlier trimmed excerpt.
 		isDupToolBlock := false
 		var dupTrailingReminder []byte
+		var dedupDigest [32]byte
+		hasDedupDigest := false
 		if len(lockedRoutes) == 0 {
 			if digest, reminder, ok := dedupBlockInfo(block); ok {
+				dedupDigest = digest
+				hasDedupDigest = true
 				if seenToolBlocks[digest] > 0 {
-					isDupToolBlock = true
-					dupTrailingReminder = reminder
-					cacheScope += "|dup"
+					sameQueryOrRaw := !seenToolReplaced[digest] || seenToolQuery[digest] == bQuery
+					if sameQueryOrRaw {
+						isDupToolBlock = true
+						dupTrailingReminder = reminder
+						cacheScope += "|dup"
+					}
+				} else {
+					seenToolQuery[digest] = bQuery
 				}
 				seenToolBlocks[digest]++
 			}
@@ -1926,6 +1946,9 @@ func (s *Server) rewriteRequest(
 				if handle != RawDecisionHandle {
 					use(i, stored, handle)
 					wire = stored
+					if hasDedupDigest && seenToolBlocks[dedupDigest] == 1 {
+						seenToolReplaced[dedupDigest] = true
+					}
 				}
 				if len(lockedRoutes) == 0 && block.kind == "tool_result" && !isDupToolBlock {
 					deltaIdx.addBlock(wire, origDigest)
@@ -1995,12 +2018,14 @@ func (s *Server) rewriteRequest(
 			}
 			// Only tool_result blocks are eligible for trim-2 contextual line pruning;
 			// ordinary human text blocks (kind="history" / "") stay strictly on the
-			// structural path so user prompts are never rewritten by trim-2.
-			if richAware && block.kind == "tool_result" && (query != "" || richQuery != "") {
-				return richComp.CompressSegmentRichQuery(inputBytes, query, richQuery)
+			// structural path so user prompts are never rewritten by trim-2. Skip
+			// trim-2 when cross-turn delta already elided multi-line runs so delta
+			// omission markers are never miscounted as 1 line inside trim-2 markers.
+			if richAware && block.kind == "tool_result" && !deltaOK && (bQuery != "" || bRich != "") {
+				return richComp.CompressSegmentRichQuery(inputBytes, bQuery, bRich)
 			}
-			if queryAware && query != "" {
-				return queryComp.CompressSegmentQuery(inputBytes, query)
+			if queryAware && bQuery != "" {
+				return queryComp.CompressSegmentQuery(inputBytes, bQuery)
 			}
 			return s.compressor.CompressSegment(inputBytes)
 		})
@@ -2040,6 +2065,9 @@ func (s *Server) rewriteRequest(
 			continue
 		}
 		replacements[i] = marked
+		if hasDedupDigest && seenToolBlocks[dedupDigest] == 1 {
+			seenToolReplaced[dedupDigest] = true
+		}
 		fresh = append(fresh, freshBlock{i: i, scope: cacheScope, handle: handle, before: beforeTok, after: afterTok})
 		freshSet[i] = true
 		if deltaOK {

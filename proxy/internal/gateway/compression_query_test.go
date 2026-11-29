@@ -251,3 +251,44 @@ func quoteJSON(value string) string {
 	replacer := strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`, "\r", `\r`, "\t", `\t`)
 	return `"` + replacer.Replace(value) + `"`
 }
+
+func TestExtractCompressionQuerySkipsHarnessEnvelopesAndIsolatesParallelToolCalls(t *testing.T) {
+	t.Parallel()
+
+	// 1. Leading <system-reminder> in user message must not hide the human's actual ask.
+	body1 := `{"messages":[{"role":"user","content":[{"type":"text","text":"<system-reminder>User opened file.go in editor</system-reminder>"},{"type":"text","text":"Review the entire file line by line"}]},{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"file.go"}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"file body"},{"type":"text","text":"<system-reminder>Trailing workspace reminder</system-reminder>"}]}]}`
+	uQ, rQ := extractRichCompressionQuery("anthropic", "/v1/messages", []byte(body1))
+	if uQ != "Review the entire file line by line" {
+		t.Fatalf("userQuery = %q, want actual human prompt (not <system-reminder>)", uQ)
+	}
+	if !strings.HasSuffix(rQ, "Review the entire file line by line") {
+		t.Fatalf("richQuery = %q, missing trailing human prompt", rQ)
+	}
+
+	// 2. Parallel tool calls receive their own matched tool_use metadata rather than sibling metadata.
+	body2 := `{"messages":[` +
+		`{"role":"user","content":[{"type":"text","text":"Check auth and refund logic"}]},` +
+		`{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"pkg/auth/jwt.go"}},{"type":"tool_use","id":"t2","name":"Read","input":{"file_path":"pkg/billing/refund.go"}}]},` +
+		`{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"JWT_BODY"},{"type":"tool_result","tool_use_id":"t2","content":"REFUND_BODY"}]},` +
+		`{"role":"assistant","content":[{"type":"text","text":"Done checking"}]},` +
+		`{"role":"user","content":[{"type":"text","text":"Now inspect metrics.go"}]},` +
+		`{"role":"assistant","content":[{"type":"tool_use","id":"t3","name":"Read","input":{"file_path":"pkg/metrics.go"}}]},` +
+		`{"role":"user","content":[{"type":"tool_result","tool_use_id":"t3","content":"METRICS_BODY"}]}` +
+		`]}`
+	blocks := []rewritableBlock{
+		{kind: "tool_result", content: []byte("JWT_BODY")},
+		{kind: "tool_result", content: []byte("REFUND_BODY")},
+		{kind: "tool_result", content: []byte("METRICS_BODY")},
+	}
+	bqs := extractBlockCompressionQueries("anthropic", "/v1/messages", []byte(body2), blocks, "fallback", "fallback")
+	if !strings.Contains(bqs[0].richQuery, "jwt.go") || strings.Contains(bqs[0].richQuery, "refund.go") {
+		t.Fatalf("block 0 richQuery polluted by sibling tool call: %q", bqs[0].richQuery)
+	}
+	if !strings.Contains(bqs[1].richQuery, "refund.go") || strings.Contains(bqs[1].richQuery, "jwt.go") {
+		t.Fatalf("block 1 richQuery polluted by sibling tool call: %q", bqs[1].richQuery)
+	}
+	// Frozen earlier blocks keep the earlier user turn's query (preserving 0 cache busts).
+	if bqs[0].userQuery != "Check auth and refund logic" || bqs[2].userQuery != "Now inspect metrics.go" {
+		t.Fatalf("chronological block user queries drifted: b0=%q b2=%q", bqs[0].userQuery, bqs[2].userQuery)
+	}
+}

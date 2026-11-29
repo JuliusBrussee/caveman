@@ -48,9 +48,9 @@ func Example_goldenLog() {
 	// input: 404 lines, 10061 tokens
 	// conservative: 42 lines kept, 1051 tokens, error and frame kept: true
 	// balanced: 16 lines kept, 376 tokens, error and frame kept: true
-	// aggressive: 21 lines kept, 506 tokens, error and frame kept: true
-	// max: 12 lines kept, 296 tokens, error and frame kept: true
-	// smart_max: 12 lines kept, 296 tokens, error and frame kept: true
+	// aggressive: 12 lines kept, 296 tokens, error and frame kept: true
+	// max: 9 lines kept, 216 tokens, error and frame kept: true
+	// smart_max: 9 lines kept, 216 tokens, error and frame kept: true
 	// engine log compressor: 169 tokens, error and frame kept: true
 	// "continue": unchanged true (exhaustive query)
 	// "review the whole log": unchanged true (exhaustive query)

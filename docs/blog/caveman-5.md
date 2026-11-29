@@ -21,11 +21,7 @@ Here is what trim-2, the model new in Caveman 5, keeps of it:
 
 ```text
 $ kubectl logs deploy/checkout --since=1h
-2026-10-11T03:00:00Z INFO checkout request 1000 served in 10ms
-… 29 lines …
-2026-10-11T03:00:30Z INFO checkout request 1030 served in 23ms
-2026-10-11T03:00:31Z INFO checkout request 1031 served in 24ms
-… 237 lines …
+… 269 lines …
 2026-10-11T03:04:29Z INFO checkout request 1269 served in 24ms
 2026-10-11T03:04:30Z INFO checkout request 1270 served in 25ms
 2026-10-11T03:04:31Z INFO checkout request 1271 served in 26ms
@@ -37,11 +33,11 @@ $ kubectl logs deploy/checkout --since=1h
 … 126 lines …
 ```
 
-Twelve lines and 296 tokens. The error and its stack frame are two of them;
+Nine lines and 216 tokens. The error and its stack frame are two of them;
 the rest let the model read the error as an event in a timeline, with the
 command that produced the log and the requests on either side of the failure.
 Every surviving line is byte for byte what the log said, each marker states
-exactly how many lines it stands for, and the other 392 lines sit in a
+exactly how many lines it stands for, and the other 395 lines sit in a
 recovery store on your machine, one tool call away.
 
 And on this log, trim-2 loses.

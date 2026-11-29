@@ -483,3 +483,26 @@ func TestEpochCompactionProviderEconomicsAndCommandSupersession(t *testing.T) {
 		t.Fatalf("compacted output did not shrink: raw=%d log=%d code=%d", len(raw), len(outLog), len(outCode))
 	}
 }
+
+func TestEpochCompactionPreservesBodyAfterEmbeddedCCRMarkerExample(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("# Recovery Protocol Docs\n")
+	for i := 0; i < 15; i++ {
+		b.WriteString("Line describing recovery handle formatting in markdown.\n")
+	}
+	b.WriteString("\nExample wire marker:\n<<ccr:example_handle_in_docs>>\n\n")
+	for i := 0; i < 30; i++ {
+		b.WriteString("Important post-example specification detail line.\n")
+	}
+	b.WriteString("ERROR: critical invariant documented at the end of the file!\n")
+	raw := []byte(b.String())
+	wire := appendCCRMarker(raw, "ccr_real_handle_999")
+
+	out, _, ok := compactAgedToolBlock(raw, wire, "What is the critical invariant at the end?", false, false, "ccr_real_handle_999", nil)
+	if !ok {
+		t.Fatal("expected aged compaction to succeed")
+	}
+	if !strings.Contains(string(out), "critical invariant documented at the end") {
+		t.Fatalf("embedded \\n<<ccr: truncated post-example content:\n%s", string(out))
+	}
+}

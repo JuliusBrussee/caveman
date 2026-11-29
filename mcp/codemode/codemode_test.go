@@ -10,6 +10,7 @@ import (
 
 	"github.com/JuliusBrussee/caveman/engine/ccr"
 	"github.com/JuliusBrussee/caveman/engine/tokens"
+	"github.com/JuliusBrussee/caveman/mcp"
 	"github.com/JuliusBrussee/caveman/mcp/codemode"
 )
 
@@ -256,5 +257,71 @@ func TestReadOnlyExecuteDoesNotRunCompoundWriteTool(t *testing.T) {
 	}
 	if mutResp.Result.IsError || len(mutResp.Result.Content) == 0 || !strings.Contains(mutResp.Result.Content[0].Text, `"replaced":"foo"`) || writes != 1 {
 		t.Fatalf("codemode_mutate failed: writes=%d out=%s", writes, out.String())
+	}
+}
+
+func TestCodemodeTrimPipelineOpQuickJSHelperAndOversizedStringResult(t *testing.T) {
+	store, err := ccr.OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	var logB strings.Builder
+	for i := 0; i < 400; i++ {
+		fmt.Fprintf(&logB, "2026-11-29T10:%02d:%02dZ INFO worker-%d processed batch %d ok\n", i/60%60, i%60, i%5, i)
+	}
+	logB.WriteString("2026-11-29T10:09:00Z ERROR payment failure: ledger-db timeout\n")
+	rawLog := logB.String()
+
+	up := codemode.NewInProcessUpstream("logs")
+	up.Register(codemode.ToolSpec{Name: "get_logs", Description: "Fetch service logs"}, func(_ context.Context, _ map[string]any) (any, error) {
+		return rawLog, nil
+	})
+	gw := codemode.NewGateway(store, nil, nil)
+	if err := gw.AddUpstream(context.Background(), up); err != nil {
+		t.Fatal(err)
+	}
+
+	var execTool mcp.Tool
+	for _, tl := range gw.Tools() {
+		if tl.Name == "codemode_execute" {
+			execTool = tl
+			break
+		}
+	}
+
+	// 1. Oversized multi-line string result auto-trims inner string while keeping valid JSON + CCR handle.
+	args1, _ := json.Marshal(map[string]any{
+		"steps": []map[string]any{{"id": "s1", "op": "call", "tool": "logs.get_logs"}},
+	})
+	res1 := execTool.Handler(args1)
+	if res1.IsError || len(res1.Content) == 0 {
+		t.Fatalf("auto-trim call failed: %+v", res1)
+	}
+	txt1 := res1.Content[0].Text
+	if len(txt1) >= len(rawLog)/2 || !strings.Contains(txt1, "ledger-db timeout") || !strings.Contains(txt1, "<<ccr:") {
+		t.Fatalf("oversized string result was not trimmed with CCR handle: len=%d (raw=%d)\n%s", len(txt1), len(rawLog), txt1)
+	}
+
+	// 2. Explicit `op: "trim"` pipeline step lets the model prune with its own query.
+	args2, _ := json.Marshal(map[string]any{
+		"steps": []map[string]any{
+			{"id": "s1", "op": "call", "tool": "logs.get_logs"},
+			{"id": "s2", "op": "trim", "from": "$s1", "query": "Why did ledger-db timeout happen?", "level": "smart_max"},
+		},
+	})
+	res2 := execTool.Handler(args2)
+	if res2.IsError || !strings.Contains(res2.Content[0].Text, "ledger-db timeout") || len(res2.Content[0].Text) >= len(rawLog)/2 {
+		t.Fatalf("op=trim failed: len=%d err=%v text=%s", len(res2.Content[0].Text), res2.IsError, res2.Content[0].Text)
+	}
+
+	// 3. QuickJS `caveman.trim(text, query)` helper works inside sandboxed code.
+	args3, _ := json.Marshal(map[string]any{
+		"code": `const raw = await mcp.logs.get_logs({}); return caveman.trim(raw, "Why did ledger-db timeout happen?");`,
+	})
+	res3 := execTool.Handler(args3)
+	if res3.IsError || !strings.Contains(res3.Content[0].Text, "ledger-db timeout") || len(res3.Content[0].Text) >= len(rawLog)/2 {
+		t.Fatalf("QuickJS caveman.trim failed: len=%d err=%v text=%s", len(res3.Content[0].Text), res3.IsError, res3.Content[0].Text)
 	}
 }

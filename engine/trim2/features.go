@@ -387,23 +387,28 @@ func LineFeaturesWithAux(context, query string) ([]string, [][]float32, *Stage2A
 	// Collect per-line max numeric value for outlier detection
 	lineMaxNum := make([]float64, n)
 	var allNums []float64
+	crlfStrippedBytes := 0
 
 	for i, line := range lines {
-		trimmed := strings.TrimSpace(line)
+		lineNoCR := strings.TrimSuffix(line, "\r")
+		if len(lineNoCR) < len(line) {
+			crlfStrippedBytes++
+		}
+		trimmed := strings.TrimSpace(lineNoCR)
 		trimmedLines[i] = trimmed
 		lower := strings.ToLower(trimmed)
 		lowerLines[i] = lower
 		blank[i] = trimmed == ""
-		body, g := stripLineNumberInfo(line)
+		body, g := stripLineNumberInfo(lineNoCR)
 		bodyLines[i] = strings.ToLower(strings.TrimSpace(body))
 		hasGutter[i] = g
 		if g {
 			gutterCount++
 		}
-		indent[i] = indentOf(line)
+		indent[i] = indentOf(lineNoCR)
 		if !blank[i] {
 			nonBlankCount++
-			sumLineLen += float64(len(line))
+			sumLineLen += float64(len(lineNoCR))
 			dupCount[trimmed]++
 			tk := template(strings.TrimSpace(body))
 			tmplKeys[i] = tk
@@ -459,7 +464,8 @@ func LineFeaturesWithAux(context, query string) ([]string, [][]float32, *Stage2A
 	var dupLines, codeLines, diffLines, jsonLines, errLines, grepLines int
 	isErrOrFrame := make([]bool, n)
 	isDiffChg := make([]bool, n)
-	ctxBytesF := float64(max(1, len(context)))
+	normCtxLen := len(context) - crlfStrippedBytes
+	ctxBytesF := float64(max(1, normCtxLen))
 
 	meanLineLen := 1.0
 	if nonBlankCount > 0 {
@@ -467,6 +473,7 @@ func LineFeaturesWithAux(context, query string) ([]string, [][]float32, *Stage2A
 	}
 
 	for i, line := range lines {
+		lineNoCR := strings.TrimSuffix(line, "\r")
 		r := rows[i]
 		trimmed := trimmedLines[i]
 		lower := lowerLines[i]
@@ -553,7 +560,7 @@ func LineFeaturesWithAux(context, query string) ([]string, [][]float32, *Stage2A
 		r[fSubBm25] = f(subBM[i])
 		r[fSubBm25Norm] = f(ratio(subBM[i], subBMMax))
 		r[fSubBm25TailNorm] = f(ratio(subBMTail[i], subBMTailMax))
-		r[fLineByteShare] = f(float64(len(line)+1) / ctxBytesF)
+		r[fLineByteShare] = f(float64(len(lineNoCR)+1) / ctxBytesF)
 		r[fQWitnessSum] = f(min(3.0, witSum) / 3.0)
 		r[fQWitnessMax] = f(witMax)
 		if isWasteLine(trimmed, lower) {
@@ -609,7 +616,7 @@ func LineFeaturesWithAux(context, query string) ([]string, [][]float32, *Stage2A
 		closePunct := isClosingPunct(bodyLower)
 		urlSha := hasURLOrSHA(trimmed)
 		numOut := lineMaxNum[i] >= numOutlierThresh && lineMaxNum[i] > 0
-		ansiCtrl := strings.Contains(line, "\x1b[") || strings.Contains(line, "\r")
+		ansiCtrl := strings.Contains(lineNoCR, "\x1b[") || strings.Contains(lineNoCR, "\r")
 
 		if diffAdd {
 			r[fKDiffAdd] = 1
@@ -691,10 +698,10 @@ func LineFeaturesWithAux(context, query string) ([]string, [][]float32, *Stage2A
 		r[fPosHead] = f(math.Log1p(float64(i)))
 		r[fPosTail] = f(math.Log1p(float64(n - 1 - i)))
 		r[fNLines] = f(math.Log1p(float64(n)))
-		r[fCtxChars] = f(math.Log1p(float64(len(context))))
-		r[fLenChars] = f(math.Log1p(float64(len(line))))
-		r[fLenWords] = f(math.Log1p(float64(len(strings.Fields(line)))))
-		r[fCtxLenRatio] = f(float64(len(line)) / (meanLineLen + 1.0))
+		r[fCtxChars] = f(math.Log1p(float64(normCtxLen)))
+		r[fLenChars] = f(math.Log1p(float64(len(lineNoCR))))
+		r[fLenWords] = f(math.Log1p(float64(len(strings.Fields(lineNoCR)))))
+		r[fCtxLenRatio] = f(float64(len(lineNoCR)) / (meanLineLen + 1.0))
 
 		alnum, upper, digit, punct, total := charMixFull(trimmed)
 		if total > 0 {
@@ -1155,6 +1162,7 @@ var stopwords = map[string]bool{
 
 func tokenize(s string) (words, terms []string) {
 	start := -1
+	var cjkRun []rune
 	flush := func(end int) {
 		if start < 0 {
 			return
@@ -1178,16 +1186,35 @@ func tokenize(s string) (words, terms []string) {
 			}
 		}
 	}
+	flushCJK := func() {
+		if len(cjkRun) == 0 {
+			return
+		}
+		if len(cjkRun) >= 2 {
+			for j := 0; j+1 < len(cjkRun); j++ {
+				bg := string(cjkRun[j : j+2])
+				words = append(words, bg)
+				terms = append(terms, bg)
+			}
+		}
+		cjkRun = cjkRun[:0]
+	}
 	for i, r := range s {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' {
+		if isCJK(r) {
+			flush(i)
+			cjkRun = append(cjkRun, r)
+		} else if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' {
+			flushCJK()
 			if start < 0 {
 				start = i
 			}
 		} else {
 			flush(i)
+			flushCJK()
 		}
 	}
 	flush(len(s))
+	flushCJK()
 	return words, terms
 }
 
@@ -1310,8 +1337,11 @@ func exactCaseSymbols(query string) []string {
 			}
 		}
 		// Keep camelCase, PascalCase (with internal caps), snake_case, or ALL_CAPS constants
-		isCamel := hasUpper && hasLower && strings.IndexFunc(fld[1:], unicode.IsUpper) >= 0
-		isAllCaps := hasUpper && !hasLower && len(fld) >= 5
+		// (excluding shouted conversational filler/stopwords like PLEASE, THANKS, CONTINUE).
+		_, firstSize := utf8.DecodeRuneInString(fld)
+		isCamel := hasUpper && hasLower && firstSize < len(fld) && strings.IndexFunc(fld[firstSize:], unicode.IsUpper) >= 0
+		low := strings.ToLower(fld)
+		isAllCaps := hasUpper && !hasLower && len(fld) >= 5 && !vagueFillerWords[low] && !stopwords[low]
 		if isCamel || isAllCaps || (hasUnder && len(fld) >= 6) {
 			seen[fld] = true
 			out = append(out, fld)
@@ -1386,19 +1416,20 @@ func queryCharTrigrams(qWords []string) []string {
 	var out []string
 	seen := map[string]bool{}
 	for _, w := range qWords {
-		if len(w) < 4 {
+		runes := []rune(w)
+		if len(runes) < 4 {
 			continue
 		}
-		// Sample prefix + middle + suffix trigrams to catch stems/plurals cheaply
+		// Sample prefix + middle + suffix trigrams on rune boundaries to catch stems/plurals cheaply
 		starts := []int{0}
-		if len(w) >= 6 {
-			starts = append(starts, (len(w)-3)/2)
+		if len(runes) >= 6 {
+			starts = append(starts, (len(runes)-3)/2)
 		}
-		if len(w) >= 5 {
-			starts = append(starts, len(w)-3)
+		if len(runes) >= 5 {
+			starts = append(starts, len(runes)-3)
 		}
 		for _, s := range starts {
-			tg := w[s : s+3]
+			tg := string(runes[s : s+3])
 			if !seen[tg] {
 				seen[tg] = true
 				out = append(out, tg)
@@ -1526,7 +1557,13 @@ func lowerASCII(c byte) byte {
 // stripLineNumberInfo strips leading line-number gutters such as:
 // "   42→code" (Claude Code Read), "42\tcode" (cat -n), "42|code", "42:code".
 // Returns the un-trimmed code body after the gutter so true indentation is preserved!
+// Avoids mistaking HH:MM:SS timestamps (e.g. "03:04:31 INFO ...") for gutters.
 func stripLineNumberInfo(line string) (string, bool) {
+	body, ok, _ := stripLineNumberDetailed(line)
+	return body, ok
+}
+
+func stripLineNumberDetailed(line string) (body string, hasGutter bool, isArrow bool) {
 	i := 0
 	for i < len(line) && (line[i] == ' ' || line[i] == '\t') {
 		i++
@@ -1536,16 +1573,26 @@ func stripLineNumberInfo(line string) (string, bool) {
 		i++
 	}
 	if i == dStart || i-dStart > 7 || i >= len(line) {
-		return line, false
+		return line, false, false
 	}
 	// Check UTF-8 arrow '→' (\xe2\x86\x92)
 	if strings.HasPrefix(line[i:], "→") {
-		return line[i+len("→"):], true
+		return line[i+len("→"):], true, true
 	}
-	if line[i] == '\t' || line[i] == '|' || line[i] == ':' {
-		return line[i+1:], true
+	if line[i] == ':' {
+		// Reject HH:MM:SS timestamps such as "03:04:31 INFO ..."
+		if i-dStart == 2 && i+3 < len(line) &&
+			line[i+1] >= '0' && line[i+1] <= '9' &&
+			line[i+2] >= '0' && line[i+2] <= '9' &&
+			line[i+3] == ':' {
+			return line, false, false
+		}
+		return line[i+1:], true, false
 	}
-	return line, false
+	if line[i] == '\t' || line[i] == '|' {
+		return line[i+1:], true, false
+	}
+	return line, false, false
 }
 
 // indentOf computes visual indentation of a line AFTER stripping any line-number gutter.
@@ -1631,7 +1678,14 @@ var (
 	sigWords      = []string{"def ", "async def ", "class ", "func ", "function ", "fn ", "pub ", "struct ", "interface ", "type ", "impl ", "public ", "private ", "protected ", "static ", "export ", "module ", "package ", "import ", "from ", "#include", "const ", "var ", "let ", "@"}
 	retCtrlWords  = []string{"return ", "return\t", "throw ", "raise ", "panic(", "exit ", "fmt.errorf", "errors.new", "yield ", "break;", "continue;"}
 	importWords   = []string{"import ", "from ", "#include", "require(", "using ", "use "}
-	noiseLogWords = []string{" info ", " debug ", " trace ", "downloading ", "compiling ", "installing ", "resolving ", "unpacking ", "fetched ", "reusing cached"}
+	noiseLogWords = []string{
+		" info ", " debug ", " trace ",
+		"level=info", "level=debug", "level=trace",
+		`"level":"info"`, `"level":"debug"`, `"level":"trace"`,
+		`"level": "info"`, `"level": "debug"`, `"level": "trace"`,
+		"[info]", "[debug]", "[trace]",
+		"downloading ", "compiling ", "installing ", "resolving ", "unpacking ", "fetched ", "reusing cached",
+	}
 )
 
 func lineKinds(trimmed, lower, body string) [fKBullet - fKError + 1]float32 {
@@ -1686,32 +1740,86 @@ func isWasteLine(trimmed, lower string) bool {
 	if containsAny(lower, wasteSubstrings) {
 		return true
 	}
-	// Detect long hex (>=32) or base64-like (>=48) blobs without spaces
-	run := 0
-	for i := 0; i < len(trimmed); i++ {
-		c := trimmed[i]
-		if isAlphaNumOrUnder(c) || c == '+' || c == '/' || c == '=' {
-			run++
-			if run >= 48 {
-				return true
+	// Detect long hex (>=32) or base64-like (>=48) opaque blobs without spaces,
+	// while avoiding false positives on normal Unix paths (/a/b/c/...), API
+	// routes, or SCREAMING_SNAKE_CASE=value environment variables.
+	hexRun, hexDig, hexLet := 0, 0, 0
+	b64Run, b64Upper, b64Lower, b64Dig, b64Slash := 0, 0, 0, 0, 0
+	for i := 0; i <= len(trimmed); i++ {
+		var c byte
+		if i < len(trimmed) {
+			c = trimmed[i]
+		}
+		if i < len(trimmed) && isHex(c) {
+			hexRun++
+			if c >= '0' && c <= '9' {
+				hexDig++
+			} else {
+				hexLet++
 			}
 		} else {
-			run = 0
+			if hexRun >= 32 && hexDig >= 4 && hexLet >= 4 {
+				return true
+			}
+			hexRun, hexDig, hexLet = 0, 0, 0
+		}
+		isB64 := i < len(trimmed) && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '+' || c == '/' || c == '=')
+		if isB64 {
+			b64Run++
+			switch {
+			case c >= 'A' && c <= 'Z':
+				b64Upper++
+			case c >= 'a' && c <= 'z':
+				b64Lower++
+			case c >= '0' && c <= '9':
+				b64Dig++
+			case c == '/':
+				b64Slash++
+			}
+		} else {
+			// Real base64 blobs have mixed case + digits and low slash density
+			// (unlike URL/file paths). Reject runs adjacent to '_' (snake_case).
+			adjUnder := (i < len(trimmed) && c == '_') || (i-b64Run-1 >= 0 && trimmed[i-b64Run-1] == '_')
+			if !adjUnder && b64Run >= 48 && b64Upper >= 4 && b64Lower >= 4 && b64Dig >= 4 && b64Slash <= b64Run/12 {
+				return true
+			}
+			b64Run, b64Upper, b64Lower, b64Dig, b64Slash = 0, 0, 0, 0, 0
 		}
 	}
 	return false
 }
 
+func isDigitByte(c byte) bool { return c >= '0' && c <= '9' }
+
 func isTimestampLogLine(trimmed string) bool {
-	if len(trimmed) < 10 {
+	if len(trimmed) < 8 {
 		return false
 	}
-	// ISO date YYYY-MM-DD or [HH:MM:SS]
-	if trimmed[0] >= '1' && trimmed[0] <= '2' && trimmed[4] == '-' && trimmed[7] == '-' {
+	// ISO date YYYY-MM-DD or Go stdlib YYYY/MM/DD (optionally bracketed)
+	s := trimmed
+	if s[0] == '[' && len(s) >= 10 {
+		s = s[1:]
+	}
+	if len(s) >= 10 &&
+		(s[0] == '1' || s[0] == '2') && isDigitByte(s[1]) && isDigitByte(s[2]) && isDigitByte(s[3]) &&
+		((s[4] == '-' && s[7] == '-') || (s[4] == '/' && s[7] == '/')) &&
+		isDigitByte(s[5]) && isDigitByte(s[6]) && isDigitByte(s[8]) && isDigitByte(s[9]) {
 		return true
 	}
-	if trimmed[0] == '[' && len(trimmed) >= 10 && trimmed[3] == ':' && trimmed[6] == ':' {
+	// HH:MM:SS or [HH:MM:SS]
+	if len(s) >= 8 &&
+		isDigitByte(s[0]) && isDigitByte(s[1]) && s[2] == ':' &&
+		isDigitByte(s[3]) && isDigitByte(s[4]) && s[5] == ':' &&
+		isDigitByte(s[6]) && isDigitByte(s[7]) {
 		return true
+	}
+	// Syslog: "Jan 02 15:04:05 ..." or "Nov 29 14:01:03 ..."
+	if len(trimmed) >= 15 && trimmed[3] == ' ' && trimmed[6] == ' ' && trimmed[9] == ':' && trimmed[12] == ':' &&
+		isDigitByte(trimmed[7]) && isDigitByte(trimmed[8]) && isDigitByte(trimmed[10]) && isDigitByte(trimmed[11]) {
+		switch trimmed[:3] {
+		case "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec":
+			return true
+		}
 	}
 	return false
 }
@@ -1815,7 +1923,7 @@ func hasPathLine(s string) bool {
 			continue
 		}
 		j := i
-		for j > 0 && i-j < 6 && (s[j-1] >= 'a' && s[j-1] <= 'z' || s[j-1] >= 'A' && s[j-1] <= 'Z') {
+		for j > 0 && i-j < 8 && (s[j-1] >= 'a' && s[j-1] <= 'z' || s[j-1] >= 'A' && s[j-1] <= 'Z') {
 			j--
 		}
 		if j < i && j >= 2 && s[j-1] == '.' && s[j-2] != '.' && s[j-2] != ' ' {

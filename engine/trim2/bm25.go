@@ -58,9 +58,17 @@ func bm25(query string, docs []string) []float64 {
 	return out
 }
 
+func isCJK(r rune) bool {
+	return unicode.Is(unicode.Han, r) ||
+		unicode.Is(unicode.Hiragana, r) ||
+		unicode.Is(unicode.Katakana, r) ||
+		unicode.Is(unicode.Hangul, r)
+}
+
 func bm25TermFreq(text string) map[string]int {
 	freq := map[string]int{}
 	var current strings.Builder
+	var cjkRun []rune
 	flush := func() {
 		tok := current.String()
 		if len(tok) >= 2 && !bm25Stopwords[tok] {
@@ -68,14 +76,34 @@ func bm25TermFreq(text string) map[string]int {
 		}
 		current.Reset()
 	}
+	flushCJK := func() {
+		if len(cjkRun) == 0 {
+			return
+		}
+		if len(cjkRun) == 1 {
+			// Single isolated CJK char: emit only if preceded/followed alone is rarely useful; skip to match len>=2.
+			cjkRun = cjkRun[:0]
+			return
+		}
+		for i := 0; i+1 < len(cjkRun); i++ {
+			freq[string(cjkRun[i:i+2])]++
+		}
+		cjkRun = cjkRun[:0]
+	}
 	for _, r := range strings.ToLower(text) {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' {
+		if isCJK(r) {
+			flush()
+			cjkRun = append(cjkRun, r)
+		} else if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' {
+			flushCJK()
 			current.WriteRune(r)
 		} else {
 			flush()
+			flushCJK()
 		}
 	}
 	flush()
+	flushCJK()
 	return freq
 }
 

@@ -157,11 +157,16 @@ func parseSingleForest(b []byte, expectedNames []string) (*forest, error) {
 			return nil, errors.New("trim model: root out of range")
 		}
 	}
+	for i, v := range leaf {
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return nil, fmt.Errorf("trim model: leaf %d non-finite", i)
+		}
+	}
 	m := &forest{roots: roots, nodes: make([]node, head.Nodes), leaf: leaf}
 	for i := range feature {
 		if feature[i] < 0 || int(feature[i]) >= expN || !valid(left[i]) || !valid(right[i]) ||
 			left[i] >= 0 && left[i] <= int32(i) || right[i] >= 0 && right[i] <= int32(i) ||
-			math.IsNaN(threshold[i]) {
+			math.IsNaN(threshold[i]) || math.IsInf(threshold[i], 0) {
 			return nil, fmt.Errorf("trim model: node %d out of range", i)
 		}
 		t := float32(threshold[i])
@@ -185,6 +190,9 @@ func (m *forest) raw(row []float32) float64 {
 	for _, i := range m.roots {
 		for i >= 0 {
 			nd := &m.nodes[i]
+			if int(nd.feature) >= len(row) {
+				return 0
+			}
 			if row[nd.feature] <= nd.threshold {
 				i = nd.left
 			} else {
