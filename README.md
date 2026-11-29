@@ -98,13 +98,13 @@ New in 4.0: caveman is six parts. All on after install. Each has its own switch.
 | Rock | What it does | Measured |
 |---|---|---|
 | **[Say less](#say-less-the-caveman-voice)** | Agent answers short. Code stays exact | 3% shorter than "Answer concisely." (ultracave 35%), n=10 |
-| **[Read less](#read-less-332-fewer-input-tokens)** | Logs, JSON, CSV, test output shrink before the model reads them | **33.2%** fewer input tokens per session (6 synthetic large-tool-output tasks, 18 pairs, Aug 2026 engine) |
+| **[Read less](#read-less-332-fewer-input-tokens)** | Logs, JSON, CSV, test output shrink before the model reads them. New in 5.0: a small model keeps only the lines your ask needs | **33.2%** fewer input tokens per session (6 synthetic large-tool-output tasks, 18 pairs, Aug 2026 engine) |
 | **[Auto](#auto-046x-the-cost-of-opus-at-xhigh-interim)** · new | Picks the model and the effort for each ask | 0.46× the cost of Opus at xhigh in an interim run (85 tasks); quality gap unresolved |
 | **[Blocks](#blocks-code-mode-script-written-once)** · new | Code mode: agent keeps the scripts it writes and runs them again | **397 → 76** tokens for one test run |
 | **[Waste fixes](#smaller-rocks)** | Finds where your tokens go and fixes it. New: keeps the prompt cache warm while you pause | Not measured yet |
 | **[Browse](#smaller-rocks)** | Web pages come back compressed | 14.9% smaller full page than Playwright; 121 vs 15,704 tokens with a query, on one 200-row table |
 
-`caveman status` shows what is on. `caveman off browse` turns one off. Only Auto needs an account, and it is free. [4.0.0 release notes](https://github.com/JuliusBrussee/caveman/releases/tag/v4.0.0)
+`caveman status` shows what is on. `caveman off browse` turns one off. Only Auto needs an account, and it is free. [5.0.0 release notes](https://github.com/JuliusBrussee/caveman/releases/tag/v5.0.0) · [What's new in 5.0](./docs/blog/caveman-5.md)
 
 ## Proof
 
@@ -213,6 +213,10 @@ Install broke? Open your agent in this repo and say *"Read INSTALL.md, install c
 | **All six** | 130,611 → 22,994 | 82.4% | **885,793 → 591,673** | **33.2%** |
 
 *The file* is each test file through today's compressor alone. *The session* is the whole agent run, which also carries the system prompt and tools, so it moves less. Honest part: the session run is from August 2026 on an older engine, HTML has no compressor yet so it lost, and each test file hides one record in 61 to 72 KB of noise. Yours will vary. Headroom on the same suite: 15 of 18 right, 6.7% fewer tokens (interval crosses zero; harness not public). [Method](./docs/WRAP-BENCHMARK.md#per-file-compression)
+
+**New in 5.0: a rock that reads your question.** Old rocks read format: they fold what repeats. [trim-2](./docs/technical/trim-2.md), a 3.6 MB model inside caveman, also reads your ask and keeps only the lines of each tool result that answer it. Same bytes, same order, one marker where lines go. Code and diffs get the careful cut so edits still land; logs and search get the hard cut. Say "continue" and it keeps everything. Caveman runs old rock and new rock, sends the smaller.
+
+<sub>Not measured yet: no session run on 5.0, and on our one test log the old log rock still wins, 169 tokens to 296. [How the model works](./docs/technical/trim-2.md) · [Launch post](./docs/blog/caveman-5.md)</sub>
 
 Every original stays on your disk. The agent can pull it back any time.
 

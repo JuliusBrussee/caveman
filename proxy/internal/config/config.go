@@ -65,8 +65,9 @@ type Config struct {
 	SubscriptionCompress string `yaml:"subscription_compress"`
 	// TrimLevel selects the built-in pure-Go trim-2 contextual line-pruning
 	// hybrid tier that pairs with the structural Engine in compress mode.
-	// Empty defaults to "balanced". Explicit values: "off", "conservative",
-	// "balanced", "aggressive", "max". Unknown values fail closed to "off".
+	// Empty defaults to "smart_max" under SavingsProfile "max" and "balanced"
+	// under "standard". Explicit values: "off", "conservative", "balanced",
+	// "smart_max", "aggressive", "max". Unknown values fail closed to "off".
 	// Also set via CAVEMAN_TRIM_LEVEL.
 	TrimLevel string `yaml:"trim_level"`
 	// EpochCompact selects aged tool_result epoch compaction in compress mode.
@@ -76,17 +77,19 @@ type Config struct {
 	// (zero forced cache busts). "off" and unknown values fail closed to "off".
 	// Also set via CAVEMAN_EPOCH_COMPACT.
 	EpochCompact string `yaml:"epoch_compact"`
-	// SavingsProfile selects a curated multi-provider savings bundle:
-	// "standard" (default) or "max" (additionally enables toolschema_strip: shrink,
-	// canonical-tool-order, anthropic/openai MCP deferral, turn-effort-step, and
-	// anthropic-clear-thinking unless individually overridden). Unknown values
-	// fail closed to "standard". Also set via CAVEMAN_SAVINGS_PROFILE.
+	// SavingsProfile selects a curated multi-provider savings bundle: "max"
+	// (the default in compress mode) or "standard" (the default in every other
+	// mode). "max" additionally enables trim_level smart_max, toolschema_strip:
+	// shrink, canonical-tool-order, anthropic/openai MCP deferral,
+	// turn-effort-step, anthropic-clear-thinking, anthropic-split-cache-ttl, and
+	// gemini-turn-thinking unless individually overridden. Unknown values fail
+	// closed to "standard". Also set via CAVEMAN_SAVINGS_PROFILE.
 	SavingsProfile string `yaml:"savings_profile"`
-	// ToolSchemaStrip selects the tool-schema annotation strip. It is DEFAULT OFF:
-	// only the explicit value "annotations" turns it on, and "", "off", and any
-	// unrecognized value all mean off. The strip changes model-visible bytes, so it
-	// may only default on under the local-wrap clause (recovery + CCR) —
-	// which it does not; it stays an explicit opt-in.
+	// ToolSchemaStrip selects the tool-catalog rewrite: "annotations" (strip
+	// documentation-only schema keywords) or "shrink" (caveman-shrink catalog
+	// compression). Empty means "shrink" under SavingsProfile "max" and off
+	// otherwise; "off" and any unrecognized value mean off. Also set via
+	// CAVEMAN_TOOLSCHEMA_STRIP.
 	ToolSchemaStrip string `yaml:"toolschema_strip"`
 	// BreakpointPlan selects the cache-breakpoint planner. Empty defaults to
 	// "frontier" so optimization modes need no cache-specific setup. Explicit

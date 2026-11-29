@@ -50,6 +50,18 @@ model-visible representation under declared policy.
 
 SDK structure for assembling bounded context parts with provenance and policy.
 
+## Cross-turn delta
+
+Compress-mode layer that replaces a run of lines already present verbatim in
+an earlier tool result of the same request with a one-line reference. Skips
+source-file reads. See [Compress mode in 5.0](proxy-and-providers.md#compress-mode-in-50).
+
+## Epoch compaction
+
+Compress-mode layer that replaces old tool results with compact verbatim
+excerpts plus a recovery handle, when provider cache prices say rewriting
+history costs less than resending it. Set by `epoch_compact`.
+
 ## Fail closed
 
 Unknown or invalid state rejects operation or produces safe non-success result.
@@ -106,6 +118,17 @@ request bytes.
 Category describing transformation risk. Current Engine compressors use S4,
 lossy with recovery.
 
+## Savings profile
+
+Proxy preset (`savings_profile`) that switches the 5.0 savings layers on
+together. `max` is the `compress` mode default; `standard` leaves each lever
+to its own setting.
+
+## smart_max
+
+Default [trim-2](trim-2.md) operating point in 5.0: `balanced` policy on source
+code and diffs, `max` policy on logs, search results, prose, and other output.
+
 ## Skill
 
 Instruction package that changes model behavior or response style. It is not
@@ -120,6 +143,12 @@ reach unintended local or private service.
 
 Token-Oriented Object Notation. Compact text encoding for suitable structured
 data. It changes model-visible bytes and is never used for tool-call arguments.
+
+## trim-2
+
+Embedded two-stage gradient-boosted tree model that keeps the lines of a tool
+result the current ask needs, verbatim and in order, and marks each removed
+run. Lossy; every cut is recoverable through CCR. See [trim-2](trim-2.md).
 
 ## Unpriced
 

@@ -81,6 +81,14 @@ Engine benchmarks compare original and compact representations on committed
 fixtures. Valid report includes selected compressor, recovery result, byte or
 token counter, and any invariant checks.
 
+The trim-2 model has its own gates in `engine/trim2`: `TestPredictionParity`
+checks the Go tree evaluation against the training library's raw scores bit
+for bit, `TestGolden` and `Example_goldenLog` pin its output and the figures
+the docs quote, and `BenchmarkCompress2k` / `BenchmarkCompress50k` time it.
+After a deliberate model or policy change, run `go test ./engine/trim2/ -update`
+to rewrite the golden file, update the example's expected output, and update
+[trim-2](trim-2.md) in the same change.
+
 ### Browser fixtures
 
 Browser benchmark measures accessibility-tree capture, query focus, compression,

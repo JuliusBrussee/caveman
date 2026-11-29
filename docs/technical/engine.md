@@ -104,6 +104,18 @@ rules. Current compressors belong to lossy class S4, even when a particular
 input can round-trip structurally. Callers must not infer byte safety from a
 compressor name.
 
+## trim-2 line selection
+
+The registry's compressors are query-agnostic: they read a payload's format
+and drop repetition. [trim-2](trim-2.md) is the query-aware counterpart. It is
+an embedded two-stage gradient-boosted tree model (`engine/trim2`, 3.57 MB)
+that keeps the lines of a context the current ask needs, verbatim and in
+order, and marks each removed run. It is not in the registry, `Detect`, or
+`Capabilities()`, and the WebAssembly build does not import it. The proxy pairs
+it with the registry on `tool_result` blocks in `compress` mode, and Code Mode
+uses it on oversized execution outputs. Like every S4 transform, its output is
+emitted only after the original is stored.
+
 ## Recovery requirement
 
 A lossy result may be emitted only when exact original bytes are recoverable.
