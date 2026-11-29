@@ -22,7 +22,9 @@ import (
 	"github.com/JuliusBrussee/caveman/proxy/internal/nativeruntime"
 	"github.com/JuliusBrussee/caveman/proxy/internal/translate"
 	"github.com/JuliusBrussee/caveman/proxy/providers"
+	"github.com/JuliusBrussee/caveman/proxy/providers/anthropic"
 	"github.com/JuliusBrussee/caveman/proxy/providers/bedrock"
+	"github.com/JuliusBrussee/caveman/proxy/providers/gemini"
 	"github.com/JuliusBrussee/caveman/proxy/providers/openaicompat"
 	"github.com/JuliusBrussee/caveman/shared/platform/cacheguard"
 	"github.com/JuliusBrussee/caveman/shared/platform/catalog"
@@ -189,7 +191,7 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if adapter := s.matchResponsesWebSocket(r); adapter != nil {
-		s.responsesWebSocket(w, r, adapter, requestID)
+		s.responsesWebSocket(w, r, adapter, requestID, rc)
 		return
 	}
 	adapter := s.matchAdapter(r)
@@ -563,6 +565,19 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 					transform.Body = planned
 					transform.OptimizerIDs = append(transform.OptimizerIDs, breakpointPlanOptimizerID)
 					breakpointPlanned = true
+				}
+			}
+			if meta.Provider == "anthropic" && authMode == AuthModePAYG && rc.Optimizers[anthropic.SplitCacheTTLOptimizerID] {
+				if splitBody, ok := anthropic.ApplySplitStatic1hTTL(transform.Body); ok {
+					transform.Body = splitBody
+					transform.OptimizerIDs = append(transform.OptimizerIDs, anthropic.SplitCacheTTLOptimizerID)
+				}
+			}
+			if (meta.Provider == "gemini" || meta.Provider == "vertex") &&
+				(rc.Optimizers[gemini.TurnThinkingOptimizerID] || rc.Optimizers[providers.TurnEffortOptimizerID]) {
+				if stepped, ok := gemini.ApplyTurnThinkingLevel(transform.Body, meta.Model, meta.Endpoint); ok {
+					transform.Body = stepped
+					transform.OptimizerIDs = append(transform.OptimizerIDs, gemini.TurnThinkingOptimizerID)
 				}
 			}
 		}
@@ -1845,7 +1860,7 @@ func (s *Server) rewriteRequest(
 			continue // unmatched frozen history is never rewritten under this lock.
 		}
 		var origDigest [32]byte
-		if len(lockedRoutes) == 0 && block.kind == "tool_result" {
+		if len(lockedRoutes) == 0 && (block.kind == "tool_result" || block.kind == "tool_use_input") {
 			origDigest = sha256.Sum256(block.content)
 			blockDigests[i] = origDigest
 			// Replay aged blocks already frozen into a prior compacted epoch
@@ -1853,6 +1868,10 @@ func (s *Server) rewriteRequest(
 			if entry, ok := epochFrozen[origDigest]; ok {
 				use(i, entry.replacement, entry.handle)
 				blockEpochFrozen[i] = true
+				continue
+			}
+			// Aged Write/Edit tool_use.input blocks are never birth-compressed.
+			if block.kind == "tool_use_input" {
 				continue
 			}
 		}
@@ -2038,20 +2057,25 @@ func (s *Server) rewriteRequest(
 	if s.epoch != nil && allowNew && len(lockedRoutes) == 0 && s.prefixCache != nil {
 		candidates := make([]epochToolCandidate, 0, len(blocks))
 		for i, block := range blocks {
-			if block.kind != "tool_result" {
+			if block.kind != "tool_result" && block.kind != "tool_use_input" {
 				continue
 			}
 			wire := block.content
 			if len(replacements[i]) > 0 {
 				wire = replacements[i]
 			}
-			cmdKey, hasCmd := agedReadOnlyCommandKey(block.content)
+			var cmdKey [32]byte
+			var hasCmd bool
+			if block.kind == "tool_result" {
+				cmdKey, hasCmd = agedReadOnlyCommandKey(block.content)
+			}
 			candidates = append(candidates, epochToolCandidate{
 				blockIdx:     i,
+				kind:         block.kind,
 				digest:       blockDigests[i],
 				cmdKey:       cmdKey,
 				hasCmdKey:    hasCmd,
-				isCode:       isEditSensitiveToolBody(block.content),
+				isCode:       block.kind == "tool_result" && isEditSensitiveToolBody(block.content),
 				currentWire:  wire,
 				currentTok:   countBlockTokens(wire),
 				alreadyEpoch: blockEpochFrozen[i],
@@ -2094,8 +2118,17 @@ func (s *Server) rewriteRequest(
 					}
 					handle = h
 				}
-				superseded := latestDigestPos[c.digest] > ci || (c.hasCmdKey && latestCmdPos[c.cmdKey] > ci)
-				out, newTok, ok := compactAgedToolBlock(blocks[c.blockIdx].content, c.currentWire, epochQuery, superseded, c.isCode, handle, epochScorer)
+				var (
+					out    []byte
+					newTok int
+					ok     bool
+				)
+				if c.kind == "tool_use_input" {
+					out, newTok, ok = compactAgedToolUseInput(blocks[c.blockIdx].content, handle)
+				} else {
+					superseded := latestDigestPos[c.digest] > ci || (c.hasCmdKey && latestCmdPos[c.cmdKey] > ci)
+					out, newTok, ok = compactAgedToolBlock(blocks[c.blockIdx].content, c.currentWire, epochQuery, superseded, c.isCode, handle, epochScorer)
+				}
 				if !ok || newTok >= c.currentTok {
 					continue
 				}

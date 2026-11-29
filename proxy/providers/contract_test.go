@@ -9,9 +9,11 @@ import (
 	"github.com/JuliusBrussee/caveman/proxy/providers"
 	"github.com/JuliusBrussee/caveman/proxy/providers/anthropic"
 	"github.com/JuliusBrussee/caveman/proxy/providers/azureopenai"
+	"github.com/JuliusBrussee/caveman/proxy/providers/bedrock"
 	"github.com/JuliusBrussee/caveman/proxy/providers/gemini"
 	"github.com/JuliusBrussee/caveman/proxy/providers/openai"
 	"github.com/JuliusBrussee/caveman/proxy/providers/openaicompat"
+	"github.com/JuliusBrussee/caveman/proxy/providers/vertex"
 )
 
 type stabilizableAdapter interface {
@@ -162,6 +164,50 @@ func TestProviderAdapterConformanceContract(t *testing.T) {
 			name:    "gemini",
 			adapter: gemini.New("https://generativelanguage.googleapis.com"),
 			meta:    providers.RequestMetadata{Provider: "gemini", Endpoint: "/v1beta/models/gemini-3.1-pro:generateContent", Model: "gemini-3.1-pro"},
+			body: mustMarshal(t, map[string]any{
+				"contents": []map[string]any{
+					{"role": "user", "parts": []map[string]any{{"text": bigUser}}},
+					{"role": "model", "parts": []map[string]any{{"functionCall": map[string]any{"name": "run_shell", "args": map[string]any{}}}}},
+					{"role": "user", "parts": []map[string]any{{"functionResponse": map[string]any{"name": "run_shell", "response": map[string]any{"output": bigTool}}}}},
+				},
+			}),
+			recoveryBody: mustMarshal(t, map[string]any{
+				"contents": []map[string]any{
+					{"role": "user", "parts": []map[string]any{{"text": "hi"}}},
+					{"role": "model", "parts": []map[string]any{{"functionCall": map[string]any{"name": "caveman_retrieve", "args": map[string]any{}}}}},
+					{"role": "user", "parts": []map[string]any{{"functionResponse": map[string]any{"name": "caveman_retrieve", "response": map[string]any{"output": bigTool}}}}},
+				},
+			}),
+			toolsPermA:     []byte(`{"tools":[{"functionDeclarations":[{"name":"Zed"},{"name":"Alpha"}]}],"contents":[]}`),
+			toolsPermB:     []byte(`{"tools":[{"functionDeclarations":[{"name":"Alpha"},{"name":"Zed"}]}],"contents":[]}`),
+			checkCanonical: true,
+		},
+		{
+			name:    "bedrock_converse",
+			adapter: bedrock.New("https://bedrock-runtime.us-east-1.amazonaws.com"),
+			meta:    providers.RequestMetadata{Provider: "bedrock", Endpoint: "/bedrock/model/anthropic.claude-sonnet-4-6-v1:0/converse", Model: "anthropic.claude-sonnet-4-6-v1:0"},
+			body: mustMarshal(t, map[string]any{
+				"messages": []map[string]any{
+					{"role": "user", "content": []map[string]any{{"text": bigUser}}},
+					{"role": "assistant", "content": []map[string]any{{"toolUse": map[string]any{"toolUseId": "tu_1", "name": "bash", "input": map[string]any{}}}}},
+					{"role": "user", "content": []map[string]any{{"toolResult": map[string]any{"toolUseId": "tu_1", "content": []map[string]any{{"text": bigTool}}}}}},
+				},
+			}),
+			recoveryBody: mustMarshal(t, map[string]any{
+				"messages": []map[string]any{
+					{"role": "user", "content": []map[string]any{{"text": "hi"}}},
+					{"role": "assistant", "content": []map[string]any{{"toolUse": map[string]any{"toolUseId": "tu_r", "name": "caveman_retrieve", "input": map[string]any{}}}}},
+					{"role": "user", "content": []map[string]any{{"toolResult": map[string]any{"toolUseId": "tu_r", "content": []map[string]any{{"text": bigTool}}}}}},
+				},
+			}),
+			toolsPermA:     []byte(`{"toolConfig":{"tools":[{"toolSpec":{"name":"Zed"}},{"toolSpec":{"name":"Alpha"}}]},"messages":[]}`),
+			toolsPermB:     []byte(`{"toolConfig":{"tools":[{"toolSpec":{"name":"Alpha"}},{"toolSpec":{"name":"Zed"}}]},"messages":[]}`),
+			checkCanonical: true,
+		},
+		{
+			name:    "vertex_gemini",
+			adapter: vertex.New("https://us-central1-aiplatform.googleapis.com"),
+			meta:    providers.RequestMetadata{Provider: "vertex", Endpoint: "/vertex/v1/projects/p/locations/us-central1/publishers/google/models/gemini-3.1-pro:generateContent", Model: "gemini-3.1-pro"},
 			body: mustMarshal(t, map[string]any{
 				"contents": []map[string]any{
 					{"role": "user", "parts": []map[string]any{{"text": bigUser}}},

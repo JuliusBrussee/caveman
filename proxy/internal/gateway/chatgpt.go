@@ -128,7 +128,7 @@ func (s *Server) chatgpt(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == http.MethodGet && r.URL.RawPath == "" && suffix == "/responses" &&
 		strings.EqualFold(r.Header.Get("Upgrade"), "websocket") && hasUpgradeToken(r.Header) {
-		s.chatGPTWebSocket(w, r, upstreamURL, requestID)
+		s.chatGPTWebSocket(w, r, upstreamURL, requestID, rc)
 		return
 	}
 	if r.Method == http.MethodGet && suffix == "/models" && s.autoOffered() {

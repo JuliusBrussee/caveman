@@ -83,9 +83,14 @@ func TestExtractToolCatalogFailsClosed(t *testing.T) {
 		meta providers.RequestMetadata
 	}{
 		{
-			name: "bedrock is excluded",
+			name: "bedrock converse without toolConfig fails closed",
 			body: toolzoneBody,
 			meta: providers.RequestMetadata{Provider: "bedrock", Endpoint: "/bedrock/model/anthropic.claude-sonnet-4-6/converse"},
+		},
+		{
+			name: "bedrock count-tokens must measure the body it was given",
+			body: `{"toolConfig":{"tools":[{"toolSpec":{"name":"Read"}}]},"messages":[]}`,
+			meta: providers.RequestMetadata{Provider: "bedrock", Endpoint: "/bedrock/model/anthropic.claude-sonnet-4-6/count-tokens"},
 		},
 		{
 			name: "count_tokens must measure the body it was given",

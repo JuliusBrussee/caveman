@@ -47,7 +47,7 @@ func hasUpgradeToken(headers http.Header) bool {
 // ReverseProxy uses the configured transport directly: SSRF dial guards, outbound
 // proxies, TLS roots, and handshake bounds remain in force; redirects are not
 // followed. Its upgrade copier propagates cancellation and either peer's close.
-func (s *Server) responsesWebSocket(w http.ResponseWriter, r *http.Request, adapter providers.Adapter, requestID string) {
+func (s *Server) responsesWebSocket(w http.ResponseWriter, r *http.Request, adapter providers.Adapter, requestID string, rc RequestContext) {
 	if !validateWebSocketOpening(w, r) {
 		return
 	}
@@ -76,13 +76,13 @@ func (s *Server) responsesWebSocket(w http.ResponseWriter, r *http.Request, adap
 		return
 	}
 	s.applyUpstreamAuthFallback(adapter.Name(), credential, headers)
-	s.relayWebSocket(w, r, ctx, upstream, headers, requestID)
+	s.relayWebSocket(w, r, ctx, upstream, headers, requestID, rc)
 }
 
 // chatGPTWebSocket relays Codex's ChatGPT-subscription /chatgpt/responses
 // WebSocket upgrades while preserving the caller's OAuth headers and enforcing
 // the same browser-origin, handshake, SSRF, and shutdown invariants (#1053).
-func (s *Server) chatGPTWebSocket(w http.ResponseWriter, r *http.Request, upstreamURL, requestID string) {
+func (s *Server) chatGPTWebSocket(w http.ResponseWriter, r *http.Request, upstreamURL, requestID string, rc RequestContext) {
 	if !validateWebSocketOpening(w, r) {
 		return
 	}
@@ -105,7 +105,7 @@ func (s *Server) chatGPTWebSocket(w http.ResponseWriter, r *http.Request, upstre
 		return
 	}
 	headers := chatGPTRequestHeaders(r.Header)
-	s.relayWebSocket(w, r, ctx, upstream, headers, requestID)
+	s.relayWebSocket(w, r, ctx, upstream, headers, requestID, rc)
 }
 
 func validateWebSocketOpening(w http.ResponseWriter, r *http.Request) bool {
@@ -127,7 +127,7 @@ func validateWebSocketOpening(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
-func (s *Server) relayWebSocket(w http.ResponseWriter, r *http.Request, ctx context.Context, upstream *url.URL, headers http.Header, requestID string) {
+func (s *Server) relayWebSocket(w http.ResponseWriter, r *http.Request, ctx context.Context, upstream *url.URL, headers http.Header, requestID string, rc RequestContext) {
 	for _, name := range []string{"Content-Type", "Content-Length", "Content-Encoding", "Accept-Encoding"} {
 		headers.Del(name)
 	}
@@ -172,6 +172,13 @@ func (s *Server) relayWebSocket(w http.ResponseWriter, r *http.Request, ctx cont
 				duplex, ok := resp.Body.(io.ReadWriteCloser)
 				if !ok {
 					return errors.New("upstream WebSocket response is not duplex")
+				}
+				// Intercept uncompressed RFC 6455 client response.create frames for
+				// OpenAI/Codex Responses WebSocket routes when compression is active.
+				if s.compressor != nil && rc.RuntimeMode == "compress" && !wsResponseHasDeflate(resp.Header.Get("Sec-WebSocket-Extensions")) {
+					canonical := rc.Optimizers[providers.CanonicalToolOrderOptimizerID]
+					sessionID := boundedEvidenceToken(r.Header.Get("x-cave-session"), 256)
+					duplex = newWSClientFrameRewriter(duplex, s, r.URL.Path, sessionID, canonical)
 				}
 				resp.Body = websocketDuplexBody{duplex}
 			}

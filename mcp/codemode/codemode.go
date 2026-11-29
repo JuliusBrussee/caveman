@@ -36,6 +36,7 @@ import (
 	"github.com/JuliusBrussee/caveman/engine"
 	"github.com/JuliusBrussee/caveman/engine/ccr"
 	"github.com/JuliusBrussee/caveman/engine/contextwindow"
+	"github.com/JuliusBrussee/caveman/engine/trim2"
 	"github.com/JuliusBrussee/caveman/mcp"
 )
 
@@ -807,8 +808,20 @@ func (g *Gateway) runExecute(raw json.RawMessage, allowWrites bool) mcp.ToolResu
 // is disclosed in the output. Otherwise fails closed toward the original bytes.
 func (g *Gateway) finalizeExecutionOutput(encoded []byte, maxOut int) mcp.ToolResult {
 	if len(encoded) > maxOut && g.eng != nil {
+		var bestOut []byte
+		var handle string
 		if comp, cerr := g.eng.Compress(encoded, engine.Options{Mode: engine.ModeCompress}); cerr == nil && len(comp.Output) < len(encoded) {
-			handle := comp.RecoveryHandle
+			bestOut = comp.Output
+			handle = comp.RecoveryHandle
+		}
+		// Pair structural compression with embedded pure-Go trim-2 birth pruning
+		// on oversized MCP outputs (Cursor, Windsurf, Cline, Copilot, Antigravity).
+		if tr := trim2.Compress(string(encoded), "error failure status result summary", trim2.Options{Point: trim2.DefaultPoint}); !tr.Unchanged && len(tr.Output) > 0 && len(tr.Output) < len(encoded) {
+			if len(bestOut) == 0 || len(tr.Output) < len(bestOut) {
+				bestOut = []byte(tr.Output)
+			}
+		}
+		if len(bestOut) > 0 && len(bestOut) < len(encoded) {
 			if handle == "" && g.store != nil {
 				if h, serr := g.store.Put(ccr.Recovery{
 					ContentType: "json",
@@ -819,7 +832,7 @@ func (g *Gateway) finalizeExecutionOutput(encoded []byte, maxOut int) mcp.ToolRe
 				}
 			}
 			if handle != "" {
-				outText := string(comp.Output)
+				outText := string(bestOut)
 				if !strings.Contains(outText, handle) {
 					outText += "\n<<ccr:" + handle + ">>"
 				}

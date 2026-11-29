@@ -522,6 +522,8 @@ func (c Config) withDefaults() Config {
 			"openai-defer-mcp-tools",
 			"turn-effort-step",
 			"anthropic-clear-thinking",
+			"anthropic-split-cache-ttl",
+			"gemini-turn-thinking",
 		} {
 			if _, configured := c.Optimizers[id]; !configured {
 				c.Optimizers[id] = true
@@ -537,9 +539,13 @@ func (c Config) withDefaults() Config {
 	}
 	if env.Bool("CAVEMAN_TURN_EFFORT", false) {
 		c.Optimizers["turn-effort-step"] = true
+		c.Optimizers["gemini-turn-thinking"] = true
 	}
 	if env.Bool("CAVEMAN_CLEAR_THINKING", false) {
 		c.Optimizers["anthropic-clear-thinking"] = true
+	}
+	if env.Bool("CAVEMAN_SPLIT_CACHE_TTL", false) {
+		c.Optimizers["anthropic-split-cache-ttl"] = true
 	}
 	for _, optimizerID := range []string{"anthropic-cache-breakpoints", "openai-prompt-cache-key", "bedrock-cache-points"} {
 		if _, configured := c.Optimizers[optimizerID]; !configured {

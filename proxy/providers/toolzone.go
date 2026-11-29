@@ -36,7 +36,7 @@ const CanonicalToolOrderOptimizerID = "canonical-tool-order"
 // skips content transforms.
 func ExtractToolCatalog(body []byte, meta RequestMetadata) ([]byte, func([]byte) ([]byte, error), bool) {
 	switch meta.Provider {
-	case "anthropic", "openai", "gemini", "azure_openai", "openai_compatible", "vertex":
+	case "anthropic", "openai", "gemini", "azure_openai", "openai_compatible", "vertex", "bedrock":
 	default:
 		return nil, nil, false
 	}
@@ -50,7 +50,19 @@ func ExtractToolCatalog(body []byte, meta RequestMetadata) ([]byte, func([]byte)
 	if !ok {
 		return nil, nil, false
 	}
-	tools, found := jsonsplice.Field(body, root, "tools")
+	var tools jsonsplice.Span
+	var found bool
+	if meta.Provider == "bedrock" {
+		if strings.Contains(ep, "converse") {
+			if tcSpan, hasTC := jsonsplice.Field(body, root, "toolConfig"); hasTC {
+				tools, found = jsonsplice.Field(body, tcSpan, "tools")
+			}
+		} else {
+			tools, found = jsonsplice.Field(body, root, "tools")
+		}
+	} else {
+		tools, found = jsonsplice.Field(body, root, "tools")
+	}
 	if !found || tools.Start >= tools.End || body[tools.Start] != '[' {
 		return nil, nil, false
 	}
@@ -411,6 +423,15 @@ func toolElementSortKey(elBytes []byte) string {
 		if name, ok := jsonsplice.StringField(elBytes, fnSpan, "name"); ok && name != "" {
 			return "f:" + name
 		}
+	}
+	if specSpan, found := jsonsplice.Field(elBytes, root, "toolSpec"); found {
+		if name, ok := jsonsplice.StringField(elBytes, specSpan, "name"); ok && name != "" {
+			return "b:" + name
+		}
+	}
+	// Preserve trailing Bedrock Converse cachePoint elements at the end.
+	if _, found := jsonsplice.Field(elBytes, root, "cachePoint"); found {
+		return "\xff:cachePoint"
 	}
 	if typ != "" {
 		return "t:" + typ

@@ -108,8 +108,12 @@ func epochEconomicsFor(provider, model string, body []byte) providerEpochEconomi
 		}
 	default:
 		// Anthropic (and Bedrock Claude): 1.25x 5m cache write, 0.10x cache read.
+		// Detect 1h TTL only inside "messages" (not static system/tools split-1h TTL)
+		// so split-zone static 1h headers keep normal 5m message epoch economics.
 		ttl := epochDefaultTTL
-		if epoch1hTTLRe.Match(body) {
+		if msgIdx := bytes.Index(body, []byte(`"messages"`)); msgIdx >= 0 && epoch1hTTLRe.Match(body[msgIdx:]) {
+			ttl = epochExtendedTTL
+		} else if msgIdx < 0 && epoch1hTTLRe.Match(body) {
 			ttl = epochExtendedTTL
 		}
 		return providerEpochEconomics{
@@ -291,6 +295,7 @@ func (m *epochManager) commitEpoch(convKey string, turnCount int, added map[[32]
 
 type epochToolCandidate struct {
 	blockIdx     int
+	kind         string
 	digest       [32]byte
 	cmdKey       [32]byte
 	hasCmdKey    bool
@@ -532,4 +537,23 @@ func keepFallbackTail(lines []string, keep []bool) {
 			keptTail++
 		}
 	}
+}
+
+// compactAgedToolUseInput compacts an aged frozen Write/Edit tool_use.input
+// payload after its exact verbatim bytes have been archived in CCR.
+func compactAgedToolUseInput(rawOriginal []byte, handle string) ([]byte, int, bool) {
+	if len(rawOriginal) < 1024 || handle == "" {
+		return nil, 0, false
+	}
+	summary := fmt.Sprintf(
+		"[caveman: aged Write/Edit input archived (%d bytes) — use caveman_retrieve for verbatim bytes]",
+		len(rawOriginal),
+	)
+	out := appendCCRMarker([]byte(summary), handle)
+	outTok := countBlockTokens(out)
+	origTok := countBlockTokens(rawOriginal)
+	if outTok <= 0 || outTok >= origTok {
+		return nil, 0, false
+	}
+	return out, outTok, true
 }
