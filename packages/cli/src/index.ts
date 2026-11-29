@@ -57,6 +57,15 @@ import { isDeepStrictEqual, parseEnv } from "node:util";
 import { PROFILES, type AgentProfile } from "./agents.generated.js";
 import { autopilotStatusText, claimLearnNudge, confirmLearnNudge, maybeSpawnAutopilot, runAutopilot } from "./learn-autopilot.js";
 import {
+  hermesConfigPath,
+  hermesHome,
+  opencodeConfigDir,
+  opencodeConfigPath,
+  opencodeNativePluginPath,
+  readTopLevelYamlScalar,
+} from "./harnesses/index.js";
+export { hermesHome };
+import {
   BINARY_RELEASE,
   BINARY_RELEASE_BASE_DEFAULT,
   BINARY_SIGNING_PUBKEY,
@@ -4611,9 +4620,7 @@ function nestedCapabilityValue(doc: Record<string, unknown>, key: CapabilityKey)
 function proxyYamlMode(): unknown {
   const path = process.env.CAVEMAN_CONFIG ?? join(cavemanHome(), "caveman.yaml");
   try {
-    const raw = readFileSync(path, "utf8");
-    const match = raw.match(/^mode[ \t]*:[ \t]*["']?([^#\s"']+)/m);
-    return match?.[1];
+    return readTopLevelYamlScalar(readFileSync(path, "utf8"), "mode");
   } catch {
     return undefined;
   }
@@ -9535,25 +9542,8 @@ function geminiNativeMutations(gw: string, mcpBinary: string): NativeMutation[] 
   ];
 }
 
-// OpenCode reads OPENCODE_CONFIG_DIR when that is set to a nonempty value,
-// else $XDG_CONFIG_HOME/opencode, else ~/.config/opencode on every platform,
-// and opencode.jsonc over opencode.json when both are there. Skipping the
-// variable installed into a root the host never reads, while still reporting
-// success (#1441); the installer and the mode plugin resolve it the same way.
-function opencodeConfigDir(): string {
-  const selected = process.env.OPENCODE_CONFIG_DIR ?? "";
-  if (selected.trim()) return resolve(selected);
-  return join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "opencode");
-}
-
-function opencodeConfigPath(): string {
-  const jsonc = join(opencodeConfigDir(), "opencode.jsonc");
-  return existsSync(jsonc) ? jsonc : join(opencodeConfigDir(), "opencode.json");
-}
-
-function opencodeNativePluginPath(): string {
-  return join(opencodeConfigDir(), "plugins", "caveman-native.js");
-}
+// OpenCode config/plugin path resolution lives in ./harnesses/opencode.ts
+// (imported above as opencodeConfigDir, opencodeConfigPath, opencodeNativePluginPath).
 
 // The plugin APIs this machine has to satisfy, ascending and deduplicated.
 //
@@ -14826,26 +14816,8 @@ const HERMES_PLUGIN_ENABLE_BEGIN = "# >>> caveman:hermes-plugin-enable";
 const HERMES_PLUGIN_ENABLE_END = "# <<< caveman:hermes-plugin-enable";
 const HERMES_PLUGIN_NAME = "caveman_shrink";
 
-export function hermesHome(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
-  // Hermes 0.21.5 hermes_constants.py: native Windows uses LOCALAPPDATA,
-  // overrides are stripped, then Path(expanduser(expandvars(value))).
-  // ponytail: no `~user` or Windows quote/escape forms; add if a user hits one.
-  const override = env.HERMES_HOME?.trim();
-  if (override) {
-    const lookup = (whole: string, name: string) => env[name] ?? whole;
-    let expanded = override.replace(/\$(\w+)|\$\{([^{}$]*)\}/g, (whole, bare, braced) => lookup(whole, bare ?? braced));
-    if (platform === "win32") expanded = expanded.replace(/%([^%]+)%/g, lookup);
-    return resolve(expanded.replace(/^~(?=$|[\\/])/, homedir()));
-  }
-  if (platform === "win32") {
-    return join(env.LOCALAPPDATA?.trim() || join(homedir(), "AppData", "Local"), "hermes");
-  }
-  return join(homedir(), ".hermes");
-}
-
-function hermesConfigPath(): string {
-  return join(hermesHome(), "config.yaml");
-}
+// Hermes home/config path resolution lives in ./harnesses/hermes.ts
+// (imported and re-exported above as hermesHome and hermesConfigPath).
 
 function yamlQuote(s: string): string {
   return JSON.stringify(s);
