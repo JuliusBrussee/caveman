@@ -582,4 +582,15 @@ func TestHybridTrim2ProtectsStructuredJSONAndHTML(t *testing.T) {
 	if !bytes.Equal(outGo, goWithDiffLit) {
 		t.Fatalf("exhaustive review elided Go file containing diff literal: orig=%d got=%d", len(goWithDiffLit), len(outGo))
 	}
+
+	// 4. Small active code file declined by trim-2 must fail toward verbatim original,
+	// never falling back to blind query-agnostic `{ /* caveman: body elided */ }`.
+	smallGo := []byte("package tiny\n\nimport \"errors\"\n\nfunc CheckToken(tok string) error {\n\tif tok == \"\" {\n\t\treturn errors.New(\"empty\")\n\t}\n\tif len(tok) < 12 {\n\t\treturn errors.New(\"short\")\n\t}\n\treturn nil\n}\n\nfunc Helper(v int) int {\n\tif v < 0 {\n\t\treturn 0\n\t}\n\treturn v * 2\n}\n")
+	outSmall, _, _ := smartComp.CompressSegmentRichQuery(smallGo, "Why does CheckToken reject short tokens?", "Read file_path=tiny.go\nWhy does CheckToken reject short tokens?")
+	if bytes.Contains(outSmall, []byte("body elided")) {
+		t.Fatalf("smart_max fell back to blind codeCompressor body elision on small active code file:\n%s", string(outSmall))
+	}
+	if !bytes.Equal(outSmall, smallGo) {
+		t.Fatalf("expected verbatim fail-open on small active code file, got:\n%s", string(outSmall))
+	}
 }

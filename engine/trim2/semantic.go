@@ -56,6 +56,26 @@ var conceptClusters = []conceptCluster{
 		queryTerms: []string{"refund", "proration", "prorated", "credit", "cancel", "cancellation"},
 		codeTerms:  []string{"refund", "credit_note", "prorat", "reversetransaction", "chargeback"},
 	},
+	{
+		queryTerms: []string{"aria", "modal", "dialog", "a11y", "accessibility", "escape", "focus", "contrast", "dark-mode", "dark mode"},
+		codeTerms:  []string{"role=", "aria-", "keydown", "escape", "dark:text-", "dark:bg-", "tabindex", "onclose"},
+	},
+	{
+		queryTerms: []string{"z-index", "overlap", "stacking", "sticky", "backdrop", "layer"},
+		codeTerms:  []string{"z-index", "--z-", "position: sticky", "position: fixed", "backdrop"},
+	},
+	{
+		queryTerms: []string{"rls", "row level", "row-level", "tenant", "with check", "policy"},
+		codeTerms:  []string{"create policy", "with check", "current_setting", "row level security", "tenant_id"},
+	},
+	{
+		queryTerms: []string{"readiness", "liveness", "probe", "unhealthy", "containerport", "connection refused"},
+		codeTerms:  []string{"readinessprobe", "livenessprobe", "containerport", "httpget", "connection refused"},
+	},
+	{
+		queryTerms: []string{"rate limit", "ratelimit", "sliding", "burst", "throttle", "429"},
+		codeTerms:  []string{"ratelimit", "windowms", "timestamps", "burst", "429", "bucket"},
+	},
 }
 
 // echoDecoyRe detects access-log / audit-log lines that embed untrusted user
@@ -108,7 +128,8 @@ func applySemanticAndDecoyAdjustments(lines []string, scores []float64, blank []
 			if blank[i] {
 				continue
 			}
-			tk := template(strings.TrimSpace(strings.TrimSuffix(ln, "\r")))
+			body, _ := stripLineNumberInfo(strings.TrimSuffix(ln, "\r"))
+			tk := template(strings.TrimSpace(body))
 			tmplOf[i] = tk
 			tmplCnt[tk]++
 		}

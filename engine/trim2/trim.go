@@ -146,6 +146,12 @@ type Options struct {
 	Policy *Policy
 	// Forest, when non-nil, overrides the embedded model (for offline evals).
 	Forest *Forest
+	// AnnotateOmitted, when true, appends compact verified summaries of each
+	// omitted run (e.g. verified 0 error/warn counts on logs, omitted symbol
+	// ranges on code, omitted file paths on diffs) so coding agents trust
+	// elided spans without making speculative recovery calls. Defaults to false
+	// to keep bare `… N lines …` markers for golden compatibility.
+	AnnotateOmitted bool
 }
 
 // Result is the outcome of one Compress call.
@@ -224,7 +230,7 @@ func Compress(context, query string, opts Options) Result {
 		}
 	}
 	scores = refineScoresForSelection(lines, scores, query, shape)
-	out, kept := policy.Apply(lines, scores)
+	out, kept := policy.applyWithOptions(lines, scores, opts.AnnotateOmitted)
 	if float64(normByteLen(out)) > float64(normByteLen(context))*(1-policy.MinCut) {
 		return unchanged(context, name, policy, "cut below the minimum")
 	}
@@ -249,8 +255,13 @@ func refineScoresForSelection(lines []string, scores []float64, query, shape str
 		indent[i] = indentOf(noCR)
 	}
 	refined := applySemanticAndDecoyAdjustments(lines, scores, blank, query, shape)
-	if shape == ShapeCode {
+	switch shape {
+	case ShapeCode:
 		refined = applyCodeUnitPooling(lines, refined, blank, indent, query)
+	case ShapeDiff:
+		refined = applyDiffUnitPooling(lines, refined, blank, query)
+	case ShapeProse:
+		refined = applyProseSectionPooling(lines, refined, blank, query)
 	}
 	return refined
 }
@@ -351,7 +362,9 @@ func isDelimitedTableRow(s string, sep byte) int {
 var (
 	codeExtraPrefixes = []string{
 		"#!/", "set -", "export ", "echo ", "rsync ", "systemctl ", "chmod ", "mkdir ",
-		"create table ", "select ", "insert into ", "alter table ", "drop table ", "update ", "delete from ",
+		"create table ", "create policy ", "create or replace ", "create index ", "create function ", "create view ",
+		"select ", "insert into ", "alter table ", "drop table ", "update ", "delete from ", "with check ",
+		"resource \"", "data \"", "module \"", "variable \"", "output \"", "provider \"", "terraform {",
 		"from ", "workdir ", "copy ", "run ", "env ", "expose ", "cmd ", "entrypoint ", "arg ",
 		".phony:", "elif ", "else:", "except ", "finally:", "try:", "with ", "yield ", "raise ",
 	}
@@ -368,7 +381,7 @@ func ClassifyShape(lines []string) string {
 	var (
 		sampled, diffHdrHits, diffHits, jsonHits, jsonElemHits, ndjsonHits int
 		kvHits, grepHits, arrowGutterHits, numGutterHits, colonGutterHits  int
-		codeHits, strongCodeHits, mdHeadingHits, mdFlagHits, errHits       int
+		codeHits, strongCodeHits, mdHeadingHits, mdSubHeadHits, mdFlagHits, errHits int
 		noiseHits, tsHits, traceHits, testRunnerHits, totalLen             int
 		csvCols, tsvCols, pipeCols                                         = map[int]int{}, map[int]int{}, map[int]int{}
 		prevColonLineNum, colonJumpHits                                    = -1, 0
@@ -384,7 +397,6 @@ func ClassifyShape(lines []string) string {
 		totalLen += len(t)
 		body, hasG, isArrow := stripLineNumberDetailed(line)
 		tb := strings.TrimSpace(body)
-		lo := strings.ToLower(t)
 		bo := strings.ToLower(tb)
 
 		if isArrow {
@@ -425,7 +437,7 @@ func ClassifyShape(lines []string) string {
 		if strings.HasPrefix(bo, "--") && len(bo) > 2 && bo[2] >= 'a' && bo[2] <= 'z' {
 			mdFlagHits++
 		}
-		if strings.HasPrefix(t, "{") && strings.HasSuffix(t, "}") && strings.Contains(t, `":`) {
+		if strings.HasPrefix(tb, "{") && strings.HasSuffix(tb, "}") && strings.Contains(tb, `":`) {
 			ndjsonHits++
 		}
 		if strings.HasPrefix(bo, `"`) && strings.Contains(bo, `":`) {
@@ -434,13 +446,13 @@ func ClassifyShape(lines []string) string {
 			bo == "[" || bo == "]" || bo == "{" || bo == "}" || bo == "}," {
 			jsonElemHits++
 		}
-		if isTimestampLogLine(t) {
+		if isTimestampLogLine(tb) {
 			tsHits++
 		}
 		if strings.HasPrefix(bo, "traceback (most recent call last)") ||
 			strings.HasPrefix(bo, "goroutine ") ||
 			(strings.HasPrefix(bo, "panic:") && !strings.Contains(bo, "(")) ||
-			(strings.Contains(lo, `file "`) && strings.Contains(lo, ", line ")) {
+			(strings.Contains(bo, `file "`) && strings.Contains(bo, ", line ")) {
 			traceHits++
 		}
 		if strings.HasPrefix(bo, "=== run") || strings.HasPrefix(bo, "--- pass:") ||
@@ -448,25 +460,27 @@ func ClassifyShape(lines []string) string {
 			strings.HasPrefix(bo, "failed ") || strings.HasPrefix(bo, "fail\t") {
 			testRunnerHits++
 		}
-		if isKeyValue(bo) && !isTimestampLogLine(t) {
+		if isKeyValue(bo) && !isTimestampLogLine(tb) {
 			kvHits++
 		}
-		if hasPathLine(t) {
+		if hasPathLine(tb) {
 			grepHits++
 		}
-		// Markdown headings ("# Title", "## Overview") have a space and title text;
-		// avoid counting them as code comments unless the line has an arrow gutter.
-		isMDHead := !isArrow && strings.HasPrefix(tb, "#") && strings.HasPrefix(strings.TrimLeft(tb, "#"), " ") &&
+		// Markdown headings ("# Title", "## Overview") have a space and title text.
+		isMDHead := strings.HasPrefix(tb, "#") && strings.HasPrefix(strings.TrimLeft(tb, "#"), " ") &&
 			!strings.HasPrefix(bo, "#include") && !strings.HasPrefix(bo, "#!/")
 		if isMDHead {
 			mdHeadingHits++
+			if strings.HasPrefix(tb, "##") {
+				mdSubHeadHits++
+			}
 		}
 		isPyAssign := strings.Contains(bo, " = ") && !strings.HasPrefix(bo, `"`)
 		isCodeLine := hasAnyPrefix(bo, sigWords) || isReturnControl(bo) || isImportDecl(bo) ||
 			isClosingPunct(bo) || (isCommentLine(bo) && !isMDHead) ||
 			hasAnyPrefix(bo, codeExtraPrefixes) ||
-			(strings.ContainsAny(bo, "{};") && ndjsonHits == 0 && !strings.HasPrefix(bo, `"`) && !strings.HasPrefix(t, "{")) ||
-			isPyAssign || strings.HasPrefix(line, "\t")
+			(strings.ContainsAny(bo, "{};") && ndjsonHits == 0 && !strings.HasPrefix(bo, `"`) && !strings.HasPrefix(tb, "{")) ||
+			isPyAssign || strings.HasPrefix(body, "\t")
 		if isCodeLine {
 			codeHits++
 		}
@@ -474,19 +488,19 @@ func ClassifyShape(lines []string) string {
 			hasAnyPrefix(bo, codeExtraPrefixes) || isClosingPunct(bo) {
 			strongCodeHits++
 		}
-		if containsAny(lo, errorWords) {
+		if containsAny(bo, errorWords) {
 			errHits++
 		}
-		if isNoiseLogLine(t, lo, bo) || logfmtLevelRe.MatchString(t) {
+		if isNoiseLogLine(tb, bo, bo) || logfmtLevelRe.MatchString(tb) {
 			noiseHits++
 		}
-		if c := isDelimitedTableRow(t, ','); c >= 3 {
+		if c := isDelimitedTableRow(tb, ','); c >= 3 {
 			csvCols[c]++
 		}
-		if c := isDelimitedTableRow(t, '\t'); c >= 3 {
+		if c := isDelimitedTableRow(tb, '\t'); c >= 3 {
 			tsvCols[c]++
 		}
-		if c := isDelimitedTableRow(t, '|'); c >= 3 {
+		if c := isDelimitedTableRow(tb, '|'); c >= 3 {
 			pipeCols[c]++
 		}
 		tmpls[template(tb)] = struct{}{}
@@ -504,19 +518,15 @@ func ClassifyShape(lines []string) string {
 	if traceHits >= 2 || testRunnerHits >= 2 {
 		return ShapeLog
 	}
-	// 3. Explicit Read-tool arrow gutters ("   42→...") are always source code,
-	// taking precedence over kvHits (Python assignments) and grepHits.
-	if float64(arrowGutterHits)/f >= 0.30 {
-		return ShapeCode
-	}
-	// 4. Timestamped, logfmt, NDJSON, or noisy logs take precedence over kvHits
-	// and codeHits (ISO timestamps contain ':' and NDJSON contains '{}').
+	// 3. Timestamped, logfmt, NDJSON, or noisy logs take precedence over Read
+	// arrow gutters, kvHits, and codeHits so logs opened via Claude Code Read
+	// still receive log-shape scoring, decoy dampening, and verified invariants.
 	if sampled >= 6 && (float64(tsHits)/f >= 0.25 || float64(ndjsonHits)/f >= 0.35 ||
-		(float64(noiseHits)/f >= 0.18 && float64(strongCodeHits)/f < 0.20 && mdHeadingHits == 0 && mdFlagHits == 0)) {
+		(float64(noiseHits)/f >= 0.18 && float64(strongCodeHits)/f < 0.15 && mdHeadingHits == 0 && mdFlagHits == 0)) {
 		return ShapeLog
 	}
-	// 5. Consistent delimited tables (CSV / TSV / pipe) take precedence over
-	// generic numeric gutters (`1\tAlice` or `1|Alice`) and log fallback.
+	// 4. Consistent delimited tables (CSV / TSV / pipe) take precedence over
+	// Read arrow gutters, numeric gutters, and log fallback.
 	maxMode := func(m map[int]int) int {
 		best := 0
 		for _, cnt := range m {
@@ -527,22 +537,31 @@ func ClassifyShape(lines []string) string {
 		return best
 	}
 	if sampled >= 5 && (float64(maxMode(csvCols))/f >= 0.55 || float64(maxMode(tsvCols))/f >= 0.55 || float64(maxMode(pipeCols))/f >= 0.55) &&
-		float64(strongCodeHits)/f < 0.20 {
+		float64(strongCodeHits)/f < 0.15 {
 		return ShapeStructured
 	}
-	// 6. Grep output (`path/file.ext:line: ...` or single-file `rg -n` with jumping line numbers).
-	if float64(grepHits)/f >= 0.25 || (float64(colonGutterHits)/f >= 0.40 && colonJumpHits >= 3) {
+	// 5. Grep output (`path/file.ext:line: ...` or single-file `rg -n` with
+	// jumping line numbers), including when read from a saved file via Read.
+	if (float64(grepHits)/f >= 0.25 && float64(strongCodeHits)/f < 0.15) || (float64(colonGutterHits)/f >= 0.40 && colonJumpHits >= 3) {
 		return ShapeGrep
 	}
-	// 7. JSON (objects or arrays of strings) and YAML/TOML key-value configs.
+	// 6. JSON (objects or arrays of strings) and pure YAML/TOML key-value configs
+	// (guarded against CSS/Python/source code and Markdown documents with ## headings).
 	if float64(jsonHits)/f >= 0.20 ||
 		(sampled >= 6 && float64(jsonHits+jsonElemHits)/f >= 0.65) ||
-		(sampled >= 6 && float64(kvHits)/f >= 0.45 && float64(strongCodeHits)/f < 0.18 && float64(noiseHits)/f < 0.10) {
+		(sampled >= 6 && float64(kvHits)/f >= 0.45 && mdSubHeadHits < 2 && float64(strongCodeHits)/f < 0.12 && float64(codeHits)/f < 0.20 && float64(noiseHits)/f < 0.10) {
 		return ShapeStructured
 	}
-	// 8. Markdown prose with headings and/or CLI flag documentation.
-	if mdHeadingHits >= 1 && float64(strongCodeHits)/f < 0.15 && float64(numGutterHits)/f < 0.30 {
+	// 7. Markdown prose with headings (guarded against Python `# comment` code).
+	if (mdSubHeadHits >= 2 && float64(strongCodeHits)/f < 0.12) ||
+		(mdHeadingHits >= 1 && float64(strongCodeHits)/f < 0.15 && float64(numGutterHits)/f < 0.30) ||
+		(mdHeadingHits >= 2 && float64(strongCodeHits)/f < 0.08 && float64(codeHits)/f < 0.15) {
 		return ShapeProse
+	}
+	// 8. Explicit Read-tool arrow gutters ("   42→...") on non-log/non-grep/non-markdown
+	// files are source code (Go, Python, JS/TS/TSX, Rust, CSS, SQL, Bash).
+	if float64(arrowGutterHits)/f >= 0.30 {
+		return ShapeCode
 	}
 	// 9. Source code (with or without line-number gutters, including Python/Bash/SQL/Dockerfile/Makefile,
 	// and Python files with long leading triple-quoted docstrings).
@@ -585,12 +604,12 @@ var bareContinuationRe = regexp.MustCompile(
 
 var criticalErrPinRe = regexp.MustCompile(
 	`(?i)(?:` +
-		`\berror:|error\s+\S|\blevel=(?:error|fatal|panic)\b|"level"\s*:\s*"(?:error|fatal|panic)"|\[(?:error|fatal|crit)\]` +
+		`\berror:|(?-i:\bERROR\s+\S)|\blevel=(?:error|fatal|panic)\b|"level"\s*:\s*"(?:error|fatal|panic)"|\[(?:error|fatal|crit)\]` +
 		`|exception:|traceback\b|panic:|fatal:` +
 		`|\b(?:assertionerror|typeerror|syntaxerror|referenceerror|keyerror|valueerror|runtimeerror|attributeerror|importerror|modulenotfounderror|nullpointerexception)\b` +
 		`|\b(?:oomkilled|econnrefused|etimedout|sigsegv|segfault)\b` +
 		`|\bstatus[=:]\s*5\d\d\b` +
-		`|---\s+fail:|^\s*fail\t|^\s*failed\s+\S` +
+		`|---\s+fail:|^\s*fail\t|^\s*failed\s+\S|(?-i:^\s*FAIL\s+\S)` +
 		`)`,
 )
 
@@ -679,6 +698,10 @@ func isVagueQuery(query string, minTerms int) bool {
 // marker line per removed run. Fails closed on mismatched slices and sanitizes
 // non-finite scores so callers can never trigger panics or NaN propagation.
 func (p Policy) Apply(lines []string, scores []float64) (string, int) {
+	return p.applyWithOptions(lines, scores, false)
+}
+
+func (p Policy) applyWithOptions(lines []string, scores []float64, annotate bool) (string, int) {
 	if len(lines) == 0 {
 		return "", 0
 	}
@@ -716,7 +739,7 @@ func (p Policy) Apply(lines []string, scores []float64) (string, int) {
 		}
 	}
 	shape := ClassifyShape(lines)
-	out, kept := render(lines, selectLines(lines, cleanScores, blank, indent, section, shape, p), final)
+	out, kept := renderWithOptions(lines, selectLines(lines, cleanScores, blank, indent, section, shape, p), final, shape, annotate)
 	if final {
 		out += "\n"
 	}
@@ -731,7 +754,7 @@ func lineCount(context string) int {
 	return strings.Count(strings.TrimSuffix(context, "\n"), "\n") + 1
 }
 
-var markerLine = regexp.MustCompile(`(?m)^[ \t]*… \d+ lines? …[ \t\r]*$`)
+var markerLine = regexp.MustCompile(`(?m)^[ \t]*… \d+ lines?(?: \([^\n]{1,140}\))? …[ \t\r]*$`)
 
 func fastLineTokens(line string) float64 {
 	n := len(strings.TrimSpace(line))
@@ -1080,7 +1103,7 @@ func allBlank(b []bool) bool {
 	return true
 }
 
-func render(lines []string, keep []bool, final bool) (string, int) {
+func renderWithOptions(lines []string, keep []bool, final bool, shape string, annotate bool) (string, int) {
 	var b strings.Builder
 	kept := 0
 	for i := 0; i < len(lines); {
@@ -1097,7 +1120,7 @@ func render(lines []string, keep []bool, final bool) (string, int) {
 		for j < len(lines) && !keep[j] {
 			j++
 		}
-		b.WriteString(marker(j - i))
+		b.WriteString(formatOmittedMarker(lines, i, j, shape, annotate))
 		// Preserve CRLF on the marker when the omitted run itself ended in CR.
 		runCRLF := strings.HasSuffix(lines[j-1], "\r")
 		if runCRLF && (j < len(lines) || final) {

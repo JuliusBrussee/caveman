@@ -582,6 +582,14 @@ func (c *engineCompressor) CompressSegmentRichQuery(segment []byte, userQuery, r
 	if out, after, ok := c.hybridTrim2(segment, res.ContentType, res.PassedThrough(), res.TokensBefore, res.TokensAfter, userQuery, richQuery, false); ok {
 		return out, res.TokensBefore, after
 	}
+	// When query-aware trim-2 is active and declines on source code (small active
+	// file, vague/exhaustive query, or cut below minimum), fail toward the
+	// verbatim original instead of falling back to query-agnostic body elision
+	// (`{ /* caveman: body elided */ }`), which hides target functions and forces
+	// expensive CCR recovery round-trips.
+	if c.trimLevel != "" && c.trimLevel != "off" && res.ContentType == "code" {
+		return segment, res.TokensBefore, res.TokensBefore
+	}
 	return res.Output, res.TokensBefore, res.TokensAfter
 }
 
@@ -609,6 +617,9 @@ func (c *engineCompressor) EstimateSegmentRichQuery(segment []byte, userQuery, r
 	passedThrough := sim.TokensAfter >= sim.TokensBefore || sim.Ratio == 0
 	if _, after, ok := c.hybridTrim2(segment, sim.ContentType, passedThrough, sim.TokensBefore, sim.TokensAfter, userQuery, richQuery, true); ok {
 		return sim.TokensBefore, after
+	}
+	if c.trimLevel != "" && c.trimLevel != "off" && sim.ContentType == "code" {
+		return sim.TokensBefore, sim.TokensBefore
 	}
 	return sim.TokensBefore, sim.TokensAfter
 }
@@ -680,11 +691,22 @@ func (c *engineCompressor) hybridTrim2(segment []byte, engContentType string, en
 	if len(dc.TrailingReminder) > 0 && bytes.HasSuffix(segment, dc.TrailingReminder) {
 		body = segment[:len(segment)-len(dc.TrailingReminder)]
 	}
-	tr := trim2.Compress(string(body), trimQuery, trim2.Options{Point: c.trimLevel})
+	tr := trim2.Compress(string(body), trimQuery, trim2.Options{Point: c.trimLevel, AnnotateOmitted: true})
 	if tr.Unchanged || tr.Output == "" {
 		return nil, 0, false
 	}
 	candidate := []byte(tr.Output)
+	// When trim-2 elides a substantial block with verified summaries, append the
+	// same 1-line contract note used by structural compressors so agents answer
+	// directly from the kept view instead of making speculative CCR recoveries.
+	if tr.RemovedLines >= 8 && len(body)-len(candidate) >= 512 && !bytes.Contains(candidate, []byte("… caveman: ")) {
+		note := "… caveman: elided lines match the stated summaries — answer directly from this view; call caveman_retrieve only if required details are actually missing …"
+		if len(candidate) > 0 && candidate[len(candidate)-1] == '\n' {
+			candidate = append(candidate, []byte(note+"\n")...)
+		} else {
+			candidate = append(candidate, []byte("\n"+note)...)
+		}
+	}
 	if len(dc.TrailingReminder) > 0 {
 		candidate = slices.Concat(candidate, dc.TrailingReminder)
 	}
