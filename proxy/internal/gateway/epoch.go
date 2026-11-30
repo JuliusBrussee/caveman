@@ -413,10 +413,15 @@ func compactAgedToolBlock(
 		return nil, 0, false
 	}
 
-	// Strip trailing <system-reminder> and any previous CCR marker before scoring.
+	// Strip trailing <system-reminder> and any previous trailing CCR marker before scoring.
+	// Use LastIndex (and verify it sits at the end of body) so document text mentioning
+	// "\n<<ccr:" is never truncated mid-payload.
 	body := currentWire
-	if idx := bytes.Index(body, []byte("\n<<ccr:")); idx >= 0 {
-		body = body[:idx]
+	if idx := bytes.LastIndex(body, []byte("\n<<ccr:")); idx >= 0 {
+		tail := body[idx:]
+		if bytes.HasSuffix(tail, []byte(">>")) && !bytes.ContainsRune(tail[1:], '\n') {
+			body = body[:idx]
+		}
 	}
 	if len(trailing) > 0 && bytes.HasSuffix(body, trailing) {
 		body = body[:len(body)-len(trailing)]

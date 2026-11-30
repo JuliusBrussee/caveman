@@ -551,7 +551,29 @@ func (c *engineCompressor) ToolResultCacheScope() string {
 //   - balanced: fallback on structured types (json/tabular/html/config/test-report),
 //     best-of on line-oriented text/log/code/diff/terminal/search payloads
 //   - aggressive / max: best-of on everything except json and tabular
+func (c *engineCompressor) isExhaustiveCodeRead(segment []byte, userQuery string) bool {
+	if c.trimLevel == "" || c.trimLevel == "off" || len(segment) == 0 || !utf8.Valid(segment) {
+		return false
+	}
+	if !trim2.IsWholeContentQuery(userQuery) {
+		return false
+	}
+	dc := engine.ExtractDedupComponents(segment)
+	body := segment
+	if len(dc.TrailingReminder) > 0 && bytes.HasSuffix(segment, dc.TrailingReminder) {
+		body = segment[:len(segment)-len(dc.TrailingReminder)]
+	}
+	if c.eng.Detect(body) == "code" {
+		return true
+	}
+	return trim2.ClassifyShape(strings.Split(string(body), "\n")) == trim2.ShapeCode
+}
+
 func (c *engineCompressor) CompressSegmentRichQuery(segment []byte, userQuery, richQuery string) ([]byte, int, int) {
+	if c.isExhaustiveCodeRead(segment, userQuery) {
+		before := tokens.Default().Count(segment)
+		return segment, before, before
+	}
 	res, err := c.eng.Compress(segment, engine.Options{Mode: engine.ModeCompress, Query: userQuery})
 	if err != nil {
 		c.warnDropped(err, "segment-query")
@@ -559,6 +581,14 @@ func (c *engineCompressor) CompressSegmentRichQuery(segment []byte, userQuery, r
 	}
 	if out, after, ok := c.hybridTrim2(segment, res.ContentType, res.PassedThrough(), res.TokensBefore, res.TokensAfter, userQuery, richQuery, false); ok {
 		return out, res.TokensBefore, after
+	}
+	// When query-aware trim-2 is active and declines on source code (small active
+	// file, vague/exhaustive query, or cut below minimum), fail toward the
+	// verbatim original instead of falling back to query-agnostic body elision
+	// (`{ /* caveman: body elided */ }`), which hides target functions and forces
+	// expensive CCR recovery round-trips.
+	if c.trimLevel != "" && c.trimLevel != "off" && res.ContentType == "code" {
+		return segment, res.TokensBefore, res.TokensBefore
 	}
 	return res.Output, res.TokensBefore, res.TokensAfter
 }
@@ -579,30 +609,48 @@ func (c *engineCompressor) EstimateSegmentQuery(segment []byte, query string) (i
 
 // EstimateSegmentRichQuery mirrors CompressSegmentRichQuery without storing recovery data.
 func (c *engineCompressor) EstimateSegmentRichQuery(segment []byte, userQuery, richQuery string) (int, int) {
+	if c.isExhaustiveCodeRead(segment, userQuery) {
+		before := tokens.Default().Count(segment)
+		return before, before
+	}
 	sim := c.eng.Simulate(segment, engine.Options{Mode: engine.ModeCompress, Query: userQuery})
 	passedThrough := sim.TokensAfter >= sim.TokensBefore || sim.Ratio == 0
 	if _, after, ok := c.hybridTrim2(segment, sim.ContentType, passedThrough, sim.TokensBefore, sim.TokensAfter, userQuery, richQuery, true); ok {
 		return sim.TokensBefore, after
 	}
+	if c.trimLevel != "" && c.trimLevel != "off" && sim.ContentType == "code" {
+		return sim.TokensBefore, sim.TokensBefore
+	}
 	return sim.TokensBefore, sim.TokensAfter
 }
 
+// trim2FallbackAllowed reports whether line-level trim-2 is permitted on a
+// payload type even when the structural Engine passed it through. Structured
+// formats (json, tabular, html) stay strictly on the structural Engine so
+// trim-2 never emits broken JSON, strips CSV headers, or drops HTML table rows.
+func (c *engineCompressor) trim2FallbackAllowed(contentType string) bool {
+	switch contentType {
+	case "json", "tabular", "html":
+		return false
+	default:
+		return true
+	}
+}
+
 func (c *engineCompressor) trim2BestOfAllowed(contentType string) bool {
+	if !c.trim2FallbackAllowed(contentType) {
+		return false
+	}
 	switch c.trimLevel {
 	case "balanced", "smart_max":
 		switch contentType {
-		case "json", "tabular", "html", "config", "test-report":
+		case "config", "test-report":
 			return false
 		default:
 			return true
 		}
 	case "aggressive", "max":
-		switch contentType {
-		case "json", "tabular":
-			return false
-		default:
-			return true
-		}
+		return true
 	default:
 		return false
 	}
@@ -610,6 +658,9 @@ func (c *engineCompressor) trim2BestOfAllowed(contentType string) bool {
 
 func (c *engineCompressor) hybridTrim2(segment []byte, engContentType string, engPassedThrough bool, engBefore, engAfter int, userQuery, richQuery string, dryRun bool) ([]byte, int, bool) {
 	if c.trimLevel == "" || c.trimLevel == "off" || engBefore <= 0 {
+		return nil, 0, false
+	}
+	if !c.trim2FallbackAllowed(engContentType) {
 		return nil, 0, false
 	}
 	// Run fail-closed vague/exhaustive checks against the bare human ask first so
@@ -640,11 +691,22 @@ func (c *engineCompressor) hybridTrim2(segment []byte, engContentType string, en
 	if len(dc.TrailingReminder) > 0 && bytes.HasSuffix(segment, dc.TrailingReminder) {
 		body = segment[:len(segment)-len(dc.TrailingReminder)]
 	}
-	tr := trim2.Compress(string(body), trimQuery, trim2.Options{Point: c.trimLevel})
+	tr := trim2.Compress(string(body), trimQuery, trim2.Options{Point: c.trimLevel, AnnotateOmitted: true})
 	if tr.Unchanged || tr.Output == "" {
 		return nil, 0, false
 	}
 	candidate := []byte(tr.Output)
+	// When trim-2 elides a substantial block with verified summaries, append the
+	// same 1-line contract note used by structural compressors so agents answer
+	// directly from the kept view instead of making speculative CCR recoveries.
+	if tr.RemovedLines >= 8 && len(body)-len(candidate) >= 512 && !bytes.Contains(candidate, []byte("… caveman: ")) {
+		note := "… caveman: elided lines match the stated summaries — answer directly from this view; call caveman_retrieve only if required details are actually missing …"
+		if len(candidate) > 0 && candidate[len(candidate)-1] == '\n' {
+			candidate = append(candidate, []byte(note+"\n")...)
+		} else {
+			candidate = append(candidate, []byte("\n"+note)...)
+		}
+	}
 	if len(dc.TrailingReminder) > 0 {
 		candidate = slices.Concat(candidate, dc.TrailingReminder)
 	}
@@ -655,9 +717,12 @@ func (c *engineCompressor) hybridTrim2(segment []byte, engContentType string, en
 	if candAfter <= 0 || candAfter >= engBefore {
 		return nil, 0, false
 	}
-	if !engPassedThrough {
+	if !engPassedThrough && engContentType != "code" {
 		// Require a meaningful >=5% (and >=16 token) improvement over the structural
 		// Engine before preferring trim-2 on an already-compressed block.
+		// Source code is exempt because the structural code compressor elides EVERY
+		// function body query-agnostically (including the function the user asked
+		// about), whereas trim-2 keeps query-relevant function bodies verbatim.
 		minGain := max(16, engAfter/20)
 		if candAfter >= engAfter || engAfter-candAfter < minGain {
 			return nil, 0, false

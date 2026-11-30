@@ -129,11 +129,18 @@ func parseConfig(input []byte) (configKind, [][]byte, bool) {
 		return 0, nil, false
 	}
 	lines, _ := splitLines(input)
-	yamlKeys, assignments, sections, prose := 0, 0, 0, 0
+	yamlKeys, assignments, sections, prose, mdSubHeadings := 0, 0, 0, 0, 0
 	yamlBlockScalar := false
 	for _, raw := range lines {
 		line := bytes.TrimSpace(raw)
-		if len(line) == 0 || bytes.HasPrefix(line, []byte("#")) || bytes.HasPrefix(line, []byte(";")) {
+		if len(line) == 0 {
+			continue
+		}
+		if bytes.HasPrefix(line, []byte("## ")) || bytes.HasPrefix(line, []byte("### ")) || bytes.HasPrefix(line, []byte("#### ")) {
+			mdSubHeadings++
+			continue
+		}
+		if bytes.HasPrefix(line, []byte("#")) || bytes.HasPrefix(line, []byte(";")) {
 			continue
 		}
 		if yamlBlockScalarRe.Match(line) {
@@ -154,6 +161,11 @@ func parseConfig(input []byte) (configKind, [][]byte, bool) {
 	}
 	significant := yamlKeys + assignments + sections + prose
 	if significant == 0 {
+		return 0, nil, false
+	}
+	if mdSubHeadings >= 2 {
+		// Markdown documents with `##`/`###` headings and `- Key: Value` bullets
+		// happen to parse as valid YAML sequences; never misroute them as configs.
 		return 0, nil, false
 	}
 	if sections >= 2 && assignments >= 4 && prose == 0 &&

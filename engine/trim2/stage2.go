@@ -67,7 +67,13 @@ func BuildStage2RowsWithAux(lines []string, baseRows [][]float32, raw1 []float64
 			if !blank[i] {
 				tmplKeys[i] = template(tb)
 			}
-			if hasAnyPrefix(tb, sectionPrefixes) || len(tb) < 120 && strings.HasPrefix(tb, "[") && strings.HasSuffix(tb, "]") {
+			isSec := false
+			if i < len(baseRows) && len(baseRows[i]) > fKSection {
+				isSec = baseRows[i][fKHeading] == 1 || baseRows[i][fKDiff] == 1 || baseRows[i][fKSection] == 1
+			} else {
+				isSec = hasAnyPrefix(tb, sectionPrefixes) || len(tb) < 120 && strings.HasPrefix(tb, "[") && strings.HasSuffix(tb, "]")
+			}
+			if isSec {
 				curSec = i
 			}
 			secID[i] = curSec
@@ -91,7 +97,7 @@ func BuildStage2RowsWithAux(lines []string, baseRows [][]float32, raw1 []float64
 				peakIdx = i
 			}
 			nbCnt++
-			totBytes += float64(len(line) + 1)
+			totBytes += float64(len(strings.TrimSuffix(line, "\r")) + 1)
 			nbOrder = append(nbOrder, i)
 		}
 	}
@@ -129,7 +135,7 @@ func BuildStage2RowsWithAux(lines []string, baseRows [][]float32, raw1 []float64
 				cumBytesAbove[idx] = ratio(runBytes, totBytes)
 			}
 			runMass += p1[idx]
-			runBytes += float64(len(lines[idx]) + 1)
+			runBytes += float64(len(strings.TrimSuffix(lines[idx], "\r")) + 1)
 			if sumP > 0 && p1[idx] > 0 {
 				q := p1[idx] / sumP
 				ent -= q * math.Log(q)

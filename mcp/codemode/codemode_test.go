@@ -10,6 +10,7 @@ import (
 
 	"github.com/JuliusBrussee/caveman/engine/ccr"
 	"github.com/JuliusBrussee/caveman/engine/tokens"
+	"github.com/JuliusBrussee/caveman/mcp"
 	"github.com/JuliusBrussee/caveman/mcp/codemode"
 )
 
@@ -256,5 +257,99 @@ func TestReadOnlyExecuteDoesNotRunCompoundWriteTool(t *testing.T) {
 	}
 	if mutResp.Result.IsError || len(mutResp.Result.Content) == 0 || !strings.Contains(mutResp.Result.Content[0].Text, `"replaced":"foo"`) || writes != 1 {
 		t.Fatalf("codemode_mutate failed: writes=%d out=%s", writes, out.String())
+	}
+}
+
+func TestCodemodeTrimPipelineOpQuickJSHelperAndOversizedStringResult(t *testing.T) {
+	store, err := ccr.OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	var logB strings.Builder
+	for i := 0; i < 400; i++ {
+		fmt.Fprintf(&logB, "2026-11-29T10:%02d:%02dZ INFO worker-%d processed batch %d ok\n", i/60%60, i%60, i%5, i)
+	}
+	logB.WriteString("2026-11-29T10:09:00Z ERROR payment failure: ledger-db timeout\n")
+	rawLog := logB.String()
+
+	up := codemode.NewInProcessUpstream("logs")
+	up.Register(codemode.ToolSpec{Name: "get_logs", Description: "Fetch service logs"}, func(_ context.Context, _ map[string]any) (any, error) {
+		return rawLog, nil
+	})
+	gw := codemode.NewGateway(store, nil, nil)
+	if err := gw.AddUpstream(context.Background(), up); err != nil {
+		t.Fatal(err)
+	}
+
+	var execTool mcp.Tool
+	for _, tl := range gw.Tools() {
+		if tl.Name == "codemode_execute" {
+			execTool = tl
+			break
+		}
+	}
+
+	// 1. Oversized multi-line string result auto-trims inner string while keeping 100% valid JSON + CCR recovery_handle.
+	args1, _ := json.Marshal(map[string]any{
+		"steps": []map[string]any{{"id": "s1", "op": "call", "tool": "logs.get_logs"}},
+	})
+	res1 := execTool.Handler(args1)
+	if res1.IsError || len(res1.Content) == 0 {
+		t.Fatalf("auto-trim call failed: %+v", res1)
+	}
+	txt1 := res1.Content[0].Text
+	if !json.Valid([]byte(txt1)) {
+		t.Fatalf("auto-trimmed result must remain valid JSON, got:\n%s", txt1)
+	}
+	var env1 struct {
+		Result         string `json:"result"`
+		RecoveryHandle string `json:"recovery_handle"`
+	}
+	if err := json.Unmarshal([]byte(txt1), &env1); err != nil {
+		t.Fatalf("unmarshal auto-trimmed envelope: %v", err)
+	}
+	if len(txt1) >= len(rawLog)/2 || !strings.Contains(env1.Result, "ledger-db timeout") || env1.RecoveryHandle == "" {
+		t.Fatalf("oversized string result was not trimmed with valid recovery_handle: len=%d (raw=%d)\n%s", len(txt1), len(rawLog), txt1)
+	}
+	if orig, err := store.Get(env1.RecoveryHandle); err != nil || !strings.Contains(string(orig), "processed batch 200 ok") {
+		t.Fatalf("recovery_handle %q did not restore original envelope: err=%v", env1.RecoveryHandle, err)
+	}
+
+	// 2. Explicit `op: "trim"` pipeline step archives exact original to CCR and returns handle.
+	args2, _ := json.Marshal(map[string]any{
+		"steps": []map[string]any{
+			{"id": "s1", "op": "call", "tool": "logs.get_logs"},
+			{"id": "s2", "op": "trim", "from": "$s1", "query": "Why did ledger-db timeout happen?", "level": "smart_max"},
+		},
+	})
+	res2 := execTool.Handler(args2)
+	if res2.IsError || !strings.Contains(res2.Content[0].Text, "ledger-db timeout") || len(res2.Content[0].Text) >= len(rawLog)/2 {
+		t.Fatalf("op=trim failed: len=%d err=%v text=%s", len(res2.Content[0].Text), res2.IsError, res2.Content[0].Text)
+	}
+	var env2 struct {
+		CCRHandles map[string]string `json:"ccr_handles"`
+	}
+	if err := json.Unmarshal([]byte(res2.Content[0].Text), &env2); err != nil || env2.CCRHandles["s2"] == "" {
+		t.Fatalf("op=trim did not record CCR handle for trimmed step: %s", res2.Content[0].Text)
+	}
+
+	// 3. QuickJS `caveman.trim(text, query)` on a computed string (never archived by upstream) MUST archive original in CCR before trimming!
+	args3, _ := json.Marshal(map[string]any{
+		"code": `let lines = []; for (let i = 0; i < 120; i++) { lines.push("2026-11-29T10:00:00Z INFO computed row " + i + " ok"); } lines.push("2026-11-29T10:05:00Z ERROR computed ledger-db timeout"); return caveman.trim(lines.join("\n"), "Why did ledger-db timeout happen?");`,
+	})
+	res3 := execTool.Handler(args3)
+	if res3.IsError || !strings.Contains(res3.Content[0].Text, "computed ledger-db timeout") {
+		t.Fatalf("QuickJS caveman.trim failed: err=%v text=%s", res3.IsError, res3.Content[0].Text)
+	}
+	var env3 struct {
+		CCRHandles map[string]string `json:"ccr_handles"`
+	}
+	if err := json.Unmarshal([]byte(res3.Content[0].Text), &env3); err != nil || env3.CCRHandles["trim_1"] == "" {
+		t.Fatalf("QuickJS caveman.trim did not archive computed string to CCR: %s", res3.Content[0].Text)
+	}
+	if rec, err := store.Get(env3.CCRHandles["trim_1"]); err != nil || !strings.Contains(string(rec), "computed row 77 ok") {
+		t.Fatalf("QuickJS caveman.trim CCR handle did not restore computed input: err=%v", err)
 	}
 }

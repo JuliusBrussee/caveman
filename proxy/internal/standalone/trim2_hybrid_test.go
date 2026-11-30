@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -406,5 +407,190 @@ func TestEngineCompressorEpochLineScorer(t *testing.T) {
 	offComp := NewEngineCompressorWithTrimLevel(store, nil, "off")
 	if _, _, ok := offComp.(gateway.EpochLineScorer).ScoreLinesForEpoch(payload, "Why did ledger-db time out?"); ok {
 		t.Fatal("ScoreLinesForEpoch must fail closed when trim_level is off")
+	}
+}
+
+type stubRT func(*http.Request) (*http.Response, error)
+
+func (f stubRT) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func newInMemoryAnthropicClient(bodies *[][]byte) *http.Client {
+	return &http.Client{
+		Transport: stubRT(func(r *http.Request) (*http.Response, error) {
+			raw, _ := io.ReadAll(r.Body)
+			*bodies = append(*bodies, raw)
+			resp := `{"id":"msg_1","type":"message","role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":100,"output_tokens":10}}`
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(resp)),
+			}, nil
+		}),
+	}
+}
+
+func TestHybridTrim2QueryScopedPrefixCacheNoCrossSessionPoisoningAndZeroCacheBusts(t *testing.T) {
+	var upstreamBodies [][]byte
+	dir := t.TempDir()
+	spend, err := store.Open(filepath.Join(dir, "caveman.db"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer spend.Close()
+	recovery, err := ccr.Open(filepath.Join(dir, "ccr.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer recovery.Close()
+
+	cfg := config.Config{
+		Mode:      "compress",
+		TrimLevel: "smart_max",
+		Providers: map[string]config.ProviderConfig{"anthropic": {BaseURL: "https://api.anthropic.com"}},
+	}
+	srv := New(cfg, spend, Options{
+		HTTPClient:     newInMemoryAnthropicClient(&upstreamBodies),
+		Compressor:     NewEngineCompressorWithTrimLevel(recovery, nil, "smart_max"),
+		PrefixCache:    spend,
+		RecoveryViaMCP: true,
+	})
+
+	var srcB strings.Builder
+	srcB.WriteString("package platform\n\nimport (\n\t\"context\"\n\t\"errors\"\n\t\"time\"\n)\n\n")
+	srcB.WriteString("func VerifyJWTToken(tok string, now time.Time) (string, error) {\n\tif tok == \"\" {\n\t\treturn \"\", errors.New(\"empty jwt token\")\n\t}\n\tif len(tok) < 32 {\n\t\treturn \"\", errors.New(\"malformed jwt signature\")\n\t}\n\treturn \"ok\", nil\n}\n\n")
+	for i := 0; i < 70; i++ {
+		fmt.Fprintf(&srcB, "func internalMetricHelper%02d(ctx context.Context, metric int) int {\n\tif metric < 0 {\n\t\treturn 0\n\t}\n\treturn metric + %d\n}\n\n", i, i+1)
+	}
+	srcB.WriteString("func CalculatePartialRefund(invoiceCents, daysUsed, totalDays int) (int, error) {\n\tif totalDays <= 0 {\n\t\treturn 0, errors.New(\"invalid billing period\")\n\t}\n\tremaining := totalDays - daysUsed\n\trefund := (invoiceCents*remaining)/totalDays - 500\n\tif refund < 0 {\n\t\treturn 0, nil\n\t}\n\treturn refund, nil\n}\n")
+	fileBody := srcB.String()
+
+	send := func(sessionID string, msgs []any) []byte {
+		payload, _ := json.Marshal(map[string]any{
+			"model":      "claude-sonnet-4-6",
+			"max_tokens": 256,
+			"messages":   msgs,
+		})
+		req := httptest.NewRequest(http.MethodPost, "/anthropic/v1/messages", bytes.NewReader(payload))
+		req.Header.Set("x-api-key", "test-key")
+		req.Header.Set("anthropic-version", "2023-06-01")
+		req.Header.Set("content-type", "application/json")
+		req.Header.Set("x-cave-session", sessionID)
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		return upstreamBodies[len(upstreamBodies)-1]
+	}
+	extractTR := func(body []byte, msgIdx int) string {
+		var m map[string]any
+		if err := json.Unmarshal(body, &m); err != nil {
+			t.Fatal(err)
+		}
+		return m["messages"].([]any)[msgIdx].(map[string]any)["content"].([]any)[0].(map[string]any)["content"].(string)
+	}
+
+	// Session 1 Turn 1: asks about VerifyJWTToken
+	s1Msgs := []any{
+		map[string]any{"role": "user", "content": []any{map[string]any{"type": "text", "text": "How does VerifyJWTToken validate malformed jwt signatures?"}}},
+		map[string]any{"role": "assistant", "content": []any{map[string]any{"type": "tool_use", "id": "tu_1", "name": "Read", "input": map[string]any{"file_path": "platform.go"}}}},
+		map[string]any{"role": "user", "content": []any{map[string]any{"type": "tool_result", "tool_use_id": "tu_1", "content": fileBody}}},
+	}
+	tr1 := extractTR(send("sess-1", s1Msgs), 2)
+	if len(tr1) >= len(fileBody) {
+		t.Fatalf("expected session 1 read to compress: %d >= %d", len(tr1), len(fileBody))
+	}
+	if !strings.Contains(tr1, "malformed jwt signature") {
+		t.Fatalf("Session 1 dropped target VerifyJWTToken body:\n%s", tr1)
+	}
+
+	// Session 1 Turn 2: follow-up turn with DIFFERENT user prompt must still replay frozen Turn 1 byte-identically (0 cache bust!).
+	s1Turn2 := append(append([]any(nil), s1Msgs...),
+		map[string]any{"role": "assistant", "content": []any{map[string]any{"type": "text", "text": "Checked JWT validation."}}},
+		map[string]any{"role": "user", "content": []any{map[string]any{"type": "text", "text": "Now explain CalculatePartialRefund instead."}}},
+	)
+	tr1Frozen := extractTR(send("sess-1", s1Turn2), 2)
+	if tr1Frozen != tr1 {
+		t.Fatalf("frozen Turn 1 tool_result drifted on Turn 2 follow-up (cache bust!)")
+	}
+
+	// Session 2 (new session): asks about CalculatePartialRefund -> MUST NOT replay Session 1's JWT-pruned cut!
+	s2Msgs := []any{
+		map[string]any{"role": "user", "content": []any{map[string]any{"type": "text", "text": "How does CalculatePartialRefund subtract the admin fee?"}}},
+		map[string]any{"role": "assistant", "content": []any{map[string]any{"type": "tool_use", "id": "tu_1", "name": "Read", "input": map[string]any{"file_path": "platform.go"}}}},
+		map[string]any{"role": "user", "content": []any{map[string]any{"type": "tool_result", "tool_use_id": "tu_1", "content": fileBody}}},
+	}
+	tr2 := extractTR(send("sess-2", s2Msgs), 2)
+	if tr2 == tr1 {
+		t.Fatalf("Session 2 replayed Session 1's query-trimmed cache entry")
+	}
+	if !strings.Contains(tr2, "- 500") {
+		t.Fatalf("Session 2 poisoned or body-elided: missing refund fee '- 500':\n%s", tr2)
+	}
+
+	// Session 3 (exhaustive review query with leading <system-reminder>): MUST fail closed verbatim!
+	s3Msgs := []any{
+		map[string]any{"role": "user", "content": []any{
+			map[string]any{"type": "text", "text": "<system-reminder>User opened platform.go in editor.</system-reminder>"},
+			map[string]any{"type": "text", "text": "Review this entire file line by line and audit every function."},
+		}},
+		map[string]any{"role": "assistant", "content": []any{map[string]any{"type": "tool_use", "id": "tu_1", "name": "Read", "input": map[string]any{"file_path": "platform.go"}}}},
+		map[string]any{"role": "user", "content": []any{map[string]any{"type": "tool_result", "tool_use_id": "tu_1", "content": fileBody}}},
+	}
+	tr3 := extractTR(send("sess-3", s3Msgs), 2)
+	if tr3 != fileBody {
+		t.Fatalf("Session 3 exhaustive review did not receive verbatim file (got %d vs %d bytes)", len(tr3), len(fileBody))
+	}
+}
+
+func TestHybridTrim2ProtectsStructuredJSONAndHTML(t *testing.T) {
+	ccrStore, err := ccr.OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ccrStore.Close()
+
+	// 1. Structural JSON pass-through must never fall back to broken line-trimmed JSON.
+	rawJSON, err := os.ReadFile("../../../engine/evals/fixtures/tool_output.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	smartComp := NewEngineCompressorWithTrimLevel(ccrStore, nil, "smart_max").(gateway.RichQueryAwareCompressor)
+	outJSON, _, _ := smartComp.CompressSegmentRichQuery(rawJSON, "What JSON field name carries warning messages?", "What JSON field name carries warning messages?")
+	if !json.Valid(outJSON) {
+		t.Fatalf("hybridTrim2 produced invalid JSON:\n%s", string(outJSON))
+	}
+
+	// 2. HTML dashboard under aggressive/max must keep structural Engine result (preserving svc-27 & CRITICAL).
+	rawHTML, err := os.ReadFile("../../../engine/evals/fixtures/dashboard.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	qHTML := "Answer exactly with the name of the service that is breaching its SLO."
+	aggComp := NewEngineCompressorWithTrimLevel(ccrStore, nil, "aggressive").(gateway.RichQueryAwareCompressor)
+	outHTML, _, _ := aggComp.CompressSegmentRichQuery(rawHTML, qHTML, qHTML)
+	if !bytes.Contains(outHTML, []byte("svc-27")) || !bytes.Contains(outHTML, []byte("CRITICAL")) {
+		t.Fatalf("aggressive hybrid dropped HTML dashboard SLO breach rows:\n%s", string(outHTML))
+	}
+
+	// 3. Exhaustive whole-file review of a Go file containing diff header literals
+	// must fail closed verbatim even though trim-2's shape classifier sees diff headers.
+	goWithDiffLit := []byte("package sample\n\nconst fixture = \"diff --git a/x.go b/x.go\\n@@ -1,2 +1,2 @@\\n-old\\n+new\\n\"\n\n" +
+		strings.Repeat("func helperFunc(v int) int {\n\tif v < 0 {\n\t\treturn 0\n\t}\n\treturn v + 1\n}\n\n", 18))
+	exQ := "Review this entire file line by line"
+	outGo, _, _ := smartComp.CompressSegmentRichQuery(goWithDiffLit, exQ, exQ)
+	if !bytes.Equal(outGo, goWithDiffLit) {
+		t.Fatalf("exhaustive review elided Go file containing diff literal: orig=%d got=%d", len(goWithDiffLit), len(outGo))
+	}
+
+	// 4. Small active code file declined by trim-2 must fail toward verbatim original,
+	// never falling back to blind query-agnostic `{ /* caveman: body elided */ }`.
+	smallGo := []byte("package tiny\n\nimport \"errors\"\n\nfunc CheckToken(tok string) error {\n\tif tok == \"\" {\n\t\treturn errors.New(\"empty\")\n\t}\n\tif len(tok) < 12 {\n\t\treturn errors.New(\"short\")\n\t}\n\treturn nil\n}\n\nfunc Helper(v int) int {\n\tif v < 0 {\n\t\treturn 0\n\t}\n\treturn v * 2\n}\n")
+	outSmall, _, _ := smartComp.CompressSegmentRichQuery(smallGo, "Why does CheckToken reject short tokens?", "Read file_path=tiny.go\nWhy does CheckToken reject short tokens?")
+	if bytes.Contains(outSmall, []byte("body elided")) {
+		t.Fatalf("smart_max fell back to blind codeCompressor body elision on small active code file:\n%s", string(outSmall))
+	}
+	if !bytes.Equal(outSmall, smallGo) {
+		t.Fatalf("expected verbatim fail-open on small active code file, got:\n%s", string(outSmall))
 	}
 }

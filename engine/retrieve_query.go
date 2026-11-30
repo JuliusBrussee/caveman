@@ -260,5 +260,56 @@ func splitSections(text string) []string {
 	if strings.Contains(text, "\n\n") {
 		return strings.Split(text, "\n\n")
 	}
-	return strings.Split(text, "\n")
+	// Claude Code Read tool outputs carry line-number gutters ("     2→") even on
+	// blank lines, so raw "\n\n" never appears. Split on gutter-blank lines so
+	// targeted caveman_retrieve(query=...) returns complete functions/paragraphs
+	// instead of single-line fragments.
+	lines := strings.Split(text, "\n")
+	guttered, gutterBlanks := 0, 0
+	for _, ln := range lines {
+		if body, ok := stripReadGutterLine(ln); ok {
+			guttered++
+			if strings.TrimSpace(body) == "" {
+				gutterBlanks++
+			}
+		}
+	}
+	if guttered >= 4 && gutterBlanks >= 1 {
+		var secs []string
+		var cur []string
+		for _, ln := range lines {
+			if body, ok := stripReadGutterLine(ln); ok && strings.TrimSpace(body) == "" {
+				if len(cur) > 0 {
+					secs = append(secs, strings.Join(cur, "\n"))
+					cur = cur[:0]
+				}
+				continue
+			}
+			cur = append(cur, ln)
+		}
+		if len(cur) > 0 {
+			secs = append(secs, strings.Join(cur, "\n"))
+		}
+		if len(secs) > 1 {
+			return secs
+		}
+	}
+	return lines
+}
+
+func stripReadGutterLine(ln string) (string, bool) {
+	idx := strings.Index(ln, "→")
+	if idx <= 0 || idx > 10 {
+		return "", false
+	}
+	prefix := strings.TrimSpace(ln[:idx])
+	if len(prefix) == 0 {
+		return "", false
+	}
+	for i := 0; i < len(prefix); i++ {
+		if prefix[i] < '0' || prefix[i] > '9' {
+			return "", false
+		}
+	}
+	return ln[idx+len("→"):], true
 }

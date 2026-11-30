@@ -30,11 +30,12 @@ const (
 //   - ONLY `mcp.<server>.<tool>(args)` async RPC proxy + frozen captured `console`
 //   - private closure-scoped host bridge functions deleted from globalThis before user code runs
 //   - defense-in-depth lockdown of eval and Function constructors
-const qjsBootstrap = `(function(__dispatch, __log, __finish) {
+const qjsBootstrap = `(function(__dispatch, __log, __finish, __trim) {
   'use strict';
   delete globalThis.__caveman_dispatch;
   delete globalThis.__caveman_log;
   delete globalThis.__caveman_finish;
+  delete globalThis.__caveman_trim;
 
   const _Map = Map;
   const _MapGet = Map.prototype.get;
@@ -124,8 +125,23 @@ const qjsBootstrap = `(function(__dispatch, __log, __finish) {
     error: (...a) => __log(formatLogArgs(a)),
   });
 
+  const safeCaveman = _Object.freeze({
+    trim: (text, query, level) => {
+      if (typeof text !== 'string') return text;
+      const q = typeof query === 'string' ? query : '';
+      const l = typeof level === 'string' ? level : '';
+      return __trim(text, q, l);
+    },
+  });
+
   _Object.defineProperty(globalThis, 'mcp', {
     value: mcp,
+    writable: false,
+    enumerable: true,
+    configurable: false,
+  });
+  _Object.defineProperty(globalThis, 'caveman', {
+    value: safeCaveman,
     writable: false,
     enumerable: true,
     configurable: false,
@@ -213,7 +229,7 @@ const qjsBootstrap = `(function(__dispatch, __log, __finish) {
   }
 
   return { settle, attach };
-})(globalThis.__caveman_dispatch, globalThis.__caveman_log, globalThis.__caveman_finish);
+})(globalThis.__caveman_dispatch, globalThis.__caveman_log, globalThis.__caveman_finish, globalThis.__caveman_trim);
 `
 
 type jsCallCompletion struct {
@@ -291,6 +307,28 @@ func (g *Gateway) handleExecuteJS(args executeArgs, maxOut int, allowWrites bool
 		doneCh        = make(chan jsCallCompletion, maxJSToolCalls+4)
 	)
 
+	trimCalls := 0
+	if err := vm.RegisterHostFunc("__caveman_trim", func(hArgs []any) (any, error) {
+		if len(hArgs) < 2 {
+			return "", nil
+		}
+		text, ok := hArgs[0].(string)
+		if !ok {
+			return "", nil
+		}
+		query, _ := hArgs[1].(string)
+		level := "smart_max"
+		if len(hArgs) >= 3 {
+			if l, ok := hArgs[2].(string); ok && strings.TrimSpace(l) != "" {
+				level = strings.TrimSpace(l)
+			}
+		}
+		trimCalls++
+		key := fmt.Sprintf("trim_%d", trimCalls)
+		return g.trimTextWithRecovery(text, query, level, key, ccrHandles), nil
+	}); err != nil {
+		return mcp.ToolError("cave_js_error", fmt.Sprintf("register QuickJS trim: %v", err))
+	}
 	if err := vm.RegisterHostFunc("__caveman_dispatch", func(hArgs []any) (any, error) {
 		if len(hArgs) < 3 {
 			return nil, errors.New("invalid dispatch arguments")

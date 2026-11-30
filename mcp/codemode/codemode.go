@@ -354,10 +354,10 @@ func (g *Gateway) Tools() []mcp.Tool {
 			InputSchema: mcp.ObjectSchema(map[string]any{
 				"steps": map[string]any{
 					"type":        "array",
-					"description": "Ordered pipeline steps (zero-shell mode). Ops: 'call' (tool:'server.name', args, optional for_each), 'filter', 'pick', 'sort', 'slice', 'count', 'tail_lines', 'grep_lines'.",
+					"description": "Ordered pipeline steps (zero-shell mode). Ops: 'call' (tool:'server.name', args, optional for_each), 'filter', 'pick', 'sort', 'slice', 'count', 'tail_lines', 'grep_lines', 'trim' (query-aware trim-2 line pruning on text).",
 					"items":       map[string]any{"type": "object"},
 				},
-				"code":             mcp.StringProp("Optional QuickJS async JS body (alternative to steps). Call tools with `await mcp.<server>.<tool>(args)` and `return` a compact JSON value."),
+				"code":             mcp.StringProp("Optional QuickJS async JS body (alternative to steps). Call tools with `await mcp.<server>.<tool>(args)`, optionally prune text with `caveman.trim(text, query, level?)`, and `return` a compact JSON value."),
 				"return_step":      mcp.StringProp("Step id whose value to return in steps mode (defaults to last step)."),
 				"max_output_chars": map[string]any{"type": "integer", "description": "Optional max output chars before engine compression (default 16000)."},
 				"timeout_ms":       map[string]any{"type": "integer", "description": "Optional timeout ms for code mode (default 30000, max 60000)."},
@@ -628,6 +628,8 @@ type PipelineStep struct {
 	Lines    int            `json:"lines,omitempty"`
 	Pattern  string         `json:"pattern,omitempty"`
 	MaxLines int            `json:"max_lines,omitempty"`
+	Query    string         `json:"query,omitempty"`
+	Level    string         `json:"level,omitempty"`
 }
 
 // FilterPred matches elements in a JSON array during a "filter" step.
@@ -768,6 +770,12 @@ func (g *Gateway) runExecute(raw json.RawMessage, allowWrites bool) mcp.ToolResu
 				return mcp.ToolError("cave_ref_error", fmt.Sprintf("step %s: %v", id, rerr))
 			}
 			val, err = opGrepLines(src, step.Pattern, step.MaxLines)
+		case "trim":
+			src, rerr := resolvePath(step.From, env)
+			if rerr != nil {
+				return mcp.ToolError("cave_ref_error", fmt.Sprintf("step %s: %v", id, rerr))
+			}
+			val = g.opTrimLines(src, step.Query, step.Level, id, ccrHandles)
 		default:
 			return mcp.ToolError("cave_unknown_op", fmt.Sprintf("step %s: unsupported op %q", id, step.Op))
 		}
@@ -803,25 +811,78 @@ func (g *Gateway) runExecute(raw json.RawMessage, allowWrites bool) mcp.ToolResu
 	return g.finalizeExecutionOutput(encoded, maxOut)
 }
 
+// trimTextWithRecovery archives the exact original text in CCR BEFORE emitting
+// lossy trim-2 output and records the recovery handle in ccrHandles. If no CCR
+// store is attached, archival fails, or trim-2 declines, it fails closed and
+// returns the original text unchanged.
+func (g *Gateway) trimTextWithRecovery(text, query, level, handleKey string, ccrHandles map[string]string) string {
+	if !strings.Contains(text, "\n") || g.store == nil {
+		return text
+	}
+	point := strings.ToLower(strings.TrimSpace(level))
+	if point == "" {
+		point = "smart_max"
+	}
+	res := trim2.Compress(text, query, trim2.Options{Point: point})
+	if res.Unchanged || res.Output == "" || len(res.Output) >= len(text) {
+		return text
+	}
+	handle, err := g.store.Put(ccr.Recovery{
+		ContentType: "text",
+		Compressor:  "codemode.trim",
+		Original:    []byte(text),
+	})
+	if err != nil || handle == "" {
+		return text
+	}
+	if ccrHandles != nil {
+		if handleKey == "" {
+			handleKey = "trim"
+		}
+		ccrHandles[handleKey] = handle
+	}
+	return res.Output
+}
+
+// opTrimLines runs query-aware pure-Go trim-2 line pruning on a multi-line text
+// value inside a codemode pipeline with CCR archival before emission.
+func (g *Gateway) opTrimLines(src any, query, level, stepID string, ccrHandles map[string]string) any {
+	text, ok := src.(string)
+	if !ok || !strings.Contains(text, "\n") {
+		return src
+	}
+	return g.trimTextWithRecovery(text, query, level, stepID, ccrHandles)
+}
+
 // finalizeExecutionOutput compresses an oversized computed execution result
 // ONLY after its full original JSON is archived in CCR and the recovery handle
 // is disclosed in the output. Otherwise fails closed toward the original bytes.
 func (g *Gateway) finalizeExecutionOutput(encoded []byte, maxOut int) mcp.ToolResult {
 	if len(encoded) > maxOut && g.eng != nil {
 		var bestOut []byte
+		var bestIsValidJSON bool
 		var handle string
 		if comp, cerr := g.eng.Compress(encoded, engine.Options{Mode: engine.ModeCompress}); cerr == nil && len(comp.Output) < len(encoded) {
 			bestOut = comp.Output
 			handle = comp.RecoveryHandle
 		}
-		// Pair structural compression with embedded pure-Go trim-2 birth pruning
-		// on oversized MCP outputs (Cursor, Windsurf, Cline, Copilot, Antigravity).
-		if tr := trim2.Compress(string(encoded), "error failure status result summary", trim2.Options{Point: trim2.DefaultPoint}); !tr.Unchanged && len(tr.Output) > 0 && len(tr.Output) < len(encoded) {
-			if len(bestOut) == 0 || len(tr.Output) < len(bestOut) {
-				bestOut = []byte(tr.Output)
+		// When result is a large multi-line string (logs, diffs, files, traces),
+		// apply trim-2 to the inner text field and place recovery_handle inside the
+		// JSON envelope so the returned payload stays 100% valid JSON and is
+		// measured including its recovery handle before selection.
+		if g.store != nil {
+			if trimmedJSON, h, ok := g.trimOversizedStringResult(encoded); ok {
+				if len(bestOut) == 0 || len(trimmedJSON) < len(bestOut) {
+					bestOut = trimmedJSON
+					handle = h
+					bestIsValidJSON = true
+				}
 			}
 		}
 		if len(bestOut) > 0 && len(bestOut) < len(encoded) {
+			if bestIsValidJSON && handle != "" {
+				return mcp.ToolRawText(string(bestOut))
+			}
 			if handle == "" && g.store != nil {
 				if h, serr := g.store.Put(ccr.Recovery{
 					ContentType: "json",
@@ -843,6 +904,45 @@ func (g *Gateway) finalizeExecutionOutput(encoded []byte, maxOut int) mcp.ToolRe
 		}
 	}
 	return mcp.ToolRawText(string(encoded))
+}
+
+// trimOversizedStringResult archives encoded in CCR first, then trims a
+// multi-line string inside `{"result": "..."}` with embedded pure-Go trim-2,
+// embedding `recovery_handle` inside the JSON envelope so the output remains
+// valid JSON and its full serialized length is compared honestly.
+func (g *Gateway) trimOversizedStringResult(encoded []byte) ([]byte, string, bool) {
+	if g.store == nil {
+		return nil, "", false
+	}
+	var env map[string]any
+	dec := json.NewDecoder(bytes.NewReader(encoded))
+	dec.UseNumber()
+	if err := dec.Decode(&env); err != nil {
+		return nil, "", false
+	}
+	rawStr, ok := env["result"].(string)
+	if !ok || !strings.Contains(rawStr, "\n") {
+		return nil, "", false
+	}
+	tr := trim2.Compress(rawStr, "error failure status result summary", trim2.Options{Point: "smart_max"})
+	if tr.Unchanged || len(tr.Output) == 0 || len(tr.Output) >= len(rawStr) {
+		return nil, "", false
+	}
+	handle, err := g.store.Put(ccr.Recovery{
+		ContentType: "json",
+		Compressor:  "codemode.execute",
+		Original:    encoded,
+	})
+	if err != nil || handle == "" {
+		return nil, "", false
+	}
+	env["result"] = tr.Output
+	env["recovery_handle"] = handle
+	reencoded, err := json.Marshal(env)
+	if err != nil || len(reencoded) >= len(encoded) {
+		return nil, "", false
+	}
+	return reencoded, handle, true
 }
 
 func (g *Gateway) invokeUpstream(ctx context.Context, fullTool string, args map[string]any, stepID string, ccrHandles map[string]string, allowWrites bool) (any, error) {

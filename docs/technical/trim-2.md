@@ -39,7 +39,7 @@ score threshold with a token-budget optimizer.
 |---|---|
 | Proxy, `compress` mode | Prunes `tool_result` blocks, paired with the structural Engine (see [How the proxy uses it](#how-the-proxy-uses-it)). Runs on Anthropic, OpenAI (HTTP and Responses WebSocket), Azure, OpenAI-compatible, and Gemini requests; not on Bedrock or Vertex, where the proxy reads no query yet |
 | Aged epoch compaction | Scores the lines of old tool results so compaction keeps the highest-signal ones ([proxy docs](proxy-and-providers.md#compress-mode-in-50)) |
-| `caveman-mcp codemode` | Prunes oversized Code Mode execution outputs at `balanced`, with a fixed query that favors errors, failures, status and summary lines; keeps the smaller of the Engine's and trim-2's result, and returns it only after the original is in CCR |
+| `caveman-mcp codemode` | Prunes oversized multi-line string results inside Code Mode JSON envelopes at `balanced` (keeping valid JSON and archiving the full original in CCR first), and exposes explicit query-driven trimming via pipeline step `op: "trim"` and QuickJS `caveman.trim(text, query, level?)` |
 | Native runtime hooks | An inline PostToolUse path exists in `proxy/internal/nativeruntime`, but 5.0.0 ships it switched off: nothing sets its level yet |
 
 trim-2 never touches the user's prompt, the system prompt, or the tool
@@ -120,10 +120,11 @@ widen the selection:
   source code, gaps of up to 2 lines and 120 bytes, so Edit and
   `apply_patch` anchors stay contiguous.
 
-A shape classifier reads the first 80 non-blank lines and labels the payload
-`code`, `diff`, `log`, `grep`, `structured`, or `prose`. The label drives the
-shape-specific token price, the code rails, and the `smart_max` dispatch.
-It uses only the bytes in front of it.
+A shape classifier reads up to 90 non-blank lines sampled across the head,
+middle, and tail of the payload and labels it `code`, `diff`, `log`, `grep`,
+`structured`, or `prose`. The label drives the shape-specific token price, the
+code rails, within-file unit coherence and call-graph pooling, and the
+`smart_max` dispatch. It uses only the bytes in front of it.
 
 ## Operating points
 
@@ -131,9 +132,9 @@ It uses only the bytes in front of it.
 |---|---:|---|---|---:|---:|
 | `conservative` | 0.0060 | Yes | 3 / ±1 line | 1,200 bytes | 2 |
 | `balanced` | 0.0130 | Yes | 3 / ±1 line | 900 bytes | 2 |
-| `aggressive` | 0.0135 | No | 2 / none | 512 bytes | 1 |
-| `max` | 0.0190 | No | 2 / none | 512 bytes | 1 |
-| `smart_max` | `balanced` policy on code and diffs, `max` policy on everything else | | | | 1 |
+| `aggressive` | 0.0155 | Yes | 2 / none | 512 bytes | 1 |
+| `max` | 0.0190 | Yes | 2 / none | 512 bytes | 1 |
+| `smart_max` | `balanced` policy on code and diffs, `max` policy on everything else | | | | 2 |
 
 `smart_max` is the 5.0 default. Source code and diffs are what an agent
 edits next, so they get `balanced`, with its Edit-safe code rails. Logs,
@@ -141,9 +142,8 @@ search results, prose, and dumps are what an agent skims, so they get `max`.
 The dispatch is a pure function of the context bytes, which keeps the result
 stable across turns.
 
-The points are tuned separately and are not nested. On the golden log below,
-`aggressive` keeps more lines than `balanced`, because `balanced` multiplies
-its token price by 1.45 on logs and `aggressive` has no shape scaling.
+Across the benchmarked dev and held-out suites, token counts are non-increasing
+from `conservative` through `balanced`, `aggressive`, and `max`.
 
 ## A worked example
 
@@ -155,11 +155,7 @@ for a log:
 
 ```text
 $ kubectl logs deploy/checkout --since=1h
-2026-10-11T03:00:00Z INFO checkout request 1000 served in 10ms
-… 29 lines …
-2026-10-11T03:00:30Z INFO checkout request 1030 served in 23ms
-2026-10-11T03:00:31Z INFO checkout request 1031 served in 24ms
-… 237 lines …
+… 269 lines …
 2026-10-11T03:04:29Z INFO checkout request 1269 served in 24ms
 2026-10-11T03:04:30Z INFO checkout request 1270 served in 25ms
 2026-10-11T03:04:31Z INFO checkout request 1271 served in 26ms
@@ -176,9 +172,9 @@ $ kubectl logs deploy/checkout --since=1h
 | Input | 404 | 10,061 | |
 | `conservative` | 42 | 1,051 | Yes |
 | `balanced` | 16 | 376 | Yes |
-| `aggressive` | 21 | 506 | Yes |
-| `max` | 12 | 296 | Yes |
-| `smart_max` | 12 | 296 | Yes |
+| `aggressive` | 12 | 296 | Yes |
+| `max` | 9 | 216 | Yes |
+| `smart_max` | 9 | 216 | Yes |
 | Structural Engine, log compressor | | 169 | Yes |
 
 On this log trim-2 loses. Four hundred of its 404 lines share one template,
@@ -223,35 +219,43 @@ In `compress` mode the proxy pairs trim-2 with the structural Engine on each
 live `tool_result` block. The Engine handles format-aware work (JSON, CSV,
 HTML, config, test reports); trim-2 handles line selection.
 
-1. The structural Engine compresses the block first, with the human ask as its
+1. Explicit whole-file code reviews (e.g. "review this entire file line by line")
+   fail closed verbatim on source code before any body elision runs.
+2. Otherwise the structural Engine compresses the block first, with the human
+   ask as its query.
+3. The bare human ask (with `<system-reminder>` and IDE harness envelopes
+   stripped) goes through trim-2's exhaustive and vague checks before any
+   enrichment, so tool metadata cannot turn a "continue" into a scoring query.
+4. Each `tool_result` block gets its own chronological scoring query derived
+   strictly from the messages before that block: the assistant turn that issued
+   its matching `tool_use_id` (tail text plus that tool call's `file_path`,
+   `path`, `pattern`, `command`, `query`, `glob`, `symbol`, `url`, `target`, or
+   `filename` argument) followed by the preceding human ask, up to 2,048 bytes.
+   Parallel tool calls never cross-pollinate, and tool results never feed the
    query.
-2. The bare human ask goes through trim-2's exhaustive and vague checks.
-   This runs before any enrichment, so tool metadata cannot turn a
-   "continue" into a scoring query.
-3. The scoring query is the agent's latest assistant turn followed by the
-   human ask. From that turn the proxy takes the tail of its text and each
-   tool call's name with its `file_path`, `path`, `pattern`, `command`,
-   `query`, `glob`, `symbol`, `url`, `target`, or `filename` argument, up to
-   2,048 bytes in all. It never builds a query from tool results.
-4. `trim_level` decides when trim-2's cut competes with the Engine's:
+5. `trim_level` decides when trim-2's cut competes with the Engine's:
 
    | `trim_level` | trim-2 runs |
    |---|---|
    | `off` | Never |
-   | `conservative` | Only when the Engine passed the block through |
-   | `balanced`, `smart_max` | Fallback on `json`, `tabular`, `html`, `config`, `test-report`; best-of on line-oriented text, logs, code, diffs, terminal and search output |
-   | `aggressive`, `max` | Best-of on everything except `json` and `tabular` |
+   | `conservative` | Only when the Engine passed the block through (excluding `json`, `tabular`, `html`) |
+   | `balanced`, `smart_max` | Never on `json`, `tabular`, `html`; fallback on `config`, `test-report`; query-aware override on `code`; best-of on line-oriented text, logs, diffs, terminal and search output |
+   | `aggressive`, `max` | Never on `json`, `tabular`, `html`; query-aware override on `code`; best-of on all other line-oriented outputs |
 
-5. On best-of, trim-2 wins only when it beats the Engine's result by at
-   least 5% and at least 16 tokens.
-6. A trailing `<system-reminder>` envelope is cut off before trimming and
+6. On best-of (non-`code`), trim-2 wins only when it beats the Engine's result
+   by at least 5% and at least 16 tokens. On `code`, trim-2 is preferred over
+   the structural body-elider whenever trim-2 reduces tokens, keeping relevant
+   function bodies verbatim instead of eliding every body query-agnostically.
+7. A trailing `<system-reminder>` envelope is cut off before trimming and
    reattached verbatim.
-7. The original block goes to CCR before the smaller one is sent. No store,
+8. The original block goes to CCR before the smaller one is sent. No store,
    no trim.
-8. The decision is memoised in the PrefixCache under a key scoped to the
-   level (`|trim2:<level>`). The first decision for a block wins on every
-   later turn, so the cached prompt prefix stays byte-identical, and changing
-   `trim_level` never replays another level's cuts.
+9. The decision is memoised in the PrefixCache under a key scoped to both the
+   level and a digest of the block's chronological query
+   (`|trim2:<level>|q:<hash>`). Because a block's chronological query depends
+   only on messages before it, frozen history stays byte-identical across turns
+   (zero cache busts), while a different session asking a different question
+   about the same file never replays the first session's query-trimmed cut.
 
 A `tool_result` that answers the agent's own `caveman_retrieve` call is never
 compressed.
@@ -312,6 +316,7 @@ times the time.
 | `TestViterbiAvoidsWastefulMarkers` | No marker over a line cheaper than the marker |
 | `TestRefusals`, `TestClassifyShapeAndSafetyGuards` | Fail-closed cases and shape detection |
 | `TestCRLFMarkers`, `TestFinalNewlineIsNotALine`, `TestClaudeReadGutterIndent` | Line endings and Claude Code's `N→` read gutter |
+| `TestTrim2EvalScorecard`, `TestTrim2RefusalAndSafetyInvariants` | 25-case dev suite and 8-case held-out real-repo quality gate (shape accuracy, monotonicity, CRLF invariance, Edit hunk contiguity, needle recall, and refusal/bounds invariants) |
 
 ## Limits
 
