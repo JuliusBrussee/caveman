@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadSurfaces, scanSkillBody } from "./verbs-gate.mjs";
-import { activationRule, embedRuleBody } from "./activation-rule.mjs";
+import { activationRule, embedModeBodies, embedRuleBody } from "./activation-rule.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const BANNED = ["TO" + "DO", "FIX" + "ME", "not " + "implemented", "not-" + "implemented"];
@@ -268,6 +268,15 @@ if (existsSync(join(repoRoot, "src", "rules"))) {
   try {
     rule = activationRule(readFileSync(join(here, "caveman", "SKILL.md"), "utf8"));
     init = embedRuleBody(readFileSync(initPath, "utf8"), rule);
+    const modeBodies = {
+      caveman: readFileSync(join(here, "caveman", "SKILL.md"), "utf8").slice(
+        readFileSync(join(here, "caveman", "SKILL.md"), "utf8").indexOf("\n---\n", 4) + 5,
+      ).trim(),
+      ultracave: readFileSync(join(here, "ultracave", "SKILL.md"), "utf8").slice(
+        readFileSync(join(here, "ultracave", "SKILL.md"), "utf8").indexOf("\n---\n", 4) + 5,
+      ).trim(),
+    };
+    init = embedModeBodies(init, modeBodies);
   } catch (error) {
     die(error.message);
   }

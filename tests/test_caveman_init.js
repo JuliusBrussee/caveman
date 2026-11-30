@@ -60,8 +60,8 @@ test('greenfield: creates all rule files with proper frontmatter', (tmp) => {
 test('idempotent: re-running on a clean install skips all', (tmp) => {
   runInit(tmp);
   const out = runInit(tmp);
-  // 6 repo rule files skipped-already-installed + openclaw skipped (no workspace)
-  assert.match(out, /7 skipped/);
+  // 8 repo targets skipped-already-installed + openclaw skipped (no workspace)
+  assert.match(out, /9 skipped/);
   assert.doesNotMatch(out, /[1-9]\d* added/);
 });
 
@@ -120,11 +120,13 @@ for (const [agent, file] of [
 test('--dry-run: announces but writes nothing', (tmp) => {
   const out = runInit(tmp, '--dry-run');
   assert.match(out, /\(dry run\)/);
-  assert.match(out, /6 added/);
+  assert.match(out, /8 added/);
   assert.ok(!fs.existsSync(path.join(tmp, '.cursor')));
   assert.ok(!fs.existsSync(path.join(tmp, '.windsurf')));
   assert.ok(!fs.existsSync(path.join(tmp, '.clinerules')));
   assert.ok(!fs.existsSync(path.join(tmp, '.github/copilot-instructions.md')));
+  assert.ok(!fs.existsSync(path.join(tmp, '.github/prompts/caveman.prompt.md')));
+  assert.ok(!fs.existsSync(path.join(tmp, '.github/prompts/ultracave.prompt.md')));
   assert.ok(!fs.existsSync(path.join(tmp, '.opencode')));
   assert.ok(!fs.existsSync(path.join(tmp, 'AGENTS.md')));
 });
@@ -134,6 +136,46 @@ test('--only filters to one target', (tmp) => {
   assert.match(out, /1 added/);
   assert.ok(fs.existsSync(path.join(tmp, '.clinerules/caveman.md')));
   assert.ok(!fs.existsSync(path.join(tmp, '.cursor')));
+});
+
+test('--only copilot creates native prompt files and skips/reruns/forces/dry-runs them', (tmp) => {
+  runInit(tmp, '--only', 'copilot');
+
+  for (const mode of ['caveman', 'ultracave']) {
+    const prompt = path.join(tmp, '.github/prompts', `${mode}.prompt.md`);
+    assert.ok(fs.existsSync(prompt));
+    const body = fs.readFileSync(prompt, 'utf8');
+    assert.match(body, /^---\ndescription:/);
+
+    const skill = fs.readFileSync(path.join(ROOT, 'skills', mode, 'SKILL.md'), 'utf8');
+    const close = skill.indexOf('\n---\n', 4);
+    assert.ok(close >= 0);
+    const instructions = skill.slice(close + 5).trim();
+    assert.ok(body.endsWith(instructions), `${mode}.prompt.md must contain the complete mode body`);
+  }
+
+  const caveman = fs.readFileSync(path.join(tmp, '.github/prompts/caveman.prompt.md'), 'utf8');
+  const ultracave = fs.readFileSync(path.join(tmp, '.github/prompts/ultracave.prompt.md'), 'utf8');
+  assert.match(caveman, /Respond terse like smart caveman/);
+  assert.match(ultracave, /Payload only/);
+
+  const cavemanOriginal = caveman;
+  fs.writeFileSync(path.join(tmp, '.github/prompts/caveman.prompt.md'), cavemanOriginal + '\nOld body.\n');
+  assert.match(runInit(tmp, '--only', 'copilot'), /skipped-already-installed/);
+  assert.match(fs.readFileSync(path.join(tmp, '.github/prompts/caveman.prompt.md'), 'utf8'), /Old body/);
+
+  assert.match(runInit(tmp, '--only', 'copilot', '--force'), /overwritten/);
+  assert.strictEqual(
+    fs.readFileSync(path.join(tmp, '.github/prompts/caveman.prompt.md'), 'utf8'),
+    cavemanOriginal,
+  );
+
+  fs.writeFileSync(path.join(tmp, '.github/prompts/caveman.prompt.md'), 'Keep me.\n');
+  assert.match(runInit(tmp, '--only', 'copilot', '--force', '--dry-run'), /2 overwritten/);
+  assert.strictEqual(
+    fs.readFileSync(path.join(tmp, '.github/prompts/caveman.prompt.md'), 'utf8'),
+    'Keep me.\n',
+  );
 });
 
 test('detects sentinel and skips files that already have caveman content', (tmp) => {
