@@ -29,6 +29,7 @@ const PROVIDER_SKILLS = require('./lib/provider-skills');
 const { transformOpencodeAgentFrontmatter } = require('./lib/opencode-agent');
 const CURSOR_NATIVE = require('./lib/cursor-native');
 const HOST_HOOKS = require('./lib/host-hooks');
+const COPILOT_AGENTS = require('./lib/copilot-agents');
 const PORTABLE = require('./lib/portable-process');
 const PLATFORM_PATHS = require('./lib/platform-paths');
 const { parseCommandArgs } = require('./lib/command-args');
@@ -943,7 +944,10 @@ function installViaSkills(ctx, prov) {
     results.installed.push(prov.id);
     if (prov.id === 'codex' && opts.withHooks !== false) installCodexHook(ctx);
     if (prov.id === 'cursor') installCursorNative(ctx);
-    if (prov.id === 'copilot') installCopilotCliHook(ctx);
+    if (prov.id === 'copilot') {
+      installCopilotCliAgents(ctx);
+      installCopilotCliHook(ctx);
+    }
   } else results.failed.push([prov.id, `skills add (${prov.profile}) failed`]);
   process.stdout.write('\n');
 }
@@ -1138,6 +1142,26 @@ const COPILOT_HOOK_FILE = 'hooks/caveman.json';
 
 function copilotHome() {
   return process.env.COPILOT_HOME || path.join(os.homedir(), '.copilot');
+}
+
+function installCopilotCliAgents(ctx) {
+  const { note, warn, opts, repoRoot, results } = ctx;
+  const root = copilotHome();
+  if (!(hasCmd('copilot') || process.env.COPILOT_HOME)) return;
+  if (!repoRoot) {
+    note('  Copilot CLI agents need the caveman package files; skipped.');
+    return;
+  }
+  if (opts.dryRun) {
+    note(`  would install Caveman Copilot CLI agents under ${path.join(root, 'agents')}`);
+    return;
+  }
+  try {
+    COPILOT_AGENTS.install({ root, repoRoot, force: opts.force, note });
+  } catch (error) {
+    warn(`  Copilot CLI agents were not installed: ${error.message}`);
+    results.failed.push(['copilot (CLI agents)', error.message]);
+  }
 }
 
 function installCopilotCliHook(ctx) {
@@ -2434,6 +2458,15 @@ function uninstall(ctx) {
   } catch (error) {
     cleanupFailed = true;
     warn(`  Copilot CLI cleanup incomplete; left integration untouched: ${error.message}`);
+  }
+
+  try {
+    const removed = COPILOT_AGENTS.uninstall({ root: copilotHome(), dryRun: opts.dryRun, note, warn });
+    if (removed.hadJournal && removed.changed.length === 0) ok('  removed the caveman Copilot CLI agents');
+    if (removed.changed.length) cleanupFailed = true;
+  } catch (error) {
+    cleanupFailed = true;
+    warn(`  Copilot CLI agent cleanup incomplete; left integration untouched: ${error.message}`);
   }
 
   // opencode native install — ownership journal is authority. Never infer
