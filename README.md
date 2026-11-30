@@ -104,7 +104,7 @@ Caveman is six parts. All on after install. Each has its own switch. New in 5.0:
 | **[Waste fixes](#smaller-rocks)** | Finds where your tokens go and fixes it. New: keeps the prompt cache warm while you pause | Not measured yet |
 | **[Browse](#smaller-rocks)** | Web pages come back compressed | 14.9% smaller full page than Playwright; 121 vs 15,704 tokens with a query, on one 200-row table |
 
-`caveman status` shows what is on. `caveman off browse` turns one off. Only Auto needs an account, and it is free. [5.0.0 release notes](https://github.com/JuliusBrussee/caveman/releases/tag/v5.0.0) · [What's new in 5.0](./docs/blog/caveman-5.md)
+`caveman status` shows what is on. `caveman off browse` turns one off. Only Auto needs an account, and it is free. [5.1.0 release notes](https://github.com/JuliusBrussee/caveman/releases/tag/v5.1.0) · [What's new in 5.0](./docs/blog/caveman-5.md)
 
 ## Proof
 
@@ -171,7 +171,7 @@ claude plugin marketplace add JuliusBrussee/caveman && claude plugin install cav
 gemini extensions install https://github.com/JuliusBrussee/caveman
 
 # Every agent on your machine at once, plus the Claude Code statusline badge (skills need Node.js 18+, the runtime 22.13+)
-curl -fsSL https://raw.githubusercontent.com/JuliusBrussee/caveman/v5.0.0/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/JuliusBrussee/caveman/v5.1.0/install.sh | bash
 ```
 
 Already inside Claude Code? Same rock, slash form. Type these where you talk to Claude:
@@ -184,11 +184,11 @@ Already inside Claude Code? Same rock, slash form. Type these where you talk to 
 Windows, PowerShell 5.1+:
 
 ```powershell
-irm https://raw.githubusercontent.com/JuliusBrussee/caveman/v5.0.0/install.ps1 | iex
+irm https://raw.githubusercontent.com/JuliusBrussee/caveman/v5.1.0/install.ps1 | iex
 ```
 
 On npm 12 or newer, new npm block git install. One-liners above handle it themselves from v3.2.0 on. Old one-liner pinned to v3.1.0 or older still fail there: use one above, or this:
-`npx --allow-git=root -y github:JuliusBrussee/caveman#v5.0.0`
+`npx --allow-git=root -y github:JuliusBrussee/caveman#v5.1.0`
 
 Changed your mind: `npx -y github:JuliusBrussee/caveman -- --uninstall` (on npm 12+, add `--allow-git=root` too)
 
