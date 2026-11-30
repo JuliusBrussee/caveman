@@ -857,7 +857,7 @@ func applyProseSectionPooling(lines []string, scores []float64, blank []bool, qu
 	// section (e.g. `## Section 20. Governing Law and Venue`) even when each topic
 	// is a small fraction of total query terms.
 	qWords, _ := tokenize(query)
-	qInfoWords := make(map[string]bool, len(qWords)*2)
+	qInfoWords := make(map[string]bool, len(qWords))
 	addInfoWord := func(w string) {
 		if len(w) >= 3 && !vagueFillerWords[w] {
 			qInfoWords[w] = true
