@@ -1,6 +1,6 @@
 {
   "name": "caveman-installer",
-  "version": "5.0.0",
+  "version": "5.1.0",
   "description": "Caveman installer — detects your AI coding agents and installs caveman for each one.",
   "license": "Apache-2.0",
   "author": "Julius Brussee",
