@@ -367,9 +367,20 @@ Started as a joke in April 2026. Now past 100,000 stars. Joke got serious. Voice
 
 The full list, and how to delete sent telemetry: [SECURITY.md](./SECURITY.md).
 
+## Acknowledgments
+
+Caveman builds gratefully on generous open-source work:
+
+- **[pxpipe](https://github.com/teamchong/pxpipe)** (`claude-image-proxy` contributors, MIT) — whose image-rendering pipeline inspired our Go port in `engine/pixel/`.
+- **[Qwen Code](https://github.com/QwenLM/qwen-code)** (Google LLC & Qwen, Apache-2.0) — for the MCP server/permission matchers and tool-name normalization adapted in `@caveman-ai/cli`.
+- **[chromedp](https://github.com/chromedp/chromedp)** (Kenneth Shaw, MIT) — powering `browse/`.
+- **[Spleen](https://github.com/fcambus/spleen)** (Frederic Cambus, BSD-2-Clause), **[GNU Unifont](https://unifoundry.com/unifont/)** (OFL-1.1 / GPLv2 with font-embedding exception), **[Geist](https://vercel.com/font)** (Vercel & basement.studio, OFL-1.1), **`@clack/prompts`**, and **[ASD-STE100](https://www.asd-ste100.org/)**.
+
+Full third-party notices and license texts live in [`NOTICE`](./NOTICE) and [`LICENSING.md`](./LICENSING.md).
+
 ## License
 
-[Apache-2.0](./LICENSE), whole repo. Read it, fork it, ship it, host it. Free like mammoth on open plain. Older releases and third-party notices: [LICENSING.md](./LICENSING.md). "Caveman" and the rock logo are trademarks of Julius Brussee.
+[Apache-2.0](./LICENSE), whole repo. Read it, fork it, ship it, host it. Free like mammoth on open plain. Older releases and third-party notices: [LICENSING.md](./LICENSING.md) and [NOTICE](./NOTICE). "Caveman" and the rock logo are trademarks of Julius Brussee.
 
 ## Cite
 
