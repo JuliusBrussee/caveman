@@ -1,0 +1,429 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Caveman Direct vs trim-2 Benchmark (claude)</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 28px; background: #0b1020; color: #e2e8f0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  .wrap { max-width: 1180px; margin: 0 auto; }
+  h1 { margin: 0 0 6px; font-size: 24px; letter-spacing: -0.02em; }
+  .subtitle { color: #94a3b8; font-size: 13px; margin-bottom: 22px; }
+  .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; margin-bottom: 24px; }
+  .card { background: #121a2f; border: 1px solid #1e293b; border-radius: 10px; padding: 14px 16px; }
+  .arm-name { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: #94a3b8; margin-bottom: 6px; }
+  .big-stat { font-size: 28px; font-weight: 700; line-height: 1.1; }
+  .big-stat .pct { font-size: 15px; font-weight: 500; color: #94a3b8; }
+  .sub { font-size: 12.5px; color: #cbd5e1; margin-top: 8px; }
+  .meta { font-size: 11px; color: #64748b; margin-top: 6px; font-family: ui-monospace, SFMono-Regular, monospace; }
+  .panel { background: #121a2f; border: 1px solid #1e293b; border-radius: 10px; padding: 18px 20px; margin-bottom: 22px; }
+  .panel h2 { margin: 0 0 14px; font-size: 15px; color: #f8fafc; }
+  .bar-row { display: grid; grid-template-columns: 220px 1fr 270px; align-items: center; gap: 14px; margin-bottom: 10px; }
+  .bar-label { display: flex; justify-content: space-between; font-size: 13px; }
+  .bar-label span { color: #94a3b8; font-size: 12px; }
+  .bar-track { height: 18px; background: #1e293b; border-radius: 6px; overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: 6px; }
+  .bar-val { font-size: 12.5px; font-family: ui-monospace, SFMono-Regular, monospace; text-align: right; }
+  .bar-val small { display: block; color: #94a3b8; font-size: 11px; }
+  .dual-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .mini-row { display: grid; grid-template-columns: 195px 1fr 125px; align-items: center; gap: 10px; margin-bottom: 9px; }
+  .mini-label { font-size: 12px; color: #e2e8f0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mini-val { font-size: 12px; font-family: ui-monospace, SFMono-Regular, monospace; text-align: right; color: #e2e8f0; }
+  .mini-val small { display: block; color: #94a3b8; font-size: 10.5px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th, td { padding: 9px 10px; border-bottom: 1px solid #1e293b; text-align: left; vertical-align: top; }
+  th { color: #94a3b8; font-weight: 600; font-size: 11.5px; text-transform: uppercase; letter-spacing: .04em; }
+  code { font-family: ui-monospace, SFMono-Regular, monospace; color: #93c5fd; font-size: 12px; }
+  .desc { color: #64748b; font-size: 11px; margin-top: 2px; }
+  .cat { background: #1e293b; color: #cbd5e1; padding: 2px 7px; border-radius: 99px; font-size: 11px; }
+  .badge { display: inline-block; padding: 1px 6px; border-radius: 4px; font-weight: 700; font-size: 10.5px; }
+  .badge.pass { background: rgba(34,197,94,.16); color: #4ade80; }
+  .badge.fail { background: rgba(239,68,68,.18); color: #f87171; }
+  .tok { font-family: ui-monospace, SFMono-Regular, monospace; color: #cbd5e1; font-size: 11.5px; }
+  .cut-pos { font-weight: 700; color: #4ade80; font-family: ui-monospace, SFMono-Regular, monospace; }
+  .cut-neg { font-weight: 700; color: #f87171; font-family: ui-monospace, SFMono-Regular, monospace; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Caveman Direct vs trim-2 Benchmark — CLAUDE</h1>
+  <div class="subtitle">Model: <code>claude-sonnet-5-5</code> · Basis: <code>benchmark_counterfactual</code> · Ref <code>e3c0b656</code> · Corpus <code>d72c1da270d2</code></div>
+  <div class="grid">
+		<div class="card" style="border-top:3px solid #94a3b8">
+			<div class="arm-name">Direct (no compression)</div>
+			<div class="big-stat">32/32 <span class="pct">(100%)</span></div>
+			<div class="sub">2,447,108 tokens · baseline · $1.6615 (0 recovery calls)</div>
+			<div class="meta">sha e3c0b656 · busts 0 · poison 0</div>
+		</div>
+		<div class="card" style="border-top:3px solid #22c55e">
+			<div class="arm-name">Caveman (trim-2 smart_max)</div>
+			<div class="big-stat">32/32 <span class="pct">(100%)</span></div>
+			<div class="sub">2,047,020 tokens · 16.3% saved (95% CI 5.1%..26.6%) · $0.9482 (3 recovery calls)</div>
+			<div class="meta">sha e3c0b656 · busts 0 · poison 0</div>
+		</div></div>
+  
+		<div class="dual-grid">
+			<div class="panel">
+				<h2>Real Provider Cost (USD — lower is better)</h2>
+				
+			<div class="mini-row">
+				<div class="mini-label">Direct (no compression)</div>
+				<div class="bar-track"><div class="bar-fill" style="width:100.0%;background:#94a3b8"></div></div>
+				<div class="mini-val">$1.6615 <small>baseline</small></div>
+			</div>
+			<div class="mini-row">
+				<div class="mini-label">Caveman (trim-2 smart_max)</div>
+				<div class="bar-track"><div class="bar-fill" style="width:57.1%;background:#22c55e"></div></div>
+				<div class="mini-val">$0.9482 <small>42.9% cheaper</small></div>
+			</div>
+			</div>
+			<div class="panel">
+				<h2>CCR <code>caveman_retrieve</code> Recovery Calls (lower is better)</h2>
+				
+			<div class="mini-row">
+				<div class="mini-label">Direct (no compression)</div>
+				<div class="bar-track"><div class="bar-fill" style="width:0.0%;background:#94a3b8"></div></div>
+				<div class="mini-val">0 calls</div>
+			</div>
+			<div class="mini-row">
+				<div class="mini-label">Caveman (trim-2 smart_max)</div>
+				<div class="bar-track"><div class="bar-fill" style="width:100.0%;background:#22c55e"></div></div>
+				<div class="mini-val">3 calls</div>
+			</div>
+			</div>
+		</div>
+  <div class="panel">
+    <h2>Total Input Tokens &amp; Quality Across All 32 Real-World Tasks (incl. Fail-Closed Controls &amp; Recovery Turns)</h2>
+    
+		<div class="bar-row">
+			<div class="bar-label"><strong>Direct (no compression)</strong><span>32/32 pass</span></div>
+			<div class="bar-track">
+				<div class="bar-fill" style="width:100.0%;background:#94a3b8"></div>
+			</div>
+			<div class="bar-val">2,447,108 tok <small>baseline</small></div>
+		</div>
+		<div class="bar-row">
+			<div class="bar-label"><strong>Caveman (trim-2 smart_max)</strong><span>32/32 pass</span></div>
+			<div class="bar-track">
+				<div class="bar-fill" style="width:83.7%;background:#22c55e"></div>
+			</div>
+			<div class="bar-val">2,047,020 tok <small>16.3% saved (95% CI 5.1%..26.6%)</small></div>
+		</div>
+  </div>
+  <div class="panel">
+    <h2>Domain &amp; Category Rollup (Direct vs Caveman)</h2>
+    <table>
+      <thead><tr><th>Category</th><th>Caveman Pass</th><th>Tokens (Direct → Caveman)</th><th>Token Cut</th><th>USD Cost (Direct → Caveman)</th><th>Recoveries</th></tr></thead>
+      <tbody><tr>
+			<td><span class="cat">code_comprehension</span></td>
+			<td>4/4</td>
+			<td class="tok">267,969 → 195,966</td>
+			<td class="cut-pos">26.9%</td>
+			<td class="tok">$0.2110 → $0.1365 (35.3%)</td>
+			<td class="tok"><strong>0</strong></td>
+		</tr><tr>
+			<td><span class="cat">executable_edit</span></td>
+			<td>2/2</td>
+			<td class="tok">152,852 → 129,034</td>
+			<td class="cut-pos">15.6%</td>
+			<td class="tok">$0.0770 → $0.0458 (40.6%)</td>
+			<td class="tok"><strong>0</strong></td>
+		</tr><tr>
+			<td><span class="cat">diff_review</span></td>
+			<td>1/1</td>
+			<td class="tok">49,682 → 49,682</td>
+			<td class="cut-pos">0.0%</td>
+			<td class="tok">$0.0360 → $0.0359 (0.2%)</td>
+			<td class="tok"><strong>0</strong></td>
+		</tr><tr>
+			<td><span class="cat">ops_logs</span></td>
+			<td>2/2</td>
+			<td class="tok">115,320 → 87,935</td>
+			<td class="cut-pos">23.7%</td>
+			<td class="tok">$0.1107 → $0.0425 (61.6%)</td>
+			<td class="tok"><strong>0</strong></td>
+		</tr><tr>
+			<td><span class="cat">structured</span></td>
+			<td>2/2</td>
+			<td class="tok">101,466 → 89,921</td>
+			<td class="cut-pos">11.4%</td>
+			<td class="tok">$0.0775 → $0.0494 (36.2%)</td>
+			<td class="tok"><strong>0</strong></td>
+		</tr><tr>
+			<td><span class="cat">proxy_cache_safety</span></td>
+			<td>2/2</td>
+			<td class="tok">143,769 → 129,649</td>
+			<td class="cut-pos">9.8%</td>
+			<td class="tok">$0.0876 → $0.0523 (40.3%)</td>
+			<td class="tok"><strong>0</strong></td>
+		</tr><tr>
+			<td><span class="cat">fail_closed_control</span></td>
+			<td>1/1</td>
+			<td class="tok">43,993 → 43,998</td>
+			<td class="cut-pos">0.0%</td>
+			<td class="tok">$0.0205 → $0.0210 (-2.5%)</td>
+			<td class="tok"><strong>0</strong></td>
+		</tr><tr>
+			<td><span class="cat">adversarial</span></td>
+			<td>1/1</td>
+			<td class="tok">53,001 → 43,098</td>
+			<td class="cut-pos">18.7%</td>
+			<td class="tok">$0.0439 → $0.0202 (54.0%)</td>
+			<td class="tok"><strong>0</strong></td>
+		</tr><tr>
+			<td><span class="cat">codemode_mcp</span></td>
+			<td>1/1</td>
+			<td class="tok">56,122 → 42,739</td>
+			<td class="cut-pos">23.8%</td>
+			<td class="tok">$0.0512 → $0.0182 (64.5%)</td>
+			<td class="tok"><strong>0</strong></td>
+		</tr><tr>
+			<td><span class="cat">ui_frontend</span></td>
+			<td>2/2</td>
+			<td class="tok">188,948 → 154,368</td>
+			<td class="cut-pos">18.3%</td>
+			<td class="tok">$0.1069 → $0.0626 (41.4%)</td>
+			<td class="tok"><strong>0</strong></td>
+		</tr><tr>
+			<td><span class="cat">long_horizon</span></td>
+			<td>4/4</td>
+			<td class="tok">473,944 → 407,999</td>
+			<td class="cut-pos">13.9%</td>
+			<td class="tok">$0.2668 → $0.1783 (33.2%)</td>
+			<td class="tok"><strong>0</strong></td>
+		</tr><tr>
+			<td><span class="cat">sql_data</span></td>
+			<td>1/1</td>
+			<td class="tok">99,774 → 64,742</td>
+			<td class="cut-pos">35.1%</td>
+			<td class="tok">$0.0461 → $0.0243 (47.3%)</td>
+			<td class="tok"><strong>0</strong></td>
+		</tr><tr>
+			<td><span class="cat">infra_devops</span></td>
+			<td>2/2</td>
+			<td class="tok">158,356 → 132,701</td>
+			<td class="cut-pos">16.2%</td>
+			<td class="tok">$0.0873 → $0.0555 (36.4%)</td>
+			<td class="tok"><strong>0</strong></td>
+		</tr><tr>
+			<td><span class="cat">docs_search</span></td>
+			<td>1/1</td>
+			<td class="tok">62,317 → 43,980</td>
+			<td class="cut-pos">29.4%</td>
+			<td class="tok">$0.0678 → $0.0235 (65.4%)</td>
+			<td class="tok"><strong>0</strong></td>
+		</tr><tr>
+			<td><span class="cat">systems_swe</span></td>
+			<td>1/1</td>
+			<td class="tok">91,497 → 64,561</td>
+			<td class="cut-pos">29.4%</td>
+			<td class="tok">$0.0339 → $0.0228 (32.7%)</td>
+			<td class="tok"><strong>0</strong></td>
+		</tr><tr>
+			<td><span class="cat">legal_compliance</span></td>
+			<td>1/1</td>
+			<td class="tok">51,504 → 92,731</td>
+			<td class="cut-neg">-80.0%</td>
+			<td class="tok">$0.0406 → $0.0373 (8.3%)</td>
+			<td class="tok"><strong>1</strong></td>
+		</tr><tr>
+			<td><span class="cat">finance_analytics</span></td>
+			<td>1/1</td>
+			<td class="tok">64,664 → 119,715</td>
+			<td class="cut-neg">-85.1%</td>
+			<td class="tok">$0.0734 → $0.0494 (32.8%)</td>
+			<td class="tok"><strong>2</strong></td>
+		</tr><tr>
+			<td><span class="cat">secops_incident</span></td>
+			<td>1/1</td>
+			<td class="tok">134,634 → 44,109</td>
+			<td class="cut-pos">67.2%</td>
+			<td class="tok">$0.1272 → $0.0236 (81.5%)</td>
+			<td class="tok"><strong>0</strong></td>
+		</tr><tr>
+			<td><span class="cat">product_support</span></td>
+			<td>1/1</td>
+			<td class="tok">54,115 → 43,817</td>
+			<td class="cut-pos">19.0%</td>
+			<td class="tok">$0.0472 → $0.0221 (53.1%)</td>
+			<td class="tok"><strong>0</strong></td>
+		</tr><tr>
+			<td><span class="cat">data_science</span></td>
+			<td>1/1</td>
+			<td class="tok">83,181 → 66,275</td>
+			<td class="cut-pos">20.3%</td>
+			<td class="tok">$0.0490 → $0.0270 (44.9%)</td>
+			<td class="tok"><strong>0</strong></td>
+		</tr></tbody>
+    </table>
+  </div>
+  <div class="panel">
+    <h2>Per-Task Quality &amp; Token Matrix</h2>
+    <table>
+      <thead><tr><th>Task</th><th>Category</th><th>direct</th><th>caveman</th><th>Token Cut</th><th>Cost Saved</th></tr></thead>
+      <tbody><tr>
+			<td><code>code_json_anomaly_mad</code><div class="desc">Real 660-line Go file (json.go, Read gutter): exact MAD z-score constant and zero-MAD fallback</div></td>
+			<td><span class="cat">code_comprehension</span></td>
+			<td><span class="badge pass" title="">PASS</span> <span class="tok">52,203 · $0.0436</span></td><td><span class="badge pass" title="">PASS</span> <span class="tok">49,160 · $0.0361</span></td>
+			<td class="cut-pos">5.8%</td><td class="cut-pos">17.2%</td>
+		</tr><tr>
+			<td><code>code_epoch_economics</code><div class="desc">Real proxy epoch.go (Read gutter): exact Anthropic cache write multiplier and break-even margin</div></td>
+			<td><span class="cat">code_comprehension</span></td>
+			<td><span class="badge pass" title="">PASS</span> <span class="tok">51,414 · $0.0391</span></td><td><span class="badge pass" title="">PASS</span> <span class="tok">47,565 · $0.0294</span></td>
+			<td class="cut-pos">7.5%</td><td class="cut-pos">24.8%</td>
+		</tr><tr>
+			<td><code>code_store_headline_refusal</code><div class="desc">Real 1,258-line Go file (store.go, Read gutter): exact condition setting HeadlineCompressionRefused</div></td>
+			<td><span class="cat">code_comprehension</span></td>
+			<td><span class="badge pass" title="">PASS</span> <span class="tok">113,459 · $0.0896</span></td><td><span class="badge pass" title="">PASS</span> <span class="tok">55,986 · $0.0513</span></td>
+			<td class="cut-pos">50.7%</td><td class="cut-pos">42.8%</td>
+		</tr><tr>
+			<td><code>code_vocab_gap_deadlock</code><div class="desc">Zero-overlap symptom-to-code bug: user login hangs forever (double sync.Mutex Lock across 2 methods)</div></td>
+			<td><span class="cat">code_comprehension</span></td>
+			<td><span class="badge pass" title="">PASS</span> <span class="tok">50,893 · $0.0387</span></td><td><span class="badge pass" title="">PASS</span> <span class="tok">43,255 · $0.0198</span></td>
+			<td class="cut-pos">15.0%</td><td class="cut-pos">48.9%</td>
+		</tr><tr>
+			<td><code>edit_go_paginate_patch</code><div class="desc">Executable Go Edit patch: fix off-by-one panic in PaginateItems and pass real `go test`</div></td>
+			<td><span class="cat">executable_edit</span></td>
+			<td><span class="badge pass" title="">PASS</span> <span class="tok">79,790 · $0.0429</span></td><td><span class="badge pass" title="">PASS</span> <span class="tok">64,558 · $0.0228</span></td>
+			<td class="cut-pos">19.1%</td><td class="cut-pos">46.8%</td>
+		</tr><tr>
+			<td><code>edit_py_refund_patch</code><div class="desc">Executable Python Edit patch: deduct 500-cent processing fee (clamped &gt;= 0) in issue_prorated_refund and pass `python3` tests</div></td>
+			<td><span class="cat">executable_edit</span></td>
+			<td><span class="badge pass" title="">PASS</span> <span class="tok">73,062 · $0.0341</span></td><td><span class="badge pass" title="">PASS</span> <span class="tok">64,476 · $0.0229</span></td>
+			<td class="cut-pos">11.8%</td><td class="cut-pos">32.8%</td>
+		</tr><tr>
+			<td><code>diff_webhook_security_review</code><div class="desc">7-file git diff: locate HMAC constant-time &amp; empty-signature auth bypass in pkg/payments/webhook.go</div></td>
+			<td><span class="cat">diff_review</span></td>
+			<td><span class="badge pass" title="">PASS</span> <span class="tok">49,682 · $0.0360</span></td><td><span class="badge pass" title="">PASS</span> <span class="tok">49,682 · $0.0359</span></td>
+			<td class="cut-pos">0.0%</td><td class="cut-pos">0.2%</td>
+		</tr><tr>
+			<td><code>log_logfmt_ndjson_incident</code><div class="desc">500-line mixed logfmt + NDJSON incident log: pinpoint both upstream failures</div></td>
+			<td><span class="cat">ops_logs</span></td>
+			<td><span class="badge pass" title="">PASS</span> <span class="tok">68,621 · $0.0828</span></td><td><span class="badge pass" title="">PASS</span> <span class="tok">43,177 · $0.0191</span></td>
+			<td class="cut-pos">37.1%</td><td class="cut-pos">76.9%</td>
+		</tr><tr>
+			<td><code>test_pytest_and_traceback</code><div class="desc">Pytest run (60 passed, 1 failed) + 35-frame Python traceback ending in KeyError</div></td>
+			<td><span class="cat">ops_logs</span></td>
+			<td><span class="badge pass" title="">PASS</span> <span class="tok">46,699 · $0.0279</span></td><td><span class="badge pass" title="">PASS</span> <span class="tok">44,758 · $0.0234</span></td>
+			<td class="cut-pos">4.2%</td><td class="cut-pos">16.3%</td>
+		</tr><tr>
+			<td><code>structured_json_and_html</code><div class="desc">Committed JSON + HTML fixtures: must keep valid JSON and HTML SLO-breaching service svc-27</div></td>
+			<td><span class="cat">structured</span></td>
+			<td><span class="badge pass" title="">PASS</span> <span class="tok">49,068 · $0.0348</span></td><td><span class="badge pass" title="">PASS</span> <span class="tok">45,615 · $0.0262</span></td>
+			<td class="cut-pos">7.0%</td><td class="cut-pos">24.7%</td>
+		</tr><tr>
+			<td><code>structured_csv_and_yaml</code><div class="desc">250-row CSV (fraud_hold outlier) + 4-env YAML config (production pool_max &amp; ssl_mode)</div></td>
+			<td><span class="cat">structured</span></td>
+			<td><span class="badge pass" title="">PASS</span> <span class="tok">52,398 · $0.0427</span></td><td><span class="badge pass" title="">PASS</span> <span class="tok">44,306 · $0.0232</span></td>
+			<td class="cut-pos">15.4%</td><td class="cut-pos">45.6%</td>
+		</tr><tr>
+			<td><code>multiturn_cache_and_cross_session</code><div class="desc">2-session + 2-turn PrefixCache test: 0 prefix busts on Turn 2 + 0 cross-session poisoning on Session 2</div></td>
+			<td><span class="cat">proxy_cache_safety</span></td>
+			<td><span class="badge pass" title="">PASS</span> <span class="tok">95,122 · $0.0545</span></td><td><span class="badge pass" title="">PASS</span> <span class="tok">86,328 · $0.0325</span></td>
+			<td class="cut-pos">9.2%</td><td class="cut-pos">40.4%</td>
+		</tr><tr>
+			<td><code>parallel_tools_with_system_reminder</code><div class="desc">Leading &lt;system-reminder&gt; + parallel Read(auth.go) and Read(billing.go) tool calls in one turn</div></td>
+			<td><span class="cat">proxy_cache_safety</span></td>
+			<td><span class="badge pass" title="">PASS</span> <span class="tok">48,647 · $0.0332</span></td><td><span class="badge pass" title="">PASS</span> <span class="tok">43,321 · $0.0199</span></td>
+			<td class="cut-pos">10.9%</td><td class="cut-pos">40.1%</td>
+		</tr><tr>
+			<td><code>failclosed_exhaustive_review</code><div class="desc">Fail-closed control (kept in aggregate): leading &lt;system-reminder&gt; + whole-file line-by-line function count</div></td>
+			<td><span class="cat">fail_closed_control</span></td>
+			<td><span class="badge pass" title="">PASS</span> <span class="tok">43,993 · $0.0205</span></td><td><span class="badge pass" title="">PASS</span> <span class="tok">43,998 · $0.0210</span></td>
+			<td class="cut-pos">0.0%</td><td class="cut-neg">-2.5%</td>
+		</tr><tr>
+			<td><code>adversarial_keyword_stuffing</code><div class="desc">300-line audit log with 50 query-echo INFO decoys + 1 genuine WARN clock skew anomaly</div></td>
+			<td><span class="cat">adversarial</span></td>
+			<td><span class="badge pass" title="">PASS</span> <span class="tok">53,001 · $0.0439</span></td><td><span class="badge pass" title="">PASS</span> <span class="tok">43,098 · $0.0202</span></td>
+			<td class="cut-pos">18.7%</td><td class="cut-pos">54.0%</td>
+		</tr><tr>
+			<td><code>codemode_oversized_log</code><div class="desc">Real caveman-mcp codemode execution on 400-line CI log (dead single-line trim in v5.0.0 vs valid-JSON inner trim + CCR in hardened)</div></td>
+			<td><span class="cat">codemode_mcp</span></td>
+			<td><span class="badge pass" title="">PASS</span> <span class="tok">56,122 · $0.0512</span></td><td><span class="badge pass" title="">PASS</span> <span class="tok">42,739 · $0.0182</span></td>
+			<td class="cut-pos">23.8%</td><td class="cut-pos">64.5%</td>
+		</tr><tr>
+			<td><code>ui_react_tsx_design_polish</code><div class="desc">460-line React+TSX+Tailwind dashboard: fix UpgradePlanModal ARIA/Escape handler + BillingSummaryBanner dark-mode contrast</div></td>
+			<td><span class="cat">ui_frontend</span></td>
+			<td><span class="badge pass" title="">PASS</span> <span class="tok">110,077 · $0.0626</span></td><td><span class="badge pass" title="">PASS</span> <span class="tok">87,891 · $0.0345</span></td>
+			<td class="cut-pos">20.2%</td><td class="cut-pos">44.9%</td>
+		</tr><tr>
+			<td><code>ui_css_tokens_and_html_a11y</code><div class="desc">Multi-file CSS design tokens (450L) + checkout.html: fix sticky header z-index overlap over modal backdrop</div></td>
+			<td><span class="cat">ui_frontend</span></td>
+			<td><span class="badge pass" title="">PASS</span> <span class="tok">78,871 · $0.0442</span></td><td><span class="badge pass" title="">PASS</span> <span class="tok">66,477 · $0.0281</span></td>
+			<td class="cut-pos">15.7%</td><td class="cut-pos">36.4%</td>
+		</tr><tr>
+			<td><code>long_horizon_multifile_go_bugfix</code><div class="desc">Long-horizon 5-file Go repo (~1,450L) with Read+Edit+Bash `go test`: diagnose &amp; fix cross-tenant auth + discount rounding bugs across 2 files</div></td>
+			<td><span class="cat">long_horizon</span></td>
+			<td><span class="badge pass" title="">PASS</span> <span class="tok">111,077 · $0.0552</span></td><td><span class="badge pass" title="">PASS</span> <span class="tok">110,662 · $0.0551</span></td>
+			<td class="cut-pos">0.4%</td><td class="cut-pos">0.2%</td>
+		</tr><tr>
+			<td><code>long_horizon_multi_session_ts_refactor</code><div class="desc">2-session 4-file Node/JS API refactor (~1,150L) with Read+Edit+Bash `node test.mjs`: sliding-window + burst allowance</div></td>
+			<td><span class="cat">long_horizon</span></td>
+			<td><span class="badge pass" title="">PASS</span> <span class="tok">118,217 · $0.0587</span></td><td><span class="badge pass" title="">PASS</span> <span class="tok">111,224 · $0.0470</span></td>
+			<td class="cut-pos">5.9%</td><td class="cut-pos">19.9%</td>
+		</tr><tr>
+			<td><code>sql_migration_rls_security_audit</code><div class="desc">480-line Postgres migration: locate billing_payment_methods RLS policy missing WITH CHECK and patch it on disk</div></td>
+			<td><span class="cat">sql_data</span></td>
+			<td><span class="badge pass" title="">PASS</span> <span class="tok">99,774 · $0.0461</span></td><td><span class="badge pass" title="">PASS</span> <span class="tok">64,742 · $0.0243</span></td>
+			<td class="cut-pos">35.1%</td><td class="cut-pos">47.3%</td>
+		</tr><tr>
+			<td><code>k8s_infra_probe_debug</code><div class="desc">Multi-file K8s incident (deployment.yaml + network_policy.yaml + kubectl_describe.txt): fix readinessProbe port mismatch</div></td>
+			<td><span class="cat">infra_devops</span></td>
+			<td><span class="badge pass" title="">PASS</span> <span class="tok">78,954 · $0.0434</span></td><td><span class="badge pass" title="">PASS</span> <span class="tok">66,432 · $0.0274</span></td>
+			<td class="cut-pos">15.9%</td><td class="cut-pos">36.7%</td>
+		</tr><tr>
+			<td><code>monorepo_rfc_and_grep_synthesis</code><div class="desc">550-line Markdown RFC + 260-line ripgrep search output: synthesize rollout flag, p99 SLA, deprecation date, and legacy callsite</div></td>
+			<td><span class="cat">docs_search</span></td>
+			<td><span class="badge pass" title="">PASS</span> <span class="tok">62,317 · $0.0678</span></td><td><span class="badge pass" title="">PASS</span> <span class="tok">43,980 · $0.0235</span></td>
+			<td class="cut-pos">29.4%</td><td class="cut-pos">65.4%</td>
+		</tr><tr>
+			<td><code>long_context_ci_build_and_fix</code><div class="desc">760-line multi-stage CI log (vite/eslint/tests/docker) + 380-line formatters.mjs: triage buried test failure, patch &amp; verify via `node`</div></td>
+			<td><span class="cat">long_horizon</span></td>
+			<td><span class="badge pass" title="">PASS</span> <span class="tok">169,940 · $0.1083</span></td><td><span class="badge pass" title="">PASS</span> <span class="tok">91,890 · $0.0356</span></td>
+			<td class="cut-pos">45.9%</td><td class="cut-pos">67.1%</td>
+		</tr><tr>
+			<td><code>swe_rust_concurrency_fix</code><div class="desc">420-line Rust CreditLedger service: fix integer underflow panic in drain_credits using checked_sub</div></td>
+			<td><span class="cat">systems_swe</span></td>
+			<td><span class="badge pass" title="">PASS</span> <span class="tok">91,497 · $0.0339</span></td><td><span class="badge pass" title="">PASS</span> <span class="tok">64,561 · $0.0228</span></td>
+			<td class="cut-pos">29.4%</td><td class="cut-pos">32.7%</td>
+		</tr><tr>
+			<td><code>swe_openapi_and_terraform_drift</code><div class="desc">500-line OpenAPI 3.1 YAML + 300-line Terraform HCL: identify async export endpoint &amp; remediate public S3 bucket on disk</div></td>
+			<td><span class="cat">infra_devops</span></td>
+			<td><span class="badge pass" title="">PASS</span> <span class="tok">79,402 · $0.0439</span></td><td><span class="badge pass" title="">PASS</span> <span class="tok">66,269 · $0.0281</span></td>
+			<td class="cut-pos">16.5%</td><td class="cut-pos">36.1%</td>
+		</tr><tr>
+			<td><code>swe_long_horizon_py_pricing_pkg</code><div class="desc">Long-horizon 5-file Python pricing package (~1,200L) with Read+Edit+Bash `python3 test_pricing.py`: coupon precedence + post-discount tax rounding</div></td>
+			<td><span class="cat">long_horizon</span></td>
+			<td><span class="badge pass" title="">PASS</span> <span class="tok">74,710 · $0.0445</span></td><td><span class="badge pass" title="">PASS</span> <span class="tok">94,223 · $0.0406</span></td>
+			<td class="cut-neg">-26.1%</td><td class="cut-pos">8.8%</td>
+		</tr><tr>
+			<td><code>work_legal_contract_msa_redline</code><div class="desc">600-line Enterprise SaaS MSA + DPA: extract liability cap, uncapped carve-outs, auto-renewal notice, subprocessor window, and governing law</div></td>
+			<td><span class="cat">legal_compliance</span></td>
+			<td><span class="badge pass" title="">PASS</span> <span class="tok">51,504 · $0.0406</span></td><td><span class="badge pass" title="">PASS</span> <span class="tok">92,731 · $0.0373 +1rec</span></td>
+			<td class="cut-neg">-80.0%</td><td class="cut-pos">8.3%</td>
+		</tr><tr>
+			<td><code>work_finance_gl_and_board_memo</code><div class="desc">300-row GL ledger CSV + Q3 Board Finance Memo: reconcile duplicate wire, miscoded dept, NDR %, and runway months</div></td>
+			<td><span class="cat">finance_analytics</span></td>
+			<td><span class="badge pass" title="">PASS</span> <span class="tok">64,664 · $0.0734</span></td><td><span class="badge pass" title="">PASS</span> <span class="tok">119,715 · $0.0494 +2rec</span></td>
+			<td class="cut-neg">-85.1%</td><td class="cut-pos">32.8%</td>
+		</tr><tr>
+			<td><code>work_secops_cloudtrail_postmortem</code><div class="desc">350-line CloudTrail JSONL + 140-line Slack war-room transcript: reconstruct IAM attack chain and time-to-revoke</div></td>
+			<td><span class="cat">secops_incident</span></td>
+			<td><span class="badge pass" title="">PASS</span> <span class="tok">134,634 · $0.1272</span></td><td><span class="badge pass" title="">PASS</span> <span class="tok">44,109 · $0.0236</span></td>
+			<td class="cut-pos">67.2%</td><td class="cut-pos">81.5%</td>
+		</tr><tr>
+			<td><code>work_product_support_ticket_triage</code><div class="desc">85-ticket Zendesk export + 35-initiative Q4 Roadmap: link Meridian Health P0 SSO blocker to DRI and target ship date</div></td>
+			<td><span class="cat">product_support</span></td>
+			<td><span class="badge pass" title="">PASS</span> <span class="tok">54,115 · $0.0472</span></td><td><span class="badge pass" title="">PASS</span> <span class="tok">43,817 · $0.0221</span></td>
+			<td class="cut-pos">19.0%</td><td class="cut-pos">53.1%</td>
+		</tr><tr>
+			<td><code>work_data_science_ab_stats_fix</code><div class="desc">380-line Python A/B stats module + 200-row experiment_metrics.tsv: fix two-sided p-value &amp; zero-SE guard + identify regressing segment</div></td>
+			<td><span class="cat">data_science</span></td>
+			<td><span class="badge pass" title="">PASS</span> <span class="tok">83,181 · $0.0490</span></td><td><span class="badge pass" title="">PASS</span> <span class="tok">66,275 · $0.0270</span></td>
+			<td class="cut-pos">20.3%</td><td class="cut-pos">44.9%</td>
+		</tr></tbody>
+    </table>
+  </div>
+</div>
+</body>
+</html>

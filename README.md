@@ -32,7 +32,7 @@ Every coding agent in one window. Free on the subscriptions and keys you already
 
 <table>
 <tr>
-<td align="center" width="25%"><h3>33.2% fewer</h3>input tokens, whole sessions<br><sub><a href="#read-less-332-fewer-input-tokens">6 synthetic large-tool-output tasks, 18 pairs</a>, Aug 2026 engine, 18 of 18 answers right</sub></td>
+<td align="center" width="25%"><h3>42.9% cheaper</h3>whole Claude Code sessions<br><sub><a href="#read-less-429-cheaper-sessions">32 coding &amp; ops tasks</a>, Sonnet 5.5, 32 of 32 passed, 0 cache busts</sub></td>
 <td align="center" width="25%"><h3>0.46×</h3>the cost of Opus at xhigh, with Auto<br><sub><a href="#auto-046x-the-cost-of-opus-at-xhigh-interim">85 coding tasks</a>, interim, score gap ±7 points, unresolved</sub></td>
 <td align="center" width="25%"><h3>397 → 76</h3>tokens for one test run<br><sub><a href="#blocks-code-mode-script-written-once">Blocks</a> vs <code>| tail -20</code></sub></td>
 <td align="center" width="25%"><h3>1.4 to 2.4× cheaper</h3>with caveman-style output<br><sub><a href="https://arxiv.org/abs/2606.24083">Adobe Research</a>, eight models</sub></td>
@@ -42,7 +42,7 @@ Every coding agent in one window. Free on the subscriptions and keys you already
 Cited by **[Adobe Research](https://arxiv.org/abs/2606.24083)** · A/B tested by **[JetBrains](https://blog.jetbrains.com/ai/2026/07/speak-to-ai-agents-like-cavemen-tosave-tokens/)** · Remade for Elasticsearch on **[Elasticsearch Labs](https://www.elastic.co/search-labs/blog/elastic-caveman-ai-token-reduction)**<br>
 **#1** on [Hacker News](https://news.ycombinator.com/item?id=47647455) · **#1** on GitHub Trending · *"No way this actually works."* [ThePrimeagen](https://www.youtube.com/watch?v=L29q2LRiMRc)
 
-**[Install](#install) · [New in 5.0](#new-in-50-read-less-reads-your-question) · [Six rocks](#six-rocks-one-install) · [Proof](#proof) · [Say less](#say-less-the-caveman-voice) · [Read less](#read-less-332-fewer-input-tokens) · [Auto](#auto-046x-the-cost-of-opus-at-xhigh-interim) · [Blocks](#blocks-code-mode-script-written-once) · [Commands](#commands) · [Caveman Cloud](#caveman-cloud)**
+**[Install](#install) · [New in 5.0](#new-in-50-read-less-reads-your-question) · [Six rocks](#six-rocks-one-install) · [Proof](#proof) · [Say less](#say-less-the-caveman-voice) · [Read less](#read-less-429-cheaper-sessions) · [Auto](#auto-046x-the-cost-of-opus-at-xhigh-interim) · [Blocks](#blocks-code-mode-script-written-once) · [Commands](#commands) · [Caveman Cloud](#caveman-cloud)**
 
 </div>
 
@@ -98,7 +98,7 @@ Caveman is six parts. All on after install. Each has its own switch. New in 5.0:
 | Rock | What it does | Measured |
 |---|---|---|
 | **[Say less](#say-less-the-caveman-voice)** | Agent answers short. Code stays exact | 3% shorter than "Answer concisely." (ultracave 35%), n=10 |
-| **[Read less](#read-less-332-fewer-input-tokens)** | Logs, JSON, CSV, test output shrink before the model reads them. New in 5.0: a small model keeps only the lines your ask needs, and old tool output folds when the cache math pays | **33.2%** fewer input tokens per session (6 synthetic large-tool-output tasks, 18 pairs, Aug 2026 engine) |
+| **[Read less](#read-less-429-cheaper-sessions)** | Logs, code, diffs, JSON, CSV, docs, and test output shrink before the model reads them. `trim-2` keeps only the lines your ask needs, annotates what was folded, and folds old tool output when cache math pays | **42.9%** cheaper sessions, **16.3%** fewer input tokens, **57.2%** fewer cache writes (32 tasks, Sonnet 5.5, 32 of 32 passed) |
 | **[Auto](#auto-046x-the-cost-of-opus-at-xhigh-interim)** · new | Picks the model and the effort for each ask | 0.46× the cost of Opus at xhigh in an interim run (85 tasks); quality gap unresolved |
 | **[Blocks](#blocks-code-mode-script-written-once)** · new | Code mode: agent keeps the scripts it writes and runs them again | **397 → 76** tokens for one test run |
 | **[Waste fixes](#smaller-rocks)** | Finds where your tokens go and fixes it. New: keeps the prompt cache warm while you pause | Not measured yet |
@@ -198,21 +198,23 @@ Install broke? Open your agent in this repo and say *"Read INSTALL.md, install c
 
 </details>
 
-## Read less: 33.2% fewer input tokens
+<a id="read-less-332-fewer-input-tokens"></a>
+## Read less: 42.9% cheaper sessions
 
-**The voice shrinks what the agent says. This shrinks what it reads. Same answers: 18 of 18 right.** 6 synthetic large-tool-output tasks, 18 pairs, Aug 2026 engine.
+**The voice shrinks what the agent says. This shrinks what it reads. Same answers: 32 of 32 passed.** Wrapped Claude Code (`claude-sonnet-5-5`, `benchmark_counterfactual`, direct vs Caveman `trim-2`, 0 cache busts).
 
-| File type | The file, through caveman | File saved | Whole Claude Code session, 3 runs | Session saved |
-|---|---:|---:|---:|---:|
-| CSV | 28,041 → **314** | **98.9%** | 165,823 → 74,484 | **55.1%** |
-| Logs | 22,810 → **348** | **98.5%** | 148,807 → 74,068 | **50.2%** |
-| YAML | 20,447 → **178** | **99.1%** | 132,124 → 71,027 | **46.2%** |
-| Test output | 18,806 → **203** | **98.9%** | 150,377 → 108,514 | **27.8%** |
-| JSON | 18,837 → **281** | **98.5%** | 147,975 → 108,939 | **26.4%** |
-| HTML | 21,670 → 21,670 | none yet | 140,687 → 154,641 | 9.9% worse |
-| **All six** | 130,611 → 22,994 | 82.4% | **885,793 → 591,673** | **33.2%** |
+| Workload (tasks) | Passed | Session input tokens (Direct → Caveman) | Session cost (Direct → Caveman) | Cost saved | Recoveries |
+|---|---:|---:|---:|---:|---:|
+| Code reading & edits: Go, Python, Rust, SQL (9) | 9/9 | 661,774 → 503,985 | $0.4041 → $0.2654 | **34.3%** | 0 |
+| UI, infra, docs & multi-file loops (9) | 9/9 | 883,565 → 739,048 | $0.5287 → $0.3199 | **39.5%** | 0 |
+| Logs, tests, JSON, CSV, YAML & CodeMode (8) | 8/8 | 469,678 → 393,342 | $0.3708 → $0.1826 | **50.7%** | 0 |
+| Ops, legal, finance, support & data science (5) | 5/5 | 388,098 → 366,647 | $0.3374 → $0.1593 | **52.8%** | 3 |
+| Fail-closed control: full-file review (1) | 1/1 | 43,993 → 43,998 | $0.0205 → $0.0210 | -2.5% | 0 |
+| **All 32 tasks** | **32/32** | **2,447,108 → 2,047,020 (-16.3%)** | **$1.6615 → $0.9482** | **42.9%** | **3** |
 
-*The file* is each test file through the October 2026 compressor alone. *The session* is the whole agent run, which also carries the system prompt and tools, so it moves less. Honest part: the session run is from August 2026 on an older engine, HTML had no path for this dashboard in either run so it lost (a data-page path landed in November, not measured here yet), and each test file hides one record in 61 to 72 KB of noise. Yours will vary. Headroom on the same suite: 15 of 18 right, 6.7% fewer tokens (interval crosses zero; harness not public). [Method](./docs/WRAP-BENCHMARK.md#per-file-compression)
+Why cost drops 42.9% when total input tokens drop 16.3% (95% bootstrap CI 5.1% to 26.6%): the system prompt and tools stay warm in Anthropic's prompt cache on both sides (0.1× read price), while fresh tool outputs pay 1.25× cache-write pricing. Shrinking tool outputs **85.7%** on the wire (`307,140 → 43,972` `o200k_base` tokens on the offline proxy gate, `inferred`) cuts provider cache-write tokens **57.2%** (`497,432 → 212,966`).
+
+Honest part: controlled benchmark (`n=1` per task on Sonnet 5.5), not production billing. The fail-closed full-file review control (`-2.5%` cost) and all 3 `caveman_retrieve` recovery calls (0 across all 27 coding tasks; 1 legal, 2 finance, which add input tokens on those two tasks while still lowering cost) stay in the total. Noisy logs, boilerplate, and big docs save more than short dense hand-written code. Yours will vary. [Full 32-task report](./benchmarks/trim2-bench/results/claude-REPORT.md) · [Offline wire gate](./benchmarks/trim2-bench/results/offline-REPORT.md) · [Reproduce](./benchmarks/trim2-bench/README.md)
 
 ### New in 5.0: Read less reads your question
 
@@ -220,7 +222,7 @@ Old rocks read format: they fold what repeats. 5.0 adds rocks that read your ask
 
 | New in 5.0 | What it does |
 |---|---|
-| **[trim-2](./docs/technical/trim-2.md)** | A 3.6 MB model inside caveman reads your ask and keeps only the lines of each tool result that answer it. Same bytes, same order, one marker where lines go. Code and diffs get the careful cut so edits still land; logs and search get the hard cut. Say "continue" and it keeps everything |
+| **[trim-2](./docs/technical/trim-2.md)** | A 3.6 MB local model inside caveman reads your ask and keeps only the lines of each tool result that answer it. Same bytes, same order, and verified summaries on folded runs (`0 errors/warnings`, folded symbol ranges, headings) so the agent answers directly instead of re-reading. Code, UI, SQL, HCL, and diffs keep edit targets intact and pass through verbatim when trimming isn't clearly smaller. Say "continue" or ask for a full-file review and it keeps everything |
 | **Old output folds** | Agents resend every old tool result on every turn. Old ones shrink to their header, errors, and best lines, only when the cache math says rewriting costs less than resending |
 | **Repeats fold** | Lines the agent already has, word for word, from an earlier tool result become one reference line |
 | **Tool list shrinks** | Tool descriptions shortened, one stable order, MCP tools loaded only when needed |
@@ -228,7 +230,7 @@ Old rocks read format: they fold what repeats. 5.0 adds rocks that read your ask
 
 Old rocks now work on Bedrock too; trim-2 not there or on Vertex yet. OpenAI's Responses API over WebSocket gets old rocks and trim-2. Caveman runs the old rocks next to trim-2 and sends the smaller cut. Every cut is stored on your disk first. Turn one off in `~/.caveman/caveman.yaml`: `trim_level: off`, `epoch_compact: off`, or `savings_profile: standard` for the tool-list and provider tricks. [Every layer and its switch](./docs/technical/proxy-and-providers.md#compress-mode-in-50)
 
-<sub>Not measured yet: no session run on 5.0, and on our one test log the old log rock still wins, 169 tokens to 296 (local o200k count, `inferred`). [How trim-2 works](./docs/technical/trim-2.md) · [Launch post](./docs/blog/caveman-5.md)</sub>
+<sub>[How trim-2 works](./docs/technical/trim-2.md) · [32-task benchmark](./benchmarks/trim2-bench/results/claude-REPORT.md) · [Launch post](./docs/blog/caveman-5.md)</sub>
 
 Every original stays on your disk. The agent can pull it back any time.
 
