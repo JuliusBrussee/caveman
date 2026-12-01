@@ -520,3 +520,89 @@ func TestChatGPTResponsesWebSocketRelayAndOriginGuard(t *testing.T) {
 		})
 	}
 }
+
+func TestResponsesWebSocketSubscriptionCompressionGate(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, rw := upgradeWebSocket(t, w, r)
+		if conn == nil {
+			return
+		}
+		defer conn.Close()
+		// Echo the wire bytes so the client can inspect the frame the proxy sent.
+		_, _ = io.Copy(conn, rw)
+	}))
+	defer upstream.Close()
+
+	for _, tc := range []struct {
+		name, path, mode string
+		recovery, cache  bool
+		toolRecovery     bool
+		wantCompressed   bool
+	}{
+		{name: "off", path: "/chatgpt/responses", mode: "off", recovery: true, cache: true},
+		{name: "no recovery", path: "/chatgpt/responses", mode: "live_zone", cache: true},
+		{name: "no prefix cache", path: "/chatgpt/responses", mode: "live_zone", recovery: true},
+		{name: "wrap recovery", path: "/chatgpt/responses", mode: "live_zone", recovery: true, cache: true, wantCompressed: true},
+		{name: "frame recovery tool", path: "/chatgpt/responses", mode: "live_zone", toolRecovery: true, cache: true, wantCompressed: true},
+		{name: "PAYG", path: "/v1/responses", mode: "off", wantCompressed: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := Config{
+				Adapters: []providers.Adapter{openai.New(upstream.URL)},
+				Auth: stubAuth{rc: RequestContext{
+					Label: "local", RuntimeMode: "compress",
+					Optimizers: map[string]bool{providers.CanonicalToolOrderOptimizerID: true},
+				}},
+				Creds:                stubCreds{key: "sk-byok"},
+				ChatGPTUpstream:      upstream.URL,
+				HTTPClient:           upstream.Client(),
+				Compressor:           &liveZoneCompressor{},
+				SubscriptionCompress: tc.mode,
+				RecoveryViaMCP:       tc.recovery,
+			}
+			if tc.cache {
+				cfg.PrefixCache = newTestPrefixCache()
+			}
+			srv := New(cfg)
+			defer srv.Close()
+			frontend := httptest.NewServer(srv.Handler())
+			defer frontend.Close()
+
+			req := websocketRequest(t, frontend.URL+tc.path)
+			req.Header.Set("Authorization", "Bearer test-token")
+			conn, reader, resp := dialWebSocket(t, req)
+			defer conn.Close()
+			if resp.StatusCode != http.StatusSwitchingProtocols {
+				t.Fatalf("status = %d, want 101", resp.StatusCode)
+			}
+			tools := `{"type":"function","name":"z_tool"},{"type":"function","name":"a_tool"}`
+			if tc.toolRecovery {
+				tools += `,{"type":"function","name":"mcp__caveman__caveman_retrieve","parameters":{"type":"object"}}`
+			}
+			payload := `{"type":"response.create","model":"gpt-5.4","tools":[` + tools + `],"input":[` +
+				`{"type":"function_call","call_id":"call_1","name":"z_tool","arguments":"{}"},` +
+				`{"type":"function_call_output","call_id":"call_1","output":"` + strings.Repeat("worker log line ", 80) + `"}]}`
+			frame := encodeMaskedWSTextFrame([]byte(payload))
+			if _, err := conn.Write(frame); err != nil {
+				t.Fatal(err)
+			}
+			header, err := reader.Peek(14) // Maximum RFC 6455 frame header length.
+			if err != nil {
+				t.Fatal(err)
+			}
+			frameLen, _, _, _, _, _, _, _, _ := parseWSFrameHeader(header)
+			got := make([]byte, frameLen)
+			if _, err := io.ReadFull(reader, got); err != nil {
+				t.Fatal(err)
+			}
+			gotPayload := decodeMaskedWSTextFrame(t, got)
+			if tc.wantCompressed {
+				if len(gotPayload) >= len(payload) || !strings.Contains(gotPayload, "<<ccr:") {
+					t.Fatal("eligible frame did not receive a CCR replacement")
+				}
+			} else if !bytes.Equal(got, frame) {
+				t.Errorf("frame changed: sent %d bytes, received %d bytes, CCR replacement = %t", len(frame), len(got), strings.Contains(gotPayload, "<<ccr:"))
+			}
+		})
+	}
+}
