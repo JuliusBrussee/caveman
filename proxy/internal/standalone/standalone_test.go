@@ -730,6 +730,21 @@ func TestProviderUpstreamsPublishesChatGPTSubscriptionProof(t *testing.T) {
 	}
 }
 
+func TestProviderUpstreamsPublishesConfiguredOpenAICompatibleUpstream(t *testing.T) {
+	if _, ok := ProviderUpstreams(config.Config{})["openai_compatible"]; ok {
+		t.Fatal("unconfigured openai_compatible upstream must stay unpublished")
+	}
+
+	cfg := config.Config{
+		Providers: map[string]config.ProviderConfig{
+			"openai_compatible": {BaseURL: "https://legacy.example.test/v1"},
+		},
+	}
+	if got := ProviderUpstreams(cfg)["openai_compatible"]; got != "https://legacy.example.test/v1" {
+		t.Fatalf("openai_compatible upstream = %q, want the configured base", got)
+	}
+}
+
 func TestBuildAdapters_RegistersNamedCompatBeforeLegacy(t *testing.T) {
 	cfg := config.Config{
 		Compat: map[string]config.CompatConfig{
