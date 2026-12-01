@@ -286,7 +286,23 @@ Or, from a Caveman checkout, run the standalone initializer:
 node src/tools/caveman-init.js --only copilot
 ```
 
-The initializer writes 14 native prompt files under `.github/prompts/`. In Copilot Chat, use `/caveman`, `/ultracave`, or `/megacave` for voice modes; use `/caveman-agent`, `/caveman-run`, `/caveman-setup`, `/caveman-stats`, `/caveman-learn`, `/caveman-status`, `/caveman-convert`, `/caveman-compress`, `/caveman-explore`, `/caveman-cloud`, or `/caveman-login` to invoke the corresponding Caveman CLI workflow. The agent and run prompts ask for a missing agent or command instead of guessing. Conversion starts with `--dry-run`, and the prompts preserve CLI confirmation and safety behavior. These Copilot Chat prompts are distinct from the native agents installed for Copilot CLI. Copilot Chat's own requests are not routed through Caveman or counted by its proxy. The initializer also adds `.github/copilot-instructions.md` and rule files for Cursor, Windsurf, Cline, and `AGENTS.md`.
+The initializer writes 14 native prompt files under `.github/prompts/`. In Copilot Chat, use `/caveman`, `/ultracave`, or `/megacave` for voice modes. The 11 CLI prompts invoke these commands:
+
+| Copilot Chat prompt | Caveman command |
+|---|---|
+| `/caveman-cli-agent` | `caveman <agent>` |
+| `/caveman-cli-status` | `caveman status` |
+| `/caveman-cli-on` | `caveman on browse` |
+| `/caveman-cli-off` | `caveman off browse` |
+| `/caveman-cli-login` | `caveman login` |
+| `/caveman-cli-learn` | `caveman learn` |
+| `/caveman-cli-trial` | `caveman trial -- <command>` |
+| `/caveman-cli-shrink` | `caveman shrink -- <command>` |
+| `/caveman-cli-convert` | `caveman convert --dry-run` |
+| `/caveman-cli-stats` | `caveman stats` |
+| `/caveman-cli-doctor` | `caveman doctor` |
+
+The agent, trial, and shrink prompts ask for a missing required value instead of guessing. Conversion defaults to `--dry-run`; prompts preserve CLI confirmation and safety behavior. These Copilot Chat prompts are distinct from the native agents installed for Copilot CLI. Copilot Chat's own requests are not routed through Caveman or counted by its proxy. The initializer also adds `.github/copilot-instructions.md` and rule files for Cursor, Windsurf, Cline, and `AGENTS.md`.
 
 ### GitHub Copilot CLI
 

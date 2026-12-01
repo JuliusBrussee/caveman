@@ -11,17 +11,17 @@ const { execFileSync, spawnSync } = require('child_process');
 const ROOT = path.resolve(__dirname, '..');
 const INIT = path.join(ROOT, 'src', 'tools', 'caveman-init.js');
 const COPILOT_CLI_PROMPTS = {
-  'caveman-agent': ['caveman <agent>', /if.*agent.*missing.*ask/i],
-  'caveman-run': ['caveman run -- <command>', /if.*command.*missing.*ask/i],
-  'caveman-setup': ['caveman setup'],
-  'caveman-stats': ['caveman stats'],
-  'caveman-learn': ['caveman learn'],
-  'caveman-status': ['caveman status'],
-  'caveman-convert': ['caveman tools convert --dry-run', /--dry-run/],
-  'caveman-compress': ['caveman tools compress'],
-  'caveman-explore': ['caveman explore'],
-  'caveman-cloud': ['caveman cloud'],
-  'caveman-login': ['caveman login'],
+  'caveman-cli-agent': ['caveman <agent>', /if.*agent.*missing.*ask/i],
+  'caveman-cli-status': ['caveman status'],
+  'caveman-cli-on': ['caveman on browse'],
+  'caveman-cli-off': ['caveman off browse'],
+  'caveman-cli-login': ['caveman login'],
+  'caveman-cli-learn': ['caveman learn'],
+  'caveman-cli-trial': ['caveman trial -- <command>', /if.*command.*missing.*ask/i],
+  'caveman-cli-shrink': ['caveman shrink -- <command>', /if.*command.*missing.*ask/i],
+  'caveman-cli-convert': ['caveman convert --dry-run', /--dry-run/],
+  'caveman-cli-stats': ['caveman stats'],
+  'caveman-cli-doctor': ['caveman doctor'],
 };
 
 let passed = 0;
@@ -200,6 +200,16 @@ test('--only copilot creates native prompt files and skips/reruns/forces/dry-run
 test('--only copilot creates CLI prompts with explicit command and safety guidance', (tmp) => {
   runInit(tmp, '--only', 'copilot');
   const prompts = path.join(tmp, '.github/prompts');
+  const promptFiles = fs.readdirSync(prompts).filter((file) => file.endsWith('.prompt.md'));
+  assert.equal(promptFiles.length, 14, 'Copilot Chat must receive exactly 14 prompt files');
+  assert.deepStrictEqual(
+    promptFiles
+      .filter((file) => file.startsWith('caveman-cli-'))
+      .map((file) => file.slice(0, -'.prompt.md'.length))
+      .sort(),
+    Object.keys(COPILOT_CLI_PROMPTS).sort(),
+    'the CLI prompt names must match the approved set exactly',
+  );
   for (const [name, [command, ...rules]] of Object.entries(COPILOT_CLI_PROMPTS)) {
     const file = path.join(prompts, `${name}.prompt.md`);
     assert.ok(fs.existsSync(file), `${name}.prompt.md must exist`);
