@@ -452,7 +452,14 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 			// thread:create (so server-side retrieve turns break client continuation).
 			// MCP recovery still compresses both create and continue via markers.
 			anthropicThread, _ := anthropicThreadType(body)
-			serverRetrieve := authMode == AuthModePAYG && !s.recoveryViaMCP && !hasRetrieveTool(body) && serverRetrieveSupported(meta.Provider, meta.Endpoint) && !(meta.Provider == "anthropic" && anthropicThread)
+			serverRetrieve := authMode == AuthModePAYG && !s.recoveryViaMCP && serverRetrieveSupported(meta.Provider, meta.Endpoint) && !(meta.Provider == "anthropic" && anthropicThread)
+			if serverRetrieve {
+				if providerUsesResponsesTools(meta.Provider, meta.Endpoint) {
+					serverRetrieve = responsesAllowServerRetrieve(body)
+				} else {
+					serverRetrieve = !hasRetrieveTool(body)
+				}
+			}
 			if serverRetrieve {
 				if _, canRetrieve := s.compressor.(Retriever); !canRetrieve {
 					serverRetrieve = false
@@ -781,6 +788,9 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 	}
 	s.applyUpstreamAuthFallback(adapter.Name(), credential, upstreamHeaders)
 	switch {
+	case retrieveInjected && providerUsesResponsesTools(meta.Provider, meta.Endpoint):
+		// The local retrieve loop needs to inspect every Responses output.
+		upstreamHeaders.Set("accept-encoding", "identity")
 	case meta.Model != agentModel:
 		// An identity answer, so the agent's copy can name the model it asked for.
 		upstreamHeaders.Del("accept-encoding")
