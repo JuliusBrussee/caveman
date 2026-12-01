@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
@@ -75,8 +76,28 @@ function closeServer(server) {
   });
 }
 
-test("Copilot BYOK launcher streams through real compress proxy and records local usage", async (t) => {
-  if (!process.env.CAVEMAN_TEST_PROXY_BIN && !goToolchainAvailable) return t.skip("go toolchain not found");
+// A large tools array is what a real Copilot request carries, and it is the part
+// the tool-catalog shrink can actually elide. A plain repeated message is not a
+// guaranteed transform target, so the fixture uses the shape Copilot sends.
+function copilotToolsPayload() {
+  return {
+    messages: [{ role: "user", content: "Reply with the single word OK." }],
+    tools: Array.from({ length: 40 }, (_, index) => ({
+      type: "function",
+      function: {
+        name: `tool_${index}`,
+        description: `Tool number ${index}. ${"Reads a file and returns its contents. ".repeat(30)}`,
+        parameters: {
+          type: "object",
+          properties: { path: { type: "string", description: "Path to read. ".repeat(20) } },
+          required: ["path"],
+        },
+      },
+    })),
+  };
+}
+
+async function runCopilotSession() {
 
   const requests = [];
   let upstreamFinished = false;
@@ -115,6 +136,7 @@ test("Copilot BYOK launcher streams through real compress proxy and records loca
   const copilotScript = join(binDir, "copilot-e2e.cjs");
   const mcpScript = join(binDir, "caveman-mcp-e2e.cjs");
   const firstChunkMarker = join(caveHome, "first-chunk");
+  const sentPath = join(caveHome, "sent-body.json");
   const registration = { source: "user", command: "caveman-mcp", args: [] };
   let proxy = null;
   try {
@@ -166,15 +188,17 @@ for (const line of (process.env.COPILOT_PROVIDER_HEADERS ?? "").split(/\\n/)) {
   const colon = line.indexOf(":");
   if (colon > 0) headers[line.slice(0, colon).trim()] = line.slice(colon + 1).trim();
 }
+const sentBody = JSON.stringify({
+  ...JSON.parse(process.env.COPILOT_E2E_PAYLOAD),
+  model: process.env.COPILOT_MODEL,
+  stream: true,
+  stream_options: { include_usage: true },
+});
+fs.writeFileSync(process.env.COPILOT_E2E_SENT, sentBody);
 const response = await fetch(process.env.COPILOT_PROVIDER_BASE_URL + "/chat/completions", {
   method: "POST",
   headers,
-  body: JSON.stringify({
-    model: process.env.COPILOT_MODEL,
-    stream: true,
-    stream_options: { include_usage: true },
-    messages: [{ role: "user", content: "Repeated context sentence for compression. ".repeat(500) }],
-  }),
+  body: sentBody,
 });
 const reader = response.body.getReader();
 const chunks = [];
@@ -228,6 +252,8 @@ process.stdout.write(JSON.stringify({
       USERPROFILE: home,
       COPILOT_PROVIDER_API_KEY: "provider-secret",
       COPILOT_GET_JSON: JSON.stringify({ caveman: registration }),
+      COPILOT_E2E_PAYLOAD: JSON.stringify(copilotToolsPayload()),
+      COPILOT_E2E_SENT: sentPath,
       PATH: [binDir, dirname(process.execPath), process.env.PATH ?? ""].join(delimiter),
     };
     const runPromise = runCli(cli, ["run", "--copilot", "--proxy", "--model", "gpt-4.1"], {
@@ -255,9 +281,15 @@ process.stdout.write(JSON.stringify({
     const proxiedBody = JSON.parse(requests[0].rawBody);
     assert.equal(proxiedBody.model, "gpt-4.1");
 
+    const sentBytes = readFileSync(sentPath);
+    const proxiedBytes = Buffer.from(requests[0].rawBody);
+
     const db = new DatabaseSync(join(caveHome, "caveman.db"), { readOnly: true });
+    let request;
     try {
-      const query = db.prepare("SELECT provider, model, status_code FROM requests ORDER BY id");
+      const query = db.prepare(
+        "SELECT provider, model, status_code, compression_eligible, recovery_handle, raw_request_sha256, transformed_request_sha256, request_tokens_before, request_tokens_after FROM requests ORDER BY id",
+      );
       const deadline = Date.now() + 2_000;
       let rows = query.all();
       while (rows.length === 0 && Date.now() < deadline) {
@@ -265,15 +297,171 @@ process.stdout.write(JSON.stringify({
         rows = query.all();
       }
       assert.equal(rows.length, 1);
-      assert.equal(rows[0].provider, "openai_compatible");
-      assert.equal(rows[0].model, "gpt-4.1");
-      assert.equal(Number(rows[0].status_code), 200);
+      request = rows[0];
+      assert.equal(request.provider, "openai_compatible");
+      assert.equal(request.model, "gpt-4.1");
+      assert.equal(Number(request.status_code), 200);
+    } finally {
+      db.close();
+    }
+
+    let recovery = null;
+    if (request.recovery_handle) {
+      const ccr = new DatabaseSync(join(caveHome, "ccr.db"), { readOnly: true });
+      try {
+        recovery = ccr.prepare("SELECT handle, original FROM recoveries WHERE handle = ?").get(request.recovery_handle) ?? null;
+      } finally {
+        ccr.close();
+      }
+    }
+
+    return { sentBytes, proxiedBytes, request, recovery, child };
+  } finally {
+    await stopChild(proxy);
+    await closeServer(upstream);
+    for (const dir of [home, caveHome, binDir]) rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function skipWithoutProxy(t) {
+  if (!process.env.CAVEMAN_TEST_PROXY_BIN && !goToolchainAvailable) {
+    t.skip("go toolchain not found");
+    return true;
+  }
+  return false;
+}
+
+test("Copilot BYOK launcher transforms the request and stores a recoverable original", async (t) => {
+  if (skipWithoutProxy(t)) return;
+  const observed = await runCopilotSession();
+
+  assert.equal(observed.child.status, 200);
+  assert.match(observed.child.contentType, /text\/event-stream/i);
+  assert.match(observed.child.body, /streamed/);
+  assert.match(observed.child.body, /\[DONE\]/);
+
+  assert.ok(
+    observed.proxiedBytes.length < observed.sentBytes.length,
+    `the proxy must forward fewer bytes than Copilot sent (${observed.sentBytes.length} -> ${observed.proxiedBytes.length})`,
+  );
+  assert.notEqual(
+    observed.request.raw_request_sha256,
+    observed.request.transformed_request_sha256,
+    "the recorded transformed hash must differ from the original request hash",
+  );
+  assert.equal(Number(observed.request.compression_eligible), 1);
+  assert.match(observed.request.recovery_handle ?? "", /^ccr_[0-9a-f]{32}$/);
+
+  assert.ok(observed.recovery, "the disclosed handle must resolve in the local CCR store");
+  // Content addressing is what makes retrieval byte-exact: the handle body is the
+  // first 16 bytes of the stored original's SHA-256.
+  const digest = createHash("sha256").update(observed.recovery.original).digest("hex");
+  assert.equal(observed.recovery.handle, `ccr_${digest.slice(0, 32)}`);
+  assert.ok(observed.recovery.original.length > 0, "the stored original must not be empty");
+});
+
+test("the proxy leaves the same request uncompressed when MCP recovery is off", async (t) => {
+  if (skipWithoutProxy(t)) return;
+  // The launcher itself refuses this state, so the proxy gate is exercised
+  // directly: with no MCP recovery the agent could not fetch an elided block,
+  // so the proxy must forward the request without eliding anything.
+  const received = [];
+  const upstream = createServer((req, res) => {
+    let raw = "";
+    req.setEncoding("utf8");
+    req.on("data", (chunk) => (raw += chunk));
+    req.on("end", () => {
+      received.push(raw);
+      res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+      res.end("data: [DONE]\n\n");
+    });
+  });
+  await new Promise((resolve, reject) => {
+    upstream.once("error", reject);
+    upstream.listen(0, "127.0.0.1", resolve);
+  });
+
+  const caveHome = mkdtempSync(join(tmpdir(), "cave-copilot-norecovery-"));
+  const binDir = mkdtempSync(join(tmpdir(), "cave-copilot-norecovery-bin-"));
+  const proxyBin = join(binDir, process.platform === "win32" ? "caveman-proxy.exe" : "caveman-proxy");
+  let proxy = null;
+  try {
+    const proxyPort = await freePort();
+    if (process.env.CAVEMAN_TEST_PROXY_BIN) {
+      copyFileSync(process.env.CAVEMAN_TEST_PROXY_BIN, proxyBin);
+      chmodSync(proxyBin, 0o755);
+    } else {
+      execFileSync("go", ["build", "-o", proxyBin, "./proxy/cmd/caveman-proxy"], { cwd: repoRoot, stdio: "pipe" });
+    }
+    writeFileSync(join(caveHome, "caveman.yaml"), [
+      "mode: compress",
+      `listen: 127.0.0.1:${proxyPort}`,
+      "upstream_proxy: off",
+      "providers:",
+      "  openai_compatible:",
+      `    base_url: http://127.0.0.1:${upstream.address().port}/v1`,
+      "",
+    ].join("\n"));
+
+    proxy = spawn(proxyBin, ["serve"], {
+      env: {
+        ...process.env,
+        CAVEMAN_HOME: caveHome,
+        CAVEMAN_CONFIG: join(caveHome, "caveman.yaml"),
+        CAVEMAN_MODE: "compress",
+        CAVEMAN_LISTEN: `127.0.0.1:${proxyPort}`,
+        CAVEMAN_RECOVERY: "",
+        CAVEMAN_AUTH_TOKEN: "gateway-secret-token",
+        CAVEMAN_PROXY_OWNER: "start",
+        CAVE_SSRF_ALLOWLIST: "127.0.0.1",
+        CAVEMAN_TELEMETRY: "0",
+        DO_NOT_TRACK: "1",
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let proxyStderr = "";
+    proxy.stderr.setEncoding("utf8");
+    proxy.stderr.on("data", (chunk) => { proxyStderr += chunk; });
+    proxy.stdout.resume();
+    await waitForPort(proxyPort, proxy, () => proxyStderr);
+
+    const payload = { ...copilotToolsPayload(), model: "gpt-4.1", stream: true };
+    const sent = JSON.stringify(payload);
+    const response = await fetch(`http://127.0.0.1:${proxyPort}/compat/v1/chat/completions`, {
+      method: "POST",
+      headers: {
+        authorization: "Bearer provider-secret",
+        "x-cave-api-key": "gateway-secret-token",
+        "content-type": "application/json",
+      },
+      body: sent,
+    });
+    await response.text();
+    assert.equal(response.status, 200, `${response.status}\n${proxyStderr}`);
+    assert.equal(received.length, 1);
+    for (const tool of payload.tools) {
+      assert.ok(
+        received[0].includes(tool.function.description),
+        `tool ${tool.function.name}: no description may be elided without a recovery path`,
+      );
+    }
+
+    const db = new DatabaseSync(join(caveHome, "caveman.db"), { readOnly: true });
+    try {
+      const deadline = Date.now() + 2_000;
+      let rows = [];
+      while (rows.length === 0 && Date.now() < deadline) {
+        rows = db.prepare("SELECT recovery_handle FROM requests ORDER BY id").all();
+        if (rows.length === 0) await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      assert.equal(rows.length, 1);
+      assert.ok(!rows[0].recovery_handle, "no handle may be published without MCP recovery");
     } finally {
       db.close();
     }
   } finally {
     await stopChild(proxy);
     await closeServer(upstream);
-    for (const dir of [home, caveHome, binDir]) rmSync(dir, { recursive: true, force: true });
+    for (const dir of [caveHome, binDir]) rmSync(dir, { recursive: true, force: true });
   }
 });
