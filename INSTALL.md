@@ -80,7 +80,7 @@ If you want to install for one agent (or want to know exactly what command runs 
 | **Cursor** | `npx -y github:JuliusBrussee/caveman -- --only cursor` *(or the [Cursor plugin](#cursor))* | Yes (session hook) |
 | **Windsurf** | `npx skills add JuliusBrussee/caveman -a windsurf -g` | Per-session by default; `--with-init` for an always-on rule file |
 | **Cline** | `npx skills add JuliusBrussee/caveman -a cline -g` | Per-session by default; `--with-init` for an always-on rule file |
-| **GitHub Copilot** | `npx -y github:JuliusBrussee/caveman -- --only copilot --with-init` | Copilot CLI: Yes (session hook). VS Code: repo-wide instructions via `--with-init` |
+| **GitHub Copilot** | `npx -y github:JuliusBrussee/caveman -- --only copilot --with-init` | Copilot CLI: Yes (session hook; select `caveman` or `ultracave` with `/agent`). VS Code: `/caveman` and `/ultracave` prompts via `--with-init` |
 | **Continue** | `npx -y github:JuliusBrussee/caveman -- --only continue` | No — invoke the Caveman skill |
 | **Kilo Code** | `npx skills add JuliusBrussee/caveman -a kilo -g` | No |
 | **Roo Code** | `npx skills add JuliusBrussee/caveman -a roo -g` | No |
@@ -273,9 +273,24 @@ VS Code can install plugins in Claude's format, and this repo is one.
 
 1. Turn on agent plugins with the `chat.plugins.enabled` setting.
 2. Open the Command Palette, run **Chat: Install Plugin From Source**, and paste `https://github.com/JuliusBrussee/caveman`.
-3. In Copilot Chat, pick `caveman` from the `/` menu or say "caveman mode".
 
-Expect skills only, and no auto-start: VS Code reads a Claude plugin's hooks from a file caveman does not ship. We have not tested this path yet. For caveman on every Copilot reply in one repo, run `npx -y github:JuliusBrussee/caveman -- --only copilot --with-init` at the repo root. It writes Copilot's rule file, `.github/copilot-instructions.md`, and also adds rule files for Cursor, Windsurf, Cline and `AGENTS.md`.
+This plugin path installs the skills only; it does not create Copilot's native prompt files or load this repo's Claude hooks. To create the native `/caveman` and `/ultracave` prompts for a repository, run this at its root:
+
+```bash
+npx -y github:JuliusBrussee/caveman -- --only copilot --with-init
+```
+
+The initializer writes `.github/prompts/caveman.prompt.md`, `.github/prompts/ultracave.prompt.md`, and `.github/copilot-instructions.md`. Use `/caveman` or `/ultracave` in Copilot Chat. It also adds rule files for Cursor, Windsurf, Cline, and `AGENTS.md`.
+
+### GitHub Copilot CLI
+
+The Copilot CLI installer creates native `caveman` and `ultracave` agents under `$COPILOT_HOME/agents/` when `copilot` is on `PATH` or `COPILOT_HOME` is set. Install them with:
+
+```bash
+npx -y github:JuliusBrussee/caveman -- --only copilot
+```
+
+In Copilot CLI, select a mode with `/agent`, then choose `caveman` or `ultracave`. These are agent selections, not direct `/caveman` or `/ultracave` commands.
 
 ### Kiro (IDE and CLI)
 
