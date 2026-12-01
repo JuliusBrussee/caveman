@@ -588,7 +588,7 @@ const LEGACY_HANDLERS: Record<string, CommandHandler> = {
   deploy: (argv) => argv[0] === "status" ? get("/api/v1/system/status").then(print) : commandUsage("deploy status"),
   start: (argv) => start(argv),
   wrap,
-  run: wrap,
+  run: (argv) => argv[0] === "--copilot" ? runCopilot(argv.slice(1)) : wrap(argv),
   // Unprinted (porcelain caps): stdio Code-Mode MCP gateway bridging existing MCP servers behind 3 meta-tools.
   codemode: codemodeCmd,
   status,
@@ -913,6 +913,10 @@ let telemetryCommandSent = false;
 let telemetryEphemeralId = "";
 
 async function main() {
+  if (currentInvocation.verb === "run" && currentInvocation.argv[0] === "--copilot") {
+    await dispatch();
+    return;
+  }
   // Node's fetch does not read HTTP_PROXY/HTTPS_PROXY, so do it here before any
   // request is made; without this every call fails on a proxy-only host.
   installProxyAwareFetch();
@@ -6062,6 +6066,27 @@ async function wrap(rest: string[]) {
   // `wrap` is a zero-commit trial. Native hooks/MCP/config live only in a temp
   // host pack for this child; persistent integration requires an explicit install.
   await runWrapped(resolved, extra, agent, parsed, codexAuthMode === "subscription", routeDecision);
+}
+
+function runCopilot(args: string[]): void {
+  const bin = which("copilot");
+  if (!bin) {
+    process.stderr.write("caveman: copilot not found on PATH\n");
+    process.exit(127);
+  }
+
+  try {
+    const invocation = portableInvocation(bin, args);
+    const child = spawn(invocation.command, invocation.args, { stdio: "inherit" });
+    child.once("error", (error) => {
+      process.stderr.write(`caveman: failed to launch copilot: ${error.message}\n`);
+      process.exit(1);
+    });
+    child.once("exit", (code) => process.exit(code ?? 1));
+  } catch (error) {
+    process.stderr.write(`caveman: failed to launch copilot: ${(error as Error).message}\n`);
+    process.exit(1);
+  }
 }
 
 // ===========================================================================
