@@ -615,9 +615,11 @@ func applyDiffUnitPooling(lines []string, scores []float64, blank []bool, query 
 		if hk.fileHdr >= 0 && hk.fileHdr < n {
 			hdr := strings.ToLower(lines[hk.fileHdr])
 			if idx := strings.LastIndexByte(hdr, '/'); idx >= 0 {
-				base := strings.Fields(hdr[idx+1:])[0]
-				if len(base) >= 4 && strings.Contains(qLower, base) {
-					hunkFileNamed[hi] = true
+				if fields := strings.Fields(hdr[idx+1:]); len(fields) > 0 {
+					base := fields[0]
+					if len(base) >= 4 && strings.Contains(qLower, base) {
+						hunkFileNamed[hi] = true
+					}
 				}
 			}
 		}
