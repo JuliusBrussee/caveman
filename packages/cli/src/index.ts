@@ -15423,6 +15423,7 @@ function removeMcpHermesYaml(serverName = "caveman"): boolean {
 function mcpUsage(): never {
   const prefix = currentInvocation.group ? `${invokedAs()} ${currentInvocation.group} mcp` : `${invokedAs()} mcp`;
   console.error(`usage: ${prefix} install|uninstall [agent] [--server caveman|caveman-browse|caveman-cloud|caveman-delegate]`);
+  console.error("  copilot: registers the server in Copilot CLI user config with ownership-checked uninstall");
   console.error("  caveman: recovery tools for streaming compression and pixel disclosure");
   console.error("  caveman-browse: compressed browser tools");
   console.error("  caveman-cloud: project-scoped reports, traces, plans, and read-only experiment evidence");
@@ -15432,13 +15433,14 @@ function mcpUsage(): never {
   process.exit(2);
 }
 
-// mcpUninstall reverses mcpInstall: de-register the caveman MCP server from the
-// agent's config and drop the marker, so wrap stops signaling MCP recovery.
+// mcpUninstall reverses mcpInstall: de-register the MCP server and drop its
+// ownership record or marker, so wrap stops signaling MCP recovery.
 function mcpUninstall(target?: string, serverName = "caveman") {
   if (serverName !== "caveman" && serverName !== "caveman-browse" && serverName !== "caveman-cloud" && serverName !== "caveman-delegate") {
     console.error(`unknown MCP server '${serverName}'. valid: caveman, caveman-browse, caveman-cloud, caveman-delegate`);
     process.exit(2);
   }
+  if (target === "copilot") return uninstallCopilotMcp(serverName);
   let targets: AgentProfile[];
   if (target) {
     const a = findAgent(target);
@@ -17455,6 +17457,7 @@ function mcpInstall(target?: string, serverName = "caveman"): number {
   } else {
     mcp = resolveCloudMcpCommand();
   }
+  if (target === "copilot") return installCopilotMcp(mcp, serverName);
   let targets: AgentProfile[];
   if (target) {
     const a = findAgent(target);
@@ -17516,6 +17519,95 @@ function mcpInstall(target?: string, serverName = "caveman"): number {
     process.stderr.write(dim("→ credentials stay in Caveman CLI store; run `caveman login` if disconnected\n"));
   }
   return installed;
+}
+
+type CopilotMcpRegistration = { source: string; command: string; args: string[] };
+
+function copilotMcpOwnershipPath(serverName: string): string {
+  return join(cavemanHome(), "integrations", "copilot-mcp", `${serverName}.json`);
+}
+
+function copilotMcpRegistration(value: unknown): CopilotMcpRegistration | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const registration = value as Record<string, unknown>;
+  if (typeof registration.source !== "string" || typeof registration.command !== "string"
+    || !Array.isArray(registration.args) || !registration.args.every((arg) => typeof arg === "string")) {
+    return null;
+  }
+  return { source: registration.source, command: registration.command, args: registration.args as string[] };
+}
+
+function copilotJson(command: string, args: string[], operation: string): string {
+  const invocation = portableInvocation(command, args);
+  try {
+    return execFileSync(invocation.command, invocation.args, {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  } catch (error) {
+    throw new Error(`copilot mcp ${operation} failed: ${(error as Error).message}`);
+  }
+}
+
+function parseCopilotJson(output: string, operation: string): Record<string, unknown> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(output);
+  } catch (error) {
+    throw new Error(`copilot mcp ${operation} returned malformed JSON: ${(error as Error).message}`);
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error(`copilot mcp ${operation} returned malformed JSON`);
+  }
+  return parsed as Record<string, unknown>;
+}
+
+function installCopilotMcp(mcp: { command: string; args: string[] }, serverName: string): number {
+  const copilot = which("copilot");
+  if (!copilot) throw new Error("copilot CLI not found on PATH; install GitHub Copilot CLI first");
+  if (!which(mcp.command)) throw new Error(`MCP server executable not found: ${mcp.command}`);
+
+  const listing = parseCopilotJson(copilotJson(copilot, ["mcp", "list", "--json"], "list"), "list");
+  const servers = listing.mcpServers;
+  if (!servers || typeof servers !== "object" || Array.isArray(servers)) {
+    throw new Error("copilot mcp list returned malformed JSON: expected an mcpServers object");
+  }
+  if (Object.hasOwn(servers, serverName)) {
+    throw new Error(`Copilot MCP server '${serverName}' already exists; refusing to replace a registration`);
+  }
+
+  copilotJson(copilot, ["mcp", "add", serverName, "--", mcp.command, ...mcp.args], "add");
+  const ownership: CopilotMcpRegistration = { source: "user", command: mcp.command, args: mcp.args };
+  durableAtomicWriteFile(copilotMcpOwnershipPath(serverName), Buffer.from(`${JSON.stringify(ownership)}\n`));
+  process.stderr.write(`${mark("ok")} Copilot CLI: ${serverName} MCP tool installed\n`);
+  return 1;
+}
+
+function uninstallCopilotMcp(serverName: string): void {
+  const ownershipPath = copilotMcpOwnershipPath(serverName);
+  let ownership: CopilotMcpRegistration | null;
+  try {
+    ownership = copilotMcpRegistration(JSON.parse(readFileSync(ownershipPath, "utf8")));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      throw new Error(`no Caveman-owned Copilot MCP registration found for '${serverName}'`);
+    }
+    throw new Error(`cannot read Copilot MCP ownership record for '${serverName}': ${(error as Error).message}`);
+  }
+  if (!ownership) throw new Error(`invalid Copilot MCP ownership record for '${serverName}'; refusing removal`);
+
+  const copilot = which("copilot");
+  if (!copilot) throw new Error("copilot CLI not found on PATH; install GitHub Copilot CLI first");
+  const current = parseCopilotJson(copilotJson(copilot, ["mcp", "get", serverName, "--json"], "get"), "get");
+  const registration = copilotMcpRegistration(current[serverName]);
+  if (!registration || canonicalize(registration) !== canonicalize(ownership)) {
+    process.stderr.write(`${mark("warn")} Copilot CLI: ${serverName} registration changed or is absent; preserving it and its ownership record\n`);
+    return;
+  }
+
+  copilotJson(copilot, ["mcp", "remove", serverName], "remove");
+  durableUnlink(ownershipPath);
+  process.stderr.write(`${mark("ok")} Copilot CLI: ${serverName} MCP tool removed\n`);
 }
 
 function installMcpForAgent(a: AgentProfile, mcp: { command: string; args: string[] }, serverName = "caveman"): boolean {
