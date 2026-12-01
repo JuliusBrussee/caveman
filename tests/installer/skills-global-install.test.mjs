@@ -65,10 +65,20 @@ test('no detected agents must not install skills for every upstream profile', (t
   const preload = path.join(dir, 'hide-system-apps.cjs');
   fs.writeFileSync(preload, `const fs = require('fs'); const exists = fs.existsSync; fs.existsSync = p => String(p).startsWith('/Applications/') ? false : exists(p);`);
   const env = isolatedEnv(dir);
-  Object.assign(env, { PATH: process.platform === 'win32' ? bin : `${bin}:/usr/bin:/bin`, HOME: dir, USERPROFILE: dir, APPDATA: dir, LOCALAPPDATA: dir, XDG_CONFIG_HOME: dir });
+  delete env.COPILOT_HOME;
+  const cleanPath = [bin, ...env.PATH.split(path.delimiter)]
+    .filter((entry) => !['', '.'].includes(entry) &&
+      !['', '.exe', '.cmd', '.bat'].some((suffix) => fs.existsSync(path.join(entry, `copilot${suffix}`)))
+    );
+  Object.assign(env, {
+    PATH: cleanPath.join(path.delimiter),
+    HOME: dir, USERPROFILE: dir, APPDATA: dir, LOCALAPPDATA: dir, XDG_CONFIG_HOME: dir,
+  });
   const result = spawnSync(process.execPath, ['--require', preload, INSTALLER, '--non-interactive'], { encoding: 'utf8', cwd: dir, env });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(fs.existsSync(log), false, 'upstream --all installs agents that were never detected');
+  assert.equal(fs.existsSync(path.join(dir, '.copilot', 'hooks', 'caveman.json')), false);
+  assert.equal(fs.existsSync(path.join(dir, '.copilot', 'agents')), false);
   assert.match(result.stdout, /no agents detected/);
 });
 
