@@ -18,7 +18,7 @@ function fixture() {
   mkdirSync(serverDir, { recursive: true });
 
   const copilotScript = join(bin, "copilot.mjs");
-  writeFileSync(copilotScript, `import { appendFileSync } from "node:fs";
+  writeFileSync(copilotScript, `import { appendFileSync, mkdirSync, rmSync } from "node:fs";
 const args = process.argv.slice(2);
 appendFileSync(process.env.COPILOT_LOG, JSON.stringify(args) + "\\n");
 const action = args[1];
@@ -31,7 +31,14 @@ if (action === "get") {
   process.exit(Number(process.env.COPILOT_GET_EXIT ?? 0));
 }
 if (action === "add") process.exit(Number(process.env.COPILOT_ADD_EXIT ?? 0));
-if (action === "remove") process.exit(Number(process.env.COPILOT_REMOVE_EXIT ?? 0));
+if (action === "remove") {
+  const replaceOwner = process.env.COPILOT_REMOVE_REPLACE_OWNER;
+  if (replaceOwner) {
+    rmSync(replaceOwner, { force: true });
+    mkdirSync(replaceOwner);
+  }
+  process.exit(Number(process.env.COPILOT_REMOVE_EXIT ?? 0));
+}
 process.exit(2);
 `);
 
@@ -167,7 +174,8 @@ test("absent or changed Copilot ownership preserves the registration", async () 
   });
   try {
     const result = await uninstall(changed);
-    assert.equal(result.code, 0, result.stderr);
+    assert.notEqual(result.code, 0);
+    assert.match(result.stderr, /preserving it and its ownership record/i);
     assert.deepEqual(changed.calls(), [["mcp", "get", "caveman", "--json"]]);
     assert.equal(existsSync(owner), true);
   } finally {
@@ -179,11 +187,51 @@ test("absent or changed Copilot ownership preserves the registration", async () 
   absentRegistration.env.COPILOT_GET_JSON = JSON.stringify({});
   try {
     const result = await uninstall(absentRegistration);
-    assert.equal(result.code, 0, result.stderr);
+    assert.notEqual(result.code, 0);
+    assert.match(result.stderr, /preserving it and its ownership record/i);
     assert.deepEqual(absentRegistration.calls(), [["mcp", "get", "caveman", "--json"]]);
     assert.equal(existsSync(absentOwner), true);
   } finally {
     absentRegistration.cleanup();
+  }
+});
+
+test("Copilot install rolls back add when the ownership record cannot be saved", async () => {
+  const f = fixture();
+  mkdirSync(f.cavemanHome, { recursive: true });
+  writeFileSync(join(f.cavemanHome, "integrations"), "not a directory");
+  try {
+    const result = await install(f);
+    assert.notEqual(result.code, 0);
+    assert.match(result.stderr, /was added.*registration was rolled back/i);
+    assert.deepEqual(f.calls(), [
+      ["mcp", "list", "--json"],
+      ["mcp", "add", "caveman", "--", f.mcpCommand, ...f.mcpArgs],
+      ["mcp", "remove", "caveman"],
+    ]);
+    assert.equal(existsSync(f.recordPath()), false);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("Copilot install gives manual recovery instructions if add rollback fails", async () => {
+  const f = fixture();
+  mkdirSync(f.cavemanHome, { recursive: true });
+  writeFileSync(join(f.cavemanHome, "integrations"), "not a directory");
+  f.env.COPILOT_REMOVE_EXIT = "9";
+  try {
+    const result = await install(f);
+    assert.notEqual(result.code, 0);
+    assert.match(result.stderr, /copilot mcp remove caveman/i);
+    assert.deepEqual(f.calls(), [
+      ["mcp", "list", "--json"],
+      ["mcp", "add", "caveman", "--", f.mcpCommand, ...f.mcpArgs],
+      ["mcp", "remove", "caveman"],
+    ]);
+    assert.equal(existsSync(f.recordPath()), false);
+  } finally {
+    f.cleanup();
   }
 });
 
@@ -229,6 +277,22 @@ test("failed Copilot remove keeps its ownership record", async () => {
     const result = await uninstall(f);
     assert.notEqual(result.code, 0);
     assert.match(result.stderr, /remove/i);
+    assert.deepEqual(f.calls(), [["mcp", "get", "caveman", "--json"], ["mcp", "remove", "caveman"]]);
+    assert.equal(existsSync(owner), true);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("Copilot remove reports recovery if deleting its ownership record fails", async () => {
+  const f = fixture();
+  const owner = writeOwnership(f);
+  f.env.COPILOT_GET_JSON = JSON.stringify({ caveman: registration(f) });
+  f.env.COPILOT_REMOVE_REPLACE_OWNER = owner;
+  try {
+    const result = await uninstall(f);
+    assert.notEqual(result.code, 0);
+    assert.match(result.stderr, /registration was removed.*ownership record.*manually/i);
     assert.deepEqual(f.calls(), [["mcp", "get", "caveman", "--json"], ["mcp", "remove", "caveman"]]);
     assert.equal(existsSync(owner), true);
   } finally {

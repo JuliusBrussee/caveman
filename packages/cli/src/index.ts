@@ -17578,7 +17578,17 @@ function installCopilotMcp(mcp: { command: string; args: string[] }, serverName:
 
   copilotJson(copilot, ["mcp", "add", serverName, "--", mcp.command, ...mcp.args], "add");
   const ownership: CopilotMcpRegistration = { source: "user", command: mcp.command, args: mcp.args };
-  durableAtomicWriteFile(copilotMcpOwnershipPath(serverName), Buffer.from(`${JSON.stringify(ownership)}\n`));
+  const ownershipPath = copilotMcpOwnershipPath(serverName);
+  try {
+    durableAtomicWriteFile(ownershipPath, Buffer.from(`${JSON.stringify(ownership)}\n`));
+  } catch (error) {
+    try {
+      copilotJson(copilot, ["mcp", "remove", serverName], "remove");
+    } catch (rollbackError) {
+      throw new Error(`Copilot MCP '${serverName}' was added but its ownership record could not be saved at ${ownershipPath}: ${(error as Error).message}; rollback failed: ${(rollbackError as Error).message}; remove the registration manually with \`copilot mcp remove ${serverName}\`.`);
+    }
+    throw new Error(`Copilot MCP '${serverName}' was added but its ownership record could not be saved; registration was rolled back: ${(error as Error).message}`);
+  }
   process.stderr.write(`${mark("ok")} Copilot CLI: ${serverName} MCP tool installed\n`);
   return 1;
 }
@@ -17602,11 +17612,16 @@ function uninstallCopilotMcp(serverName: string): void {
   const registration = copilotMcpRegistration(current[serverName]);
   if (!registration || canonicalize(registration) !== canonicalize(ownership)) {
     process.stderr.write(`${mark("warn")} Copilot CLI: ${serverName} registration changed or is absent; preserving it and its ownership record\n`);
+    process.exitCode = 1;
     return;
   }
 
   copilotJson(copilot, ["mcp", "remove", serverName], "remove");
-  durableUnlink(ownershipPath);
+  try {
+    durableUnlink(ownershipPath);
+  } catch (error) {
+    throw new Error(`Copilot MCP '${serverName}' registration was removed, but its ownership record cleanup failed at ${ownershipPath}: ${(error as Error).message}; remove the stale ownership record manually`);
+  }
   process.stderr.write(`${mark("ok")} Copilot CLI: ${serverName} MCP tool removed\n`);
 }
 
