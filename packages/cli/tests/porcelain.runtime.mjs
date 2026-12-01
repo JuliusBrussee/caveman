@@ -18,6 +18,7 @@ const HELP = `caveman
 run
   caveman <agent>        run an agent on the layer  (${renderedAgentList})
   caveman run -- <cmd>   run anything else on the layer
+  caveman run --copilot --proxy --model <id>  route BYOK through verified proxy
 
 understand
   caveman learn          short setup score + top moves

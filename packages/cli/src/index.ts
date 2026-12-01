@@ -6075,9 +6075,19 @@ function runCopilot(args: string[]): void {
     process.exit(127);
   }
 
+  let proxyLaunch: CopilotProxyLaunch | null;
   try {
-    const invocation = portableInvocation(bin, args);
-    const child = spawn(invocation.command, invocation.args, { stdio: "inherit" });
+    proxyLaunch = prepareCopilotProxyLaunch(args, bin);
+  } catch (error) {
+    process.stderr.write(`caveman: ${(error as Error).message}\n`);
+    process.exit(1);
+  }
+
+  try {
+    const invocation = portableInvocation(bin, proxyLaunch?.args ?? args);
+    const child = proxyLaunch
+      ? spawn(invocation.command, invocation.args, { stdio: "inherit", env: proxyLaunch.env })
+      : spawn(invocation.command, invocation.args, { stdio: "inherit" });
     child.once("error", (error) => {
       process.stderr.write(`caveman: failed to launch copilot: ${error.message}\n`);
       process.exit(1);
@@ -6087,6 +6097,107 @@ function runCopilot(args: string[]): void {
     process.stderr.write(`caveman: failed to launch copilot: ${(error as Error).message}\n`);
     process.exit(1);
   }
+}
+
+type CopilotProxyLaunch = { args: string[]; env: NodeJS.ProcessEnv };
+
+function prepareCopilotProxyLaunch(args: string[], copilot: string): CopilotProxyLaunch | null {
+  const separator = args.indexOf("--");
+  const launcherArgs = separator < 0 ? args : args.slice(0, separator);
+  const copilotArgs = separator < 0 ? [] : args.slice(separator + 1);
+  if (!launcherArgs.includes("--proxy")) return null;
+  if (launcherArgs[0] !== "--proxy") {
+    throw new Error("caveman run --copilot: place --proxy before --model; use -- before Copilot arguments");
+  }
+  if (process.env.COPILOT_PROVIDERS_CONFIG?.trim()) {
+    throw new Error("caveman run --copilot --proxy: COPILOT_PROVIDERS_CONFIG takes precedence; unset it for this session");
+  }
+
+  let model: string | undefined;
+  for (let index = 1; index < launcherArgs.length; index++) {
+    const arg = launcherArgs[index];
+    if (arg !== "--model") {
+      throw new Error(`caveman run --copilot --proxy: unknown launcher option ${JSON.stringify(arg)}; use -- before Copilot arguments`);
+    }
+    if (model !== undefined) throw new Error("caveman run --copilot --proxy: specify --model only once");
+    const value = launcherArgs[++index];
+    if (!value || value.startsWith("--") || !value.trim()) {
+      throw new Error("caveman run --copilot --proxy: --model requires a model id");
+    }
+    model = value;
+  }
+  if (!model) throw new Error("caveman run --copilot --proxy: --model is required");
+  if (copilotArgs.some((arg) => arg === "--model" || arg.startsWith("--model="))) {
+    throw new Error("caveman run --copilot --proxy: use Caveman's --model option, not a second Copilot --model");
+  }
+
+  const ownershipPath = copilotMcpOwnershipPath("caveman");
+  let ownership: CopilotMcpRegistration | null;
+  try {
+    ownership = copilotMcpRegistration(JSON.parse(readFileSync(ownershipPath, "utf8")));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      throw new Error("Caveman MCP recovery is not installed for Copilot; run `caveman tools mcp install copilot`");
+    }
+    throw new Error(`cannot read Copilot MCP ownership record: ${(error as Error).message}`);
+  }
+  if (!ownership) {
+    throw new Error("Copilot MCP ownership record is invalid; reinstall it with `caveman tools mcp install copilot`");
+  }
+  const current = parseCopilotJson(copilotJson(copilot, ["mcp", "get", "caveman", "--json"], "get"), "get");
+  const currentRegistration = copilotMcpRegistration(current.caveman);
+  if (!currentRegistration || canonicalize(currentRegistration) !== canonicalize(ownership)) {
+    throw new Error("Copilot MCP 'caveman' registration is missing or changed; repair it with `caveman tools mcp install copilot`");
+  }
+  nativeMcpBinaryRequired();
+
+  const endpoint = standaloneProxyEndpoint();
+  const runtime = readProxyRuntimeState(endpoint.port, probeProxyVersion());
+  if (runtime.owner === "unknown") {
+    throw new Error("Caveman proxy status could not be verified; refusing to route BYOK credentials");
+  }
+  if (runtime.mode !== "compress") {
+    throw new Error("Caveman proxy must already run in compress mode; refusing to restart a shared proxy");
+  }
+  if (runtime.recovery_via_mcp !== true) {
+    throw new Error("Caveman proxy MCP recovery is not enabled; start it with `CAVEMAN_RECOVERY=mcp` after installing the Copilot MCP server");
+  }
+  if (!runtime.provider_upstreams?.openai_compatible) {
+    throw new Error("Caveman proxy has no OpenAI-compatible upstream; configure providers.openai_compatible.base_url in caveman.yaml");
+  }
+
+  const gatewayToken = process.env.CAVEMAN_AUTH_TOKEN;
+  if (gatewayToken && (gatewayToken === process.env.COPILOT_PROVIDER_API_KEY
+    || gatewayToken === process.env.COPILOT_PROVIDER_BEARER_TOKEN)) {
+    throw new Error("CAVEMAN_AUTH_TOKEN must differ from the Copilot provider credential");
+  }
+  const childEnv: NodeJS.ProcessEnv = {
+    ...process.env,
+    COPILOT_PROVIDER_TYPE: "openai",
+    COPILOT_PROVIDER_BASE_URL: new URL("/compat/v1", `http://${endpoint.listen}`).toString(),
+    COPILOT_MODEL: model,
+    CAVEMAN_RECOVERY: "mcp",
+  };
+  if (gatewayToken) {
+    childEnv.COPILOT_PROVIDER_HEADERS = copilotProviderHeaders(process.env.COPILOT_PROVIDER_HEADERS, gatewayToken);
+  }
+  return { args: copilotArgs, env: childEnv };
+}
+
+function copilotProviderHeaders(existing: string | undefined, gatewayToken: string): string {
+  if (/[\r\n]/.test(gatewayToken)) throw new Error("CAVEMAN_AUTH_TOKEN cannot contain a newline");
+  const lines = (existing ?? "").replace(/\\n/g, "\n").split(/\r?\n/).filter((line) => line.length > 0);
+  let foundGatewayHeader = false;
+  for (const line of lines) {
+    const colon = line.indexOf(":");
+    if (colon < 1 || line.slice(0, colon).trim().toLowerCase() !== "x-cave-api-key") continue;
+    if (foundGatewayHeader || line.slice(colon + 1).trim() !== gatewayToken) {
+      throw new Error("COPILOT_PROVIDER_HEADERS already contains a conflicting x-cave-api-key");
+    }
+    foundGatewayHeader = true;
+  }
+  if (!foundGatewayHeader) lines.push(`x-cave-api-key: ${gatewayToken}`);
+  return lines.join("\n");
 }
 
 // ===========================================================================
@@ -24051,6 +24162,7 @@ export const HELP_SCREEN = `caveman
 run
   caveman <agent>        run an agent on the layer  ({{agents}})
   caveman run -- <cmd>   run anything else on the layer
+  caveman run --copilot --proxy --model <id>  route BYOK through verified proxy
 
 understand
   caveman learn          short setup score + top moves
