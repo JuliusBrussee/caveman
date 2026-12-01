@@ -38,6 +38,19 @@ caveman run -- my-agent --project .
 Arguments after an agent name are passed to that agent. Arguments after `--`
 in `caveman run` are passed to the selected command.
 
+`caveman run --copilot --proxy --model <id> [-- <copilot arguments>]` routes
+one Copilot CLI session through the local proxy to a user-owned
+OpenAI-compatible model. Caveman's `--model` wins; a second `--model` after `--`
+is refused. The option is opt-in and fails closed: it starts nothing unless the
+Copilot MCP registration matches Caveman's ownership record, the running proxy
+reports `mode=compress` with `recovery_via_mcp=true`, and
+`providers.openai_compatible.base_url` is configured. An explicit
+`COPILOT_PROVIDERS_CONFIG` is refused because Copilot gives that file
+precedence. Provider credentials reach only the configured upstream;
+`CAVEMAN_AUTH_TOKEN`, when set, travels in `x-cave-api-key`. GitHub-hosted
+Copilot models, subscription sign-in, and Copilot Auto are not routed this way.
+`caveman run --copilot` without `--proxy` is unchanged.
+
 The first `caveman claude` runs setup (what it does, which modules, sign-in)
 before anything is written. Once setup has chosen Claude Code, later runs keep
 the same native wiring as `caveman enable claude` (`~/.claude/settings.json`,
@@ -148,11 +161,21 @@ caveman tools mcp install claude --server caveman
 caveman tools mcp uninstall claude --server caveman
 caveman tools mcp install qwen --server caveman
 caveman tools mcp uninstall qwen --server caveman
+caveman tools mcp install copilot
+caveman tools mcp uninstall copilot
 ```
 
 Qwen registration is written to `~/.qwen/settings.json`. Caveman preserves
 sibling settings and refuses to replace or remove an entry that is not recorded
 as Caveman-owned.
+
+Copilot CLI is an explicit target: it is not in the detected-agent list, so
+name it. Caveman drives `copilot mcp list|get|add|remove --json` and keeps its
+own ownership record at `$CAVEMAN_HOME/integrations/copilot-mcp/<server>.json`.
+An existing registration with the same name blocks install instead of being
+replaced, and uninstall removes the entry only while it still matches that
+record. Registering the MCP server exposes Caveman tools to Copilot; it does
+not route, compress, or meter Copilot model traffic.
 
 `caveman-mcp` binary itself serves compression, recovery, statistics, and TOON
 tools over standard input and output.
