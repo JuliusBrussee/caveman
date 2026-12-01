@@ -36,28 +36,35 @@ curl -fsSL https://raw.githubusercontent.com/JuliusBrussee/caveman/v5.1.0/instal
 
 ## Per-agent install
 
-### Bun-only machines (experimental)
+### Bun-only machines
 
-The installer source supports Bun when Node.js is absent. Both shell shims
-prefer Node >=18 when it is installed; an old Node version still needs an
-upgrade. Bun does not require a separate `bunx` command. Nested skill downloads
-use `bun x --bun` so a Node shebang does not try to start a missing Node.
+Both shell shims prefer Node.js 18 or newer when it is installed; an old Node
+version still needs an upgrade. When Node is absent they use Bun end to end:
+`bun x --bun` downloads nested skills and the CLI, installer-written hooks run
+with the Bun executable, and first-run setup continues as
+`bun x --bun @caveman-ai/cli@<version> setup` instead of asking for Node.
 
-From a checkout containing this change, run `bash install.sh --only codex`
-or `pwsh install.ps1 --only codex`; alternatively run
-`bun installer/install.js --only codex`. The release-pinned one-liners above
-will gain this behavior when a release includes the change.
+`--with-hooks`, `--with-mcp-shrink`, and the Claude Code plugin work under Bun.
+The CLI installs itself with `bun add -g` (falling back to `~/.caveman/cli`),
+runs `compress`, `shrink`, routing and `setup` under Bun, and the installer's
+`--uninstall` can run the CLI it installed. The Claude plugin manifest selects
+Node first and Bun when Node is absent, and stays silent when neither exists.
 
-This is support for the installer, not a claim that every agent runs on Bun.
-Skills and file-based integrations can install, but automatic Node hooks are
-skipped. The Claude Code plugin, explicit `--with-hooks`, and
-`--with-mcp-shrink` still require Node >=18 and report that requirement before
-making changes. Each agent keeps its own runtime requirements.
+The Cursor plugin and the repo-local Codex manifest still launch Node directly:
+Cursor runs hook commands through PowerShell on Windows, where a POSIX
+`command -v` fallback is not portable. On a Bun-only machine, use the hooks
+`caveman setup` writes instead — `--only cursor` or `--only codex` — because
+those hooks name the runtime that installed them.
 
-The compression/routing CLI and its first-run setup still need Node 22.13+.
-Bun installs print that next step instead of launching it. Uninstall can clean
-up owned files with Bun, but will not run the Node CLI to disable native routing;
-remaining routing is reported as incomplete with instructions to finish under Node.
+This covers Caveman's own installer, hooks and CLI. It is not a claim that every
+agent runs on Bun. The agent is a separate program with its own runtime: Gemini
+CLI, Qwen, Pi, Kilo, OpenClaw and npm-installed Claude Code or Codex still need
+Node to install or run themselves. Caveman does not bundle an agent, and it
+cannot make an agent start without the runtime that agent expects.
+
+`caveman skills add` also delegates to the third-party Skills CLI, launched
+through Bun when Bun is active; that upstream package sets its own
+compatibility.
 
 ### Commands by agent
 
@@ -507,7 +514,7 @@ Still broken? [Open an issue](https://github.com/JuliusBrussee/caveman/issues).
 
 **"There is no `node` on this machine."**
 
-Caveman turns itself on through small Node.js scripts, so auto-activation needs Node.js 18 or newer on `PATH`. Without it the plugin steps aside quietly (no hook errors) and caveman starts only when you type `/caveman` in a session. Install Node from [nodejs.org](https://nodejs.org) to get auto-activation back. Standalone hooks remember the `node` path they were installed with; if you moved or removed that Node, re-run the installer.
+Caveman turns itself on through small JavaScript hooks. They run on Node.js 18 or newer when it is on `PATH`, otherwise on Bun. Without either the plugin steps aside quietly (no hook errors) and caveman starts only when you type `/caveman` in a session. Install Node from [nodejs.org](https://nodejs.org) or Bun from [bun.sh](https://bun.sh) to get auto-activation back. Standalone hooks remember the runtime path they were installed with; if you moved or removed that Node or Bun, re-run the installer.
 
 **"One window is caveman, another isn't."**
 

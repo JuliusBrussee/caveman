@@ -2,7 +2,7 @@
 
 `caveman` and `cave` invoke the same command-line program. The short alias is
 useful in terminals; scripts should prefer `caveman` because its meaning is
-clearer to readers. The npm CLI requires Node.js 22.13 or newer.
+clearer to readers. The CLI runs on Node.js 22.13 or newer, or on Bun.
 
 Run `caveman help` for the installed version's commands; `caveman help wrap`,
 `caveman help learn` and `caveman setup --help` print those commands' flags.

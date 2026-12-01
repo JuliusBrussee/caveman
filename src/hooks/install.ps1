@@ -11,13 +11,24 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-# Require node
+# Prefer node, fall back to Bun when Node is absent. The runtime also names
+# every hook command written below, so the hooks keep working on a Bun-only
+# machine.
+$JsRuntime = "node"
 if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
-    Write-Host "ERROR: 'node' is required to install the caveman hooks (used to merge" -ForegroundColor Red
-    Write-Host "       the hook config into settings.json safely)." -ForegroundColor Red
-    Write-Host "       Install Node.js from https://nodejs.org and re-run this script." -ForegroundColor Red
-    exit 1
+    if (Get-Command bun -ErrorAction SilentlyContinue) {
+        $JsRuntime = "bun"
+    } else {
+        Write-Host "ERROR: Node.js or Bun is required to install the caveman hooks (used" -ForegroundColor Red
+        Write-Host "       to merge the hook config into settings.json safely)." -ForegroundColor Red
+        Write-Host "       Install Node.js from https://nodejs.org or Bun from https://bun.sh." -ForegroundColor Red
+        exit 1
+    }
 }
+# Bun reads stdin with `-`; `--input-type=commonjs` is a Node flag.
+$JsStdinArgs = @("--input-type=commonjs")
+if ($JsRuntime -eq "bun") { $JsStdinArgs = @("-") }
+$env:CAVEMAN_HOOK_RUNTIME = $JsRuntime
 
 $ClaudeDir = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $env:USERPROFILE ".claude" }
 $HooksDir = Join-Path $ClaudeDir "hooks"
@@ -60,7 +71,7 @@ try {
   console.error('Nothing was changed. For JSONC settings, use installer/install.js from a clone.');
   process.exit(1);
 }
-'@ | node --input-type=commonjs
+'@ | & $JsRuntime @JsStdinArgs
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 # Check if already installed (unless -Force). Older installs only had two hook
@@ -108,7 +119,7 @@ try {
 } catch {
   process.exit(1);
 }
-'@ | node --input-type=commonjs >$null 2>&1
+'@ | & $JsRuntime @JsStdinArgs >$null 2>&1
         if ($LASTEXITCODE -eq 0) {
             $HooksWired = $true
             $HasStatusLine = $true
@@ -165,7 +176,7 @@ if (-not (Test-Path "$Settings.bak")) {
     Copy-Item $Settings "$Settings.bak"
 }
 
-# Use node for safe JSON merging — pass paths via env vars to avoid injection
+# Use the selected runtime for safe JSON merging — pass paths via env vars to avoid injection
 # if the username contains a single quote (e.g., O'Brien).
 # Use a single-quote here-string so PowerShell does NOT expand $variables inside.
 $env:CAVEMAN_SETTINGS = $Settings -replace '\\', '/'
@@ -175,6 +186,7 @@ $nodeScript = @'
 const fs = require('fs');
 const settingsPath = process.env.CAVEMAN_SETTINGS;
 const hooksDir = process.env.CAVEMAN_HOOKS_DIR;
+const runtime = process.env.CAVEMAN_HOOK_RUNTIME === 'bun' ? 'bun' : 'node';
 const managedStatusLinePath = hooksDir + '/caveman-statusline.ps1';
 const shared = process.env.CAVEMAN_SETTINGS_HELPER ? require(process.env.CAVEMAN_SETTINGS_HELPER) : null;
 const meta = {};
@@ -195,7 +207,7 @@ if (!hasStart) {
   settings.hooks.SessionStart.push({
     hooks: [{
       type: 'command',
-      command: 'node "' + hooksDir + '/caveman-activate.js"',
+      command: runtime + ' "' + hooksDir + '/caveman-activate.js"',
       timeout: 30,
       statusMessage: 'Loading caveman mode...'
     }]
@@ -211,7 +223,7 @@ if (!hasSubagent) {
   settings.hooks.SubagentStart.push({
     hooks: [{
       type: 'command',
-      command: 'node "' + hooksDir + '/caveman-activate.js" --subagent',
+      command: runtime + ' "' + hooksDir + '/caveman-activate.js" --subagent',
       timeout: 30,
       statusMessage: 'Loading caveman mode for subagent...'
     }]
@@ -227,7 +239,7 @@ if (!hasPrompt) {
   settings.hooks.UserPromptSubmit.push({
     hooks: [{
       type: 'command',
-      command: 'node "' + hooksDir + '/caveman-mode-tracker.js"',
+      command: runtime + ' "' + hooksDir + '/caveman-mode-tracker.js"',
       timeout: 30,
       statusMessage: 'Tracking caveman mode...'
     }]
@@ -243,7 +255,7 @@ if (!hasEnd) {
   settings.hooks.SessionEnd.push({
     hooks: [{
       type: 'command',
-      command: 'node "' + hooksDir + '/caveman-stats.js" --record',
+      command: runtime + ' "' + hooksDir + '/caveman-stats.js" --record',
       timeout: 5,
       statusMessage: 'Recording caveman stats...'
     }]
@@ -277,7 +289,7 @@ console.log('  Hooks wired in settings.json');
 $tmpScript = Join-Path $env:TEMP "caveman-install-$([System.Diagnostics.Process]::GetCurrentProcess().Id).js"
 try {
     [System.IO.File]::WriteAllText($tmpScript, $nodeScript, [System.Text.Encoding]::UTF8)
-    node $tmpScript
+    & $JsRuntime $tmpScript
     $MergeExitCode = $LASTEXITCODE
 } finally {
     if (Test-Path $tmpScript) { Remove-Item $tmpScript -Force }
