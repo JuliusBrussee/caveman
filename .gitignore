@@ -40,6 +40,7 @@ docs/plans/
 /docs/superpowers/
 # Linked worktree checkouts are local only.
 /.worktrees/
+/vault/
 .superpowers/
 # examples/ is scratch; the shipped adapter tests live in the packages.
 /examples/*
