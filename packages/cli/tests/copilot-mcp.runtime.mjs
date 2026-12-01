@@ -200,6 +200,7 @@ test("Copilot install rolls back add when the ownership record cannot be saved",
   const f = fixture();
   mkdirSync(f.cavemanHome, { recursive: true });
   writeFileSync(join(f.cavemanHome, "integrations"), "not a directory");
+  f.env.COPILOT_GET_JSON = JSON.stringify({ caveman: registration(f) });
   try {
     const result = await install(f);
     assert.notEqual(result.code, 0);
@@ -207,7 +208,49 @@ test("Copilot install rolls back add when the ownership record cannot be saved",
     assert.deepEqual(f.calls(), [
       ["mcp", "list", "--json"],
       ["mcp", "add", "caveman", "--", f.mcpCommand, ...f.mcpArgs],
+      ["mcp", "get", "caveman", "--json"],
       ["mcp", "remove", "caveman"],
+    ]);
+    assert.equal(existsSync(f.recordPath()), false);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("Copilot install preserves a registration another process replaced before rollback", async () => {
+  const f = fixture();
+  mkdirSync(f.cavemanHome, { recursive: true });
+  writeFileSync(join(f.cavemanHome, "integrations"), "not a directory");
+  f.env.COPILOT_GET_JSON = JSON.stringify({ caveman: { source: "user", command: "other-mcp", args: ["--keep"] } });
+  try {
+    const result = await install(f);
+    assert.notEqual(result.code, 0);
+    assert.match(result.stderr, /changed before rollback/i);
+    assert.match(result.stderr, /left in place/i);
+    assert.deepEqual(f.calls(), [
+      ["mcp", "list", "--json"],
+      ["mcp", "add", "caveman", "--", f.mcpCommand, ...f.mcpArgs],
+      ["mcp", "get", "caveman", "--json"],
+    ]);
+    assert.equal(existsSync(f.recordPath()), false);
+  } finally {
+    f.cleanup();
+  }
+});
+
+test("Copilot install preserves the registration when rollback cannot reverify it", async () => {
+  const f = fixture();
+  mkdirSync(f.cavemanHome, { recursive: true });
+  writeFileSync(join(f.cavemanHome, "integrations"), "not a directory");
+  f.env.COPILOT_GET_EXIT = "9";
+  try {
+    const result = await install(f);
+    assert.notEqual(result.code, 0);
+    assert.match(result.stderr, /could not be verified/i);
+    assert.deepEqual(f.calls(), [
+      ["mcp", "list", "--json"],
+      ["mcp", "add", "caveman", "--", f.mcpCommand, ...f.mcpArgs],
+      ["mcp", "get", "caveman", "--json"],
     ]);
     assert.equal(existsSync(f.recordPath()), false);
   } finally {
@@ -219,6 +262,7 @@ test("Copilot install gives manual recovery instructions if add rollback fails",
   const f = fixture();
   mkdirSync(f.cavemanHome, { recursive: true });
   writeFileSync(join(f.cavemanHome, "integrations"), "not a directory");
+  f.env.COPILOT_GET_JSON = JSON.stringify({ caveman: registration(f) });
   f.env.COPILOT_REMOVE_EXIT = "9";
   try {
     const result = await install(f);
@@ -227,6 +271,7 @@ test("Copilot install gives manual recovery instructions if add rollback fails",
     assert.deepEqual(f.calls(), [
       ["mcp", "list", "--json"],
       ["mcp", "add", "caveman", "--", f.mcpCommand, ...f.mcpArgs],
+      ["mcp", "get", "caveman", "--json"],
       ["mcp", "remove", "caveman"],
     ]);
     assert.equal(existsSync(f.recordPath()), false);

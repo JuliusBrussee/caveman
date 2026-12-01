@@ -17562,6 +17562,26 @@ function parseCopilotJson(output: string, operation: string): Record<string, unk
   return parsed as Record<string, unknown>;
 }
 
+// copilotRegistrationStillOurs re-reads the live registration so rollback only
+// removes the entry this run wrote. Another process can replace it between
+// `add` and a failed ownership write; removing that would destroy their change.
+function copilotRegistrationStillOurs(
+  copilot: string,
+  serverName: string,
+  expected: CopilotMcpRegistration,
+): { matching: true } | { matching: false; reason: string } {
+  try {
+    const current = parseCopilotJson(copilotJson(copilot, ["mcp", "get", serverName, "--json"], "get"), "get");
+    const registration = copilotMcpRegistration(current[serverName]);
+    if (!registration || canonicalize(registration) !== canonicalize(expected)) {
+      return { matching: false, reason: "its registration changed before rollback" };
+    }
+    return { matching: true };
+  } catch (error) {
+    return { matching: false, reason: `its registration could not be verified (${(error as Error).message})` };
+  }
+}
+
 function installCopilotMcp(mcp: { command: string; args: string[] }, serverName: string): number {
   const copilot = which("copilot");
   if (!copilot) throw new Error("copilot CLI not found on PATH; install GitHub Copilot CLI first");
@@ -17582,6 +17602,10 @@ function installCopilotMcp(mcp: { command: string; args: string[] }, serverName:
   try {
     durableAtomicWriteFile(ownershipPath, Buffer.from(`${JSON.stringify(ownership)}\n`));
   } catch (error) {
+    const stillOurs = copilotRegistrationStillOurs(copilot, serverName, ownership);
+    if (!stillOurs.matching) {
+      throw new Error(`Copilot MCP '${serverName}' was added but its ownership record could not be saved at ${ownershipPath}: ${(error as Error).message}; ${stillOurs.reason}, so it was left in place; inspect it with \`copilot mcp get ${serverName} --json\` and remove it manually if Caveman should not own it.`);
+    }
     try {
       copilotJson(copilot, ["mcp", "remove", serverName], "remove");
     } catch (rollbackError) {
