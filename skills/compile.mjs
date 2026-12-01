@@ -268,14 +268,12 @@ if (existsSync(join(repoRoot, "src", "rules"))) {
   try {
     rule = activationRule(readFileSync(join(here, "caveman", "SKILL.md"), "utf8"));
     init = embedRuleBody(readFileSync(initPath, "utf8"), rule);
-    const modeBodies = {
-      caveman: readFileSync(join(here, "caveman", "SKILL.md"), "utf8").slice(
-        readFileSync(join(here, "caveman", "SKILL.md"), "utf8").indexOf("\n---\n", 4) + 5,
-      ).trim(),
-      ultracave: readFileSync(join(here, "ultracave", "SKILL.md"), "utf8").slice(
-        readFileSync(join(here, "ultracave", "SKILL.md"), "utf8").indexOf("\n---\n", 4) + 5,
-      ).trim(),
-    };
+    const modeBodies = Object.fromEntries(["caveman", "ultracave", "megacave"].map((id) => {
+      const source = readFileSync(join(here, id, "SKILL.md"), "utf8");
+      const frontmatterEnd = source.indexOf("\n---\n", 4);
+      if (frontmatterEnd < 0) throw new Error(`${id}/SKILL.md frontmatter is not closed`);
+      return [id, source.slice(frontmatterEnd + 5).trim()];
+    }));
     init = embedModeBodies(init, modeBodies);
   } catch (error) {
     die(error.message);

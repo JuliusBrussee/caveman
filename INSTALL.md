@@ -274,13 +274,19 @@ VS Code can install plugins in Claude's format, and this repo is one.
 1. Turn on agent plugins with the `chat.plugins.enabled` setting.
 2. Open the Command Palette, run **Chat: Install Plugin From Source**, and paste `https://github.com/JuliusBrussee/caveman`.
 
-This plugin path installs the skills only; it does not create Copilot's native prompt files or load this repo's Claude hooks. To create the native `/caveman` and `/ultracave` prompts for a repository, run this at its root:
+This plugin path installs the skills only; it does not create Copilot's native prompt files or load this repo's Claude hooks. To create Copilot Chat prompts for a repository, run this at its root:
 
 ```bash
 npx -y github:JuliusBrussee/caveman -- --only copilot --with-init
 ```
 
-The initializer writes `.github/prompts/caveman.prompt.md`, `.github/prompts/ultracave.prompt.md`, and `.github/copilot-instructions.md`. Use `/caveman` or `/ultracave` in Copilot Chat. It also adds rule files for Cursor, Windsurf, Cline, and `AGENTS.md`.
+Or, from a Caveman checkout, run the standalone initializer:
+
+```bash
+node src/tools/caveman-init.js --only copilot
+```
+
+The initializer writes 14 native prompt files under `.github/prompts/`. In Copilot Chat, use `/caveman`, `/ultracave`, or `/megacave` for voice modes; use `/caveman-agent`, `/caveman-run`, `/caveman-setup`, `/caveman-stats`, `/caveman-learn`, `/caveman-status`, `/caveman-convert`, `/caveman-compress`, `/caveman-explore`, `/caveman-cloud`, or `/caveman-login` to invoke the corresponding Caveman CLI workflow. The agent and run prompts ask for a missing agent or command instead of guessing. Conversion starts with `--dry-run`, and the prompts preserve CLI confirmation and safety behavior. These Copilot Chat prompts are distinct from the native agents installed for Copilot CLI. Copilot Chat's own requests are not routed through Caveman or counted by its proxy. The initializer also adds `.github/copilot-instructions.md` and rule files for Cursor, Windsurf, Cline, and `AGENTS.md`.
 
 ### GitHub Copilot CLI
 

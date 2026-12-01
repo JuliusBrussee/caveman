@@ -46,8 +46,8 @@ export function embedRuleBody(source, body) {
 export function embedModeBodies(source, bodies) {
   const literal = /^const MODE_BODIES = \{[^]*?\};$/m;
   if (!literal.test(source)) throw new Error("caveman-init.js: `const MODE_BODIES = {...};` not found");
-  if (!Object.hasOwn(bodies, "caveman") || !Object.hasOwn(bodies, "ultracave")) {
-    throw new Error("mode bodies must contain caveman and ultracave");
+  if (!Object.hasOwn(bodies, "caveman") || !Object.hasOwn(bodies, "ultracave") || !Object.hasOwn(bodies, "megacave")) {
+    throw new Error("mode bodies must contain caveman, ultracave, and megacave");
   }
   const encoded = JSON.stringify(bodies, null, 2)
     .replace(/</g, "\\u003c")

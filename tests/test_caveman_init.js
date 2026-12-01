@@ -10,6 +10,19 @@ const { execFileSync, spawnSync } = require('child_process');
 
 const ROOT = path.resolve(__dirname, '..');
 const INIT = path.join(ROOT, 'src', 'tools', 'caveman-init.js');
+const COPILOT_CLI_PROMPTS = {
+  'caveman-agent': ['caveman <agent>', /if.*agent.*missing.*ask/i],
+  'caveman-run': ['caveman run -- <command>', /if.*command.*missing.*ask/i],
+  'caveman-setup': ['caveman setup'],
+  'caveman-stats': ['caveman stats'],
+  'caveman-learn': ['caveman learn'],
+  'caveman-status': ['caveman status'],
+  'caveman-convert': ['caveman tools convert --dry-run', /--dry-run/],
+  'caveman-compress': ['caveman tools compress'],
+  'caveman-explore': ['caveman explore'],
+  'caveman-cloud': ['caveman cloud'],
+  'caveman-login': ['caveman login'],
+};
 
 let passed = 0;
 let failed = 0;
@@ -60,8 +73,8 @@ test('greenfield: creates all rule files with proper frontmatter', (tmp) => {
 test('idempotent: re-running on a clean install skips all', (tmp) => {
   runInit(tmp);
   const out = runInit(tmp);
-  // 8 repo targets skipped-already-installed + openclaw skipped (no workspace)
-  assert.match(out, /9 skipped/);
+  // 20 repo targets skipped-already-installed + openclaw skipped (no workspace)
+  assert.match(out, /21 skipped/);
   assert.doesNotMatch(out, /[1-9]\d* added/);
 });
 
@@ -120,13 +133,17 @@ for (const [agent, file] of [
 test('--dry-run: announces but writes nothing', (tmp) => {
   const out = runInit(tmp, '--dry-run');
   assert.match(out, /\(dry run\)/);
-  assert.match(out, /8 added/);
+  assert.match(out, /20 added/);
   assert.ok(!fs.existsSync(path.join(tmp, '.cursor')));
   assert.ok(!fs.existsSync(path.join(tmp, '.windsurf')));
   assert.ok(!fs.existsSync(path.join(tmp, '.clinerules')));
   assert.ok(!fs.existsSync(path.join(tmp, '.github/copilot-instructions.md')));
   assert.ok(!fs.existsSync(path.join(tmp, '.github/prompts/caveman.prompt.md')));
   assert.ok(!fs.existsSync(path.join(tmp, '.github/prompts/ultracave.prompt.md')));
+  assert.ok(!fs.existsSync(path.join(tmp, '.github/prompts/megacave.prompt.md')));
+  for (const name of Object.keys(COPILOT_CLI_PROMPTS)) {
+    assert.ok(!fs.existsSync(path.join(tmp, '.github/prompts', `${name}.prompt.md`)));
+  }
   assert.ok(!fs.existsSync(path.join(tmp, '.opencode')));
   assert.ok(!fs.existsSync(path.join(tmp, 'AGENTS.md')));
 });
@@ -139,9 +156,9 @@ test('--only filters to one target', (tmp) => {
 });
 
 test('--only copilot creates native prompt files and skips/reruns/forces/dry-runs them', (tmp) => {
-  runInit(tmp, '--only', 'copilot');
+  assert.match(runInit(tmp, '--only', 'copilot'), /15 added/);
 
-  for (const mode of ['caveman', 'ultracave']) {
+  for (const mode of ['caveman', 'ultracave', 'megacave']) {
     const prompt = path.join(tmp, '.github/prompts', `${mode}.prompt.md`);
     assert.ok(fs.existsSync(prompt));
     const body = fs.readFileSync(prompt, 'utf8');
@@ -156,8 +173,10 @@ test('--only copilot creates native prompt files and skips/reruns/forces/dry-run
 
   const caveman = fs.readFileSync(path.join(tmp, '.github/prompts/caveman.prompt.md'), 'utf8');
   const ultracave = fs.readFileSync(path.join(tmp, '.github/prompts/ultracave.prompt.md'), 'utf8');
+  const megacave = fs.readFileSync(path.join(tmp, '.github/prompts/megacave.prompt.md'), 'utf8');
   assert.match(caveman, /Respond terse like smart caveman/);
   assert.match(ultracave, /Payload only/);
+  assert.match(megacave, /以文言答/);
 
   const cavemanOriginal = caveman;
   fs.writeFileSync(path.join(tmp, '.github/prompts/caveman.prompt.md'), cavemanOriginal + '\nOld body.\n');
@@ -171,11 +190,26 @@ test('--only copilot creates native prompt files and skips/reruns/forces/dry-run
   );
 
   fs.writeFileSync(path.join(tmp, '.github/prompts/caveman.prompt.md'), 'Keep me.\n');
-  assert.match(runInit(tmp, '--only', 'copilot', '--force', '--dry-run'), /2 overwritten/);
+  assert.match(runInit(tmp, '--only', 'copilot', '--force', '--dry-run'), /14 overwritten/);
   assert.strictEqual(
     fs.readFileSync(path.join(tmp, '.github/prompts/caveman.prompt.md'), 'utf8'),
     'Keep me.\n',
   );
+});
+
+test('--only copilot creates CLI prompts with explicit command and safety guidance', (tmp) => {
+  runInit(tmp, '--only', 'copilot');
+  const prompts = path.join(tmp, '.github/prompts');
+  for (const [name, [command, ...rules]] of Object.entries(COPILOT_CLI_PROMPTS)) {
+    const file = path.join(prompts, `${name}.prompt.md`);
+    assert.ok(fs.existsSync(file), `${name}.prompt.md must exist`);
+    const body = fs.readFileSync(file, 'utf8');
+    assert.match(body, /^---\ndescription:/);
+    assert.ok(body.includes(command), `${name}.prompt.md must invoke ${command}`);
+    for (const rule of rules) assert.match(body, rule);
+    assert.match(body, /never.*guess|do not guess/i);
+    assert.match(body, /do not claim Copilot Chat traffic is routed|Copilot Chat's own requests are not routed/i);
+  }
 });
 
 test('detects sentinel and skips files that already have caveman content', (tmp) => {
