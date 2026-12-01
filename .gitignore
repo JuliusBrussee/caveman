@@ -19,6 +19,9 @@ tmp-starcharts/
 
 # Engine stack build artifacts
 node_modules/
+packages/cli/tests/copilot
+packages/cli/tests/copilot.cmd
+packages/cli/tests/.copilot-launch.runtime.cjs
 bin/caveman-engine
 bin/caveman-proxy
 bin/caveman-wasm
