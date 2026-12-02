@@ -504,28 +504,39 @@ def verify_copilot_plugin() -> None:
 
     # The shipped skills are the `output` suite: the modes that work in any chat.
     registry = read_json(ROOT / "skills/registry.json")
-    expected_skills = sorted(registry["suites"]["output"])
-    ensure(expected_skills, "the skills registry declares no output-suite skills")
+    # The plugin ships the output suite from `skills/`, plus skills authored under
+    # `.copilot/skills/` for this host only. Each source is checked against the
+    # directory it actually came from.
+    output_suite = sorted(registry["suites"]["output"])
+    ensure(output_suite, "the skills registry declares no output-suite skills")
+    copilot_only_root = ROOT / ".copilot/skills"
+    copilot_only = (
+        sorted(entry.name for entry in copilot_only_root.iterdir() if entry.is_dir())
+        if copilot_only_root.is_dir() else []
+    )
+    sources = {name: ROOT / "skills" / name for name in output_suite}
+    sources.update({name: copilot_only_root / name for name in copilot_only})
+    expected_skills = sorted(sources)
     skills_root = ROOT / ".copilot-plugin/skills"
     ensure(skills_root.is_dir(), "missing .copilot-plugin/skills/")
     packaged = sorted(entry.name for entry in skills_root.iterdir() if entry.is_dir())
     ensure(
         packaged == expected_skills,
-        f"plugin skills must be exactly the output suite {expected_skills}, found {packaged}",
+        f"plugin skills must be exactly {expected_skills}, found {packaged}",
     )
     for name in expected_skills:
         ensure(
             (skills_root / name / "SKILL.md").is_file(),
             f"packaged skill {name} has no SKILL.md",
         )
-        for source in sorted((ROOT / "skills" / name).iterdir()):
+        for source in sorted(sources[name].iterdir()):
             if not source.is_file():
                 continue
             mirror = skills_root / name / source.name
             ensure(mirror.is_file(), f"plugin mirror missing skills/{name}/{source.name}")
             ensure(
                 mirror.read_text(encoding="utf-8") == source.read_text(encoding="utf-8"),
-                f"plugin skill copy drifted from skills/{name}/{source.name}",
+                f"plugin skill copy drifted from {source.relative_to(ROOT)}",
             )
 
     # The agent set comes from the installer, so the plugin and the installer

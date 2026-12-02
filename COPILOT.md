@@ -73,6 +73,7 @@ not change how Copilot talks to a model.
 | `.copilot-plugin/` | The installable package | **No** — generated |
 | `.github/plugin/marketplace.json` | The catalog the CLI reads | **No** — generated |
 | `skills/caveman-context/SKILL.md` | Teaches the agent to compress and retrieve through the MCP tools | Yes |
+| `.copilot/skills/blocks/SKILL.md` | Copilot-only: use the repository blocks instead of retyping a script | Yes |
 | `installer/lib/copilot-agents.js` | The CLI agents the installer writes to `$COPILOT_HOME/agents/` | Yes |
 | `installer/install.js` | The `--only copilot` provider entry | Yes |
 | `src/tools/caveman-init.js` | Generates the Copilot Chat prompt files | Yes |
@@ -200,6 +201,38 @@ and the proxy's environment, and is sent only in `x-cave-api-key`.
 
 GitHub-hosted Copilot models, subscription sign-in, and Copilot Auto are not
 routed this way. Plain `caveman run --copilot` is unchanged.
+
+## Use the repository's blocks
+
+Blocks are verified scripts a repository keeps under `.blocks/`. Copilot reaches
+them two ways.
+
+**Instructions.** `caveman-blocks init` creates `.blocks/` and writes a managed
+section into `AGENTS.md`. Copilot reads `AGENTS.md`, and the nearest file in the
+directory tree wins, so the rules and the block index arrive with no
+Copilot-specific setup. Commit both files.
+
+**The `blocks` skill** shipped by this plugin tells the agent to read
+`.blocks/INDEX.md` and run a block instead of writing a Python heredoc. Blocks
+live in the repository, so the skill only acts where `init` has run.
+
+Verified in a real session: asked for the top-level keys of a JSON file, the agent
+read `.blocks/`, ran `caveman-blocks run json-peek --path sample.json`, and
+answered from that output.
+
+`caveman-blocks` is not always on `PATH`. The skill falls back to
+`$CAVEMAN_BLOCKS_BIN`, then `~/.caveman/bin/caveman-blocks`, then
+`~/.local/share/caveman-blocks/bin/caveman-blocks`.
+
+### The hint hook is not wired
+
+Blocks documents a Copilot adapter — `postToolUse` returning `additionalContext`,
+configured at `~/.copilot/hooks/blocks.json` — but its installer accepts
+`--harness claude-code|codex|cursor|opencode` only. Driving
+`caveman-blocks hook --harness generic` with a Copilot payload returned an empty
+hint in every phase and payload shape tried, and `caveman-blocks stats` recorded
+no session. This plugin therefore registers no block hook: the skill and
+`AGENTS.md` are the paths that work today.
 
 ## Regenerate the plugin package
 

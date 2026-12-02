@@ -43,6 +43,10 @@ const MARKETPLACE_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/marketplace.
 // work in any chat with no CLI present.
 const SKILL_IDS = ["caveman", "ultracave", "megacave"];
 
+// Copilot-only skills, authored here rather than in skills/ because no other
+// host receives them. They are behaviour for this host's session, not a voice.
+const COPILOT_SKILL_IDS = ["blocks"];
+
 const manifestSourcePath = join(here, "plugin.json");
 let manifestSource;
 try {
@@ -114,6 +118,17 @@ for (const id of SKILL_IDS) {
     if (!statSync(source).isFile()) die(`skills/${id}/${entry} is not a file; the plugin ships flat skills`);
     files.set(`skills/${id}/${entry}`, readFileSync(source, "utf8"));
   }
+}
+for (const id of COPILOT_SKILL_IDS) {
+  const dir = join(here, "skills", id);
+  if (!existsSync(dir)) die(`.copilot/skills/${id} is missing`);
+  for (const entry of readdirSync(dir).sort()) {
+    const source = join(dir, entry);
+    if (!statSync(source).isFile()) die(`.copilot/skills/${id}/${entry} is not a file; the plugin ships flat skills`);
+    files.set(`skills/${id}/${entry}`, readFileSync(source, "utf8"));
+  }
+  // A copied directory with no SKILL.md would publish a skill the host ignores.
+  if (!files.has(`skills/${id}/SKILL.md`)) die(`.copilot/skills/${id} has no SKILL.md`);
 }
 for (const agent of agentModes) {
   files.set(`com.github.copilot/agents/${agent.name}.agent.md`, agentFile(agent));
@@ -219,5 +234,5 @@ for (const [path, contents] of [...files].sort(([a], [b]) => (a < b ? -1 : a > b
 mkdirSync(dirname(marketplacePath), { recursive: true });
 writeFileSync(marketplacePath, marketplaceJson);
 console.error(
-  `compiled the Copilot plugin: ${SKILL_IDS.length} skill(s), ${agentModes.length} agent(s), version ${repoVersion}`,
+  `compiled the Copilot plugin: ${SKILL_IDS.length + COPILOT_SKILL_IDS.length} skill(s), ${agentModes.length} agent(s), version ${repoVersion}`,
 );
