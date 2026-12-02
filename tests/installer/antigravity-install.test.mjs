@@ -47,14 +47,14 @@ function writeFakeAgy(file, options = {}) {
   const { exitCode = 0 } = options;
   if (IS_WIN) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(path.replace(/\.exe$/, '.js'),
+    fs.writeFileSync(file.replace(/\.exe$/, '.js'),
       "const fs = require('node:fs');\n"
       + 'const args = process.argv.slice(2);\n'
       + "if (args[0] === 'plugin' && args[1] === 'list') { console.log('{\"name\": \"caveman\"}'); process.exit(0); }\n"
       + 'const lines = [...args];\n'
       + "fs.appendFileSync(process.env.CAVEMAN_TEST_RECORD, lines.join('\\n') + '\\n');\n"
       + `process.exit(${exitCode});\n`);
-    fs.writeFileSync(path.replace(/\.exe$/, '.cmd'),
+    fs.writeFileSync(file.replace(/\.exe$/, '.cmd'),
       '@echo off\r\n'
       + '"%~dp0\\node.exe" "%~dp0\\agy.js" %*\r\n');
   } else {
