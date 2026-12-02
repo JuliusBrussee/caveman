@@ -120,7 +120,13 @@ function copilotToolsPayload() {
 async function runCopilotSession() {
 
   const requests = [];
-  let upstreamFinished = false;
+  // Both sides stamp when their event happened, and the assertion compares the
+  // stamps. A boolean checked against a fixed pause was decided by process
+  // scheduling: on a loaded runner the child's first write could land after the
+  // pause expired even though streaming worked.
+  const markerDir = mkdtempSync(join(tmpdir(), "cave-copilot-marker-"));
+  const firstChunkMarker = join(markerDir, "first-chunk");
+  const upstreamFinishedMarker = join(markerDir, "upstream-finished");
   const upstream = createServer((request, response) => {
     let rawBody = "";
     request.setEncoding("utf8");
@@ -137,9 +143,14 @@ async function runCopilotSession() {
         "cache-control": "no-cache",
       });
       response.write('data: {"id":"chatcmpl-test","object":"chat.completion.chunk","model":"gpt-4.1","choices":[{"index":0,"delta":{"content":"streamed"},"finish_reason":null}]}\n\n');
-      await new Promise((resolve) => setTimeout(resolve, 350));
+      // Hold the stream open long enough that local scheduling noise cannot
+      // reorder the two events. A proxy that buffered the response would finish
+      // first and fail the comparison below.
+      await new Promise((resolve) => setTimeout(resolve, 3_000));
       response.write('data: {"id":"chatcmpl-test","object":"chat.completion.chunk","model":"gpt-4.1","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":12,"completion_tokens":2,"total_tokens":14}}\n\n');
-      response.end("data: [DONE]\n\n", () => { upstreamFinished = true; });
+      response.end("data: [DONE]\n\n", () => {
+        writeFileSync(upstreamFinishedMarker, String(Date.now()));
+      });
     });
   });
   await new Promise((resolve, reject) => {
@@ -155,7 +166,6 @@ async function runCopilotSession() {
   const copilotBin = join(binDir, process.platform === "win32" ? "copilot.cmd" : "copilot");
   const copilotScript = join(binDir, "copilot-e2e.cjs");
   const mcpScript = join(binDir, "caveman-mcp-e2e.cjs");
-  const firstChunkMarker = join(caveHome, "first-chunk");
   const sentPath = join(caveHome, "sent-body.json");
   const registration = { source: "user", command: "caveman-mcp", args: [] };
   let proxy = null;
@@ -225,7 +235,7 @@ const chunks = [];
 for (;;) {
   const { done, value } = await reader.read();
   if (done) break;
-  if (chunks.length === 0) fs.writeFileSync(${JSON.stringify(firstChunkMarker)}, "received");
+  if (chunks.length === 0) fs.writeFileSync(${JSON.stringify(firstChunkMarker)}, String(Date.now()));
   chunks.push(Buffer.from(value).toString("utf8"));
 }
 process.stdout.write(JSON.stringify({
@@ -280,15 +290,21 @@ process.stdout.write(JSON.stringify({
       env,
       timeoutMs: 20_000,
     });
-    const markerDeadline = Date.now() + 5_000;
-    while (!existsSync(firstChunkMarker) && Date.now() < markerDeadline) {
+    const markerDeadline = Date.now() + 10_000;
+    while ((!existsSync(firstChunkMarker) || !existsSync(upstreamFinishedMarker)) && Date.now() < markerDeadline) {
       if (proxy.exitCode !== null) throw new Error(`proxy exited (${proxy.exitCode}): ${proxyStderr}`);
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
-    const streamedBeforeUpstreamFinished = existsSync(firstChunkMarker) && !upstreamFinished;
     const result = await runPromise;
     assert.equal(result.code, 0, `${result.stderr}\n${proxyStderr}`);
-    assert.ok(streamedBeforeUpstreamFinished, "Copilot must receive the first SSE chunk before upstream completes");
+    // Compare when each side's event happened. Streaming means the client read a
+    // chunk while the upstream still held the stream, so its stamp is earlier.
+    const firstChunkAt = Number(readFileSync(firstChunkMarker, "utf8"));
+    const upstreamFinishedAt = Number(readFileSync(upstreamFinishedMarker, "utf8"));
+    assert.ok(
+      firstChunkAt < upstreamFinishedAt,
+      `the first SSE chunk must arrive before the upstream finishes (chunk ${firstChunkAt} >= finished ${upstreamFinishedAt})`,
+    );
     const child = JSON.parse(result.stdout);
     assert.equal(child.status, 200);
     assert.match(child.contentType, /text\/event-stream/i);
@@ -346,7 +362,7 @@ process.stdout.write(JSON.stringify({
   } finally {
     await stopChild(proxy);
     await closeServer(upstream);
-    for (const dir of [home, caveHome, binDir]) rmSync(dir, { recursive: true, force: true });
+    for (const dir of [home, caveHome, binDir, markerDir]) rmSync(dir, { recursive: true, force: true });
   }
 }
 
