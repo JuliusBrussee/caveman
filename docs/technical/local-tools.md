@@ -11,8 +11,10 @@ Register recovery server with detected agents:
 caveman tools mcp install
 ```
 
-Run `caveman tools mcp uninstall` to remove registration. Direct server binary,
-`caveman-mcp`, communicates over standard input and output.
+Run `caveman tools mcp uninstall` to remove registration. Copilot CLI is not in
+the detected list; register it by name with
+`caveman tools mcp install copilot`. Direct server binary, `caveman-mcp`,
+communicates over standard input and output.
 
 It exposes five tool classes:
 

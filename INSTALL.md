@@ -241,6 +241,14 @@ there). VS Code reads the same `hooks/` folder, but its
 documented session output is shaped differently and this path is untested
 there: for VS Code Copilot Chat, use `--with-init` for always-on.
 
+Caveman's recovery tools are a separate, opt-in registration:
+`caveman tools mcp install copilot` runs `copilot mcp add` and records what it
+wrote, so `caveman tools mcp uninstall copilot` removes only that entry and
+leaves a registration you made yourself alone. Registering the server exposes
+Caveman's tools to Copilot; it does not compress or meter Copilot model
+traffic. To route one session through a user-owned OpenAI-compatible model
+instead, use `caveman run --copilot --proxy --model <id>`.
+
 Everything Copilot in this repository, and which piece to pick, is in
 [`COPILOT.md`](COPILOT.md).
 

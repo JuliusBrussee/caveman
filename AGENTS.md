@@ -114,6 +114,26 @@ node .github/scripts/check-doc-links.mjs <files>  # documentation links
 Run the narrowest suite for what you changed first, then `verify_repo.py`.
 `npm run test:windows` covers Windows path handling.
 
+Three local-environment traps in the CLI suite:
+
+- Tests that assert file permission bits fail under a group-writable `umask`
+  (for example `0002`). Run the suite with `umask 0022`.
+- A locale that formats numbers with a comma decimal separator (for example
+  `pt_BR`) fails output assertions such as `1200` becoming `1.200`. Set
+  `LANG=en_US.UTF-8`.
+- The launcher SIGINT test (`agent-shortcut`) and the detached-scan test
+  (`learn-autopilot`) are timing-sensitive at `--test-concurrency=4` on a loaded
+  machine; they pass with `--test-concurrency=1`.
+- `node:sqlite` returns a BLOB column as a `Uint8Array`, where `toString("utf8")`
+  yields comma-separated byte values instead of text. Wrap it in `Buffer.from()`
+  before any string test on a stored original.
+
+`npm pack --json` changed shape in npm 12: it now returns an object keyed by
+package name where callers expect an array. Two checks written for the older
+shape fail on npm 12 and predate the Copilot work:
+`tests/delegate-packaging.runtime.mjs` and the `Package Contents` check in
+`tests/verify_repo.py` (both report `unexpected npm pack manifest`).
+
 ## Commits and pull requests
 
 - Work in a clean branch or worktree off `origin/main`; never commit or push

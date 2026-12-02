@@ -791,12 +791,19 @@ func (c *engineCompressor) RetrieveOriginal(handle, query string) ([]byte, error
 // Wrappers must match a selected host's endpoint against the running proxy, not
 // a configuration file that may have changed after this listener started.
 func ProviderUpstreams(cfg config.Config) map[string]string {
-	return map[string]string{
+	upstreams := map[string]string{
 		"anthropic":    cfg.BaseURL("anthropic", "https://api.anthropic.com"),
 		"openai":       cfg.BaseURL("openai", "https://api.openai.com"),
 		"gemini":       cfg.BaseURL("gemini", "https://generativelanguage.googleapis.com"),
 		"openai-codex": strings.TrimSuffix(gateway.DefaultChatGPTUpstream, "/codex"),
 	}
+	// The legacy OpenAI-compatible adapter is opt-in, so publish its upstream
+	// only when an operator configured one. Wrappers use this to prove the live
+	// listener can serve /compat/ before routing a client through it.
+	if upstream := cfg.BaseURL("openai_compatible", ""); upstream != "" {
+		upstreams["openai_compatible"] = upstream
+	}
+	return upstreams
 }
 
 func buildAdapters(cfg config.Config) []providers.Adapter {
