@@ -129,18 +129,31 @@ decides where Copilot sends the request.
 
 ## Compress in the agent
 
-The `caveman-context` skill tells the agent to call `caveman_compress` before
-reasoning over a large tool result, and `caveman_retrieve` when the answer needs
-an exact value. Both are MCP tools, so this needs
-`caveman tools mcp install copilot` and nothing else:
+Two things work without a proxy, so they work under Auto model selection too.
 
-- no proxy, so it works on a subscription plan;
-- no base URL, so it survives a plan that forces Auto;
-- independent of Fusion.
+**Keep bulk out of the context.** The `caveman-context` skill tells the agent to
+run a command that may print a lot through the shrinker:
 
-The trade-off is that the model decides. A session that read an 18 KB log did
-call `caveman_compress` and answered from the compressed form, but a model that
-ignores the skill falls back to the host's own output handling.
+```bash
+caveman tools shrink -- <command>
+```
+
+The original goes to the local recovery store, only a compact form enters the
+context, and the exit code is preserved. Measured on a 121-line, 13.5 KB log in a
+two-request session: provider input tokens went from 36,672 to 32,589, a saving
+of 11% on the session and 4,087 tokens on every turn that would otherwise carry
+the log.
+
+**Compress text the agent already holds.** `caveman_compress` returns a smaller
+form plus a `recovery_handle`. It does not refund tokens for a payload that
+already entered the context, which is why the shrinker above is the better tool
+when the agent controls the command.
+
+`caveman_retrieve` returns the exact original for a handle, for answers that
+depend on a value a compact form summarized away.
+
+All three are MCP tools, so this needs `caveman tools mcp install copilot` and
+nothing else.
 
 ## Route one session through the proxy (launcher)
 
