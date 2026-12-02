@@ -180,6 +180,33 @@ not route, compress, or meter Copilot model traffic.
 `caveman-mcp` binary itself serves compression, recovery, statistics, and TOON
 tools over standard input and output.
 
+### `provider`
+
+Register the local proxy as a Copilot BYOK provider, so the model shows in
+Copilot's model picker without a per-session launcher.
+
+```bash
+caveman tools provider install copilot --model <id>
+caveman tools provider uninstall copilot
+```
+
+The entry is written to `$COPILOT_HOME/providers.json`, or to the file named by
+`COPILOT_PROVIDERS_CONFIG`, with a provider of type `openai` whose base URL is
+the proxy's `/compat/v1`. The model appears as `caveman/<id>`. Install adds one
+model at a time and is idempotent; re-running with a new port refreshes the base
+URL. Sibling providers, their models, and unrecognised keys are preserved, and a
+provider named `caveman` that Caveman did not write is refused rather than
+replaced. Uninstall removes the entry only while it still matches the ownership
+record.
+
+No credential is written. Copilot stores that file as plain text and does not
+expand environment variables, so a token belongs in the environment, not there.
+The proxy must already run in `compress` mode with `CAVEMAN_RECOVERY=mcp` and a
+configured `providers.openai_compatible.base_url`.
+
+Auto model selection does not include locally registered providers, so a plan
+that offers only Auto bypasses this path. See [Copilot](../../COPILOT.md).
+
 ### `hooks`
 
 Install or inspect supported agent hooks. Hooks add local context and compact

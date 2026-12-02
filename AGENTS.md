@@ -66,8 +66,9 @@ Read the one for the folder you touch.
   new skill directory installs into every user's agent; name it in a code span
   in `README.md` or here, or `tests/verify_repo.py` fails. Shipped skills:
   `caveman`, `ultracave`, `megacave`, `caveman-commit`, `caveman-review`,
-  `caveman-help`, `caveman-stats`, `caveman-compress`, `cavecrew`,
-  `caveman-setup`, `caveman-discover`, `caveman-learn`, `caveman-manage`,
+  `caveman-help`, `caveman-stats`, `caveman-compress`, `caveman-context`,
+  `cavecrew`, `caveman-setup`, `caveman-discover`, `caveman-learn`,
+  `caveman-manage`,
   `caveman-optimize`, `caveman-explore`, `caveman-evidence-review`,
   `investigate-first`, `lean-build`, `surgical-patch`, `safe-refactor`,
   `migration`, `verify-and-stop`.

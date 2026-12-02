@@ -391,6 +391,7 @@ const TOOL_DISCOVERY: DiscoveryGroup[] = [
   ] },
   { heading: "execute", verbs: [
     { verb: "mcp", description: "add or remove agent recovery tools" },
+    { verb: "provider", description: "add or remove a Copilot BYOK provider" },
     { verb: "hooks", description: "install or remove agent hooks" },
     { verb: "browse", description: "browse through compressed browser tools" },
     { verb: "skills", description: "install agent skills, optionally as pixels" },
@@ -450,6 +451,17 @@ const TOOL_HANDLERS: Record<string, CommandHandler> = {
       return mcpUninstall(target, flagFrom(argv, "--server", "caveman"));
     }
     return mcpUsage();
+  },
+  provider: (argv) => {
+    if (argv[0] === "install") {
+      const target = positionalAfterOptions(argv.slice(1), new Set(["--server", "--model"]));
+      return providerInstall(target, flagFrom(argv, "--model", ""), flagFrom(argv, "--server", "caveman"));
+    }
+    if (argv[0] === "uninstall") {
+      const target = positionalAfterOptions(argv.slice(1), new Set(["--server"]));
+      return providerUninstall(target, flagFrom(argv, "--server", "caveman"));
+    }
+    return providerUsage();
   },
   hooks: hooksCmd,
   browse,
@@ -17758,6 +17770,208 @@ function uninstallCopilotMcp(serverName: string): void {
     throw new Error(`Copilot MCP '${serverName}' registration was removed, but its ownership record cleanup failed at ${ownershipPath}: ${(error as Error).message}; remove the stale ownership record manually`);
   }
   process.stderr.write(`${mark("ok")} Copilot CLI: ${serverName} MCP tool removed\n`);
+}
+
+// ── Copilot BYOK provider (a persistent model in the picker) ─────────────────
+//
+// Copilot reads ~/.copilot/providers.json, or $COPILOT_PROVIDERS_CONFIG when set,
+// for user-registered providers. An entry of type "openai" pointed at the proxy's
+// /compat/v1 base URL puts the Caveman layer in front of the model for every
+// session, without the per-session launcher.
+//
+// That file stores credentials as plain text and does not expand $VARS, so this
+// writes none. The local proxy trusts a loopback caller unless the operator
+// exported CAVEMAN_AUTH_TOKEN, and a token belongs in the environment, not in a
+// file Copilot documents as shareable-by-accident.
+
+type CopilotByokProvider = { name: string; type: string; baseUrl: string; [key: string]: unknown };
+type CopilotByokModel = { id: string; provider: string; [key: string]: unknown };
+type CopilotProviderOwnership = { provider: CopilotByokProvider; models: string[]; path: string };
+
+function copilotConfigDir(): string {
+  const override = process.env.COPILOT_HOME?.trim();
+  return override ? override : join(homedir(), ".copilot");
+}
+
+function copilotProvidersFile(): string {
+  const override = process.env.COPILOT_PROVIDERS_CONFIG?.trim();
+  return override ? override : join(copilotConfigDir(), "providers.json");
+}
+
+function copilotProviderOwnershipPath(serverName: string): string {
+  return join(cavemanHome(), "integrations", "copilot-provider", `${serverName}.json`);
+}
+
+function readCopilotRegistry(path: string): Record<string, unknown> {
+  if (!existsSync(path)) return {};
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(path, "utf8"));
+  } catch (error) {
+    throw new Error(`${path} is not valid JSON: ${(error as Error).message}; repair or move it before installing`);
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error(`${path} must contain a JSON object`);
+  }
+  return parsed as Record<string, unknown>;
+}
+
+function copilotRegistryList(registry: Record<string, unknown>, key: string): unknown[] {
+  const value = registry[key];
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) throw new Error(`providers.json: "${key}" must be an array`);
+  return value;
+}
+
+function copilotByokProvider(value: unknown): CopilotByokProvider | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const entry = value as Record<string, unknown>;
+  if (typeof entry.name !== "string" || typeof entry.type !== "string" || typeof entry.baseUrl !== "string") return null;
+  return entry as CopilotByokProvider;
+}
+
+function copilotByokModel(value: unknown): CopilotByokModel | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const entry = value as Record<string, unknown>;
+  if (typeof entry.id !== "string" || typeof entry.provider !== "string") return null;
+  return entry as CopilotByokModel;
+}
+
+// installCopilotProvider adds a provider entry and a model to Copilot's BYOK
+// registry. It never invents a credential and never replaces a provider this
+// tool did not write.
+function installCopilotProvider(serverName: string, model: string): number {
+  const path = copilotProvidersFile();
+  const ownershipPath = copilotProviderOwnershipPath(serverName);
+  const endpoint = standaloneProxyEndpoint();
+  const baseUrl = new URL("/compat/v1", `http://${endpoint.listen}`).toString();
+
+  let ownership: CopilotProviderOwnership | null = null;
+  if (existsSync(ownershipPath)) {
+    try {
+      const parsed = JSON.parse(readFileSync(ownershipPath, "utf8")) as CopilotProviderOwnership;
+      if (parsed && copilotByokProvider(parsed.provider) && Array.isArray(parsed.models)) ownership = parsed;
+    } catch {
+      ownership = null;
+    }
+  }
+
+  const registry = readCopilotRegistry(path);
+  const providers = copilotRegistryList(registry, "providers");
+  const models = copilotRegistryList(registry, "models");
+
+  const existing = providers.find((entry) => copilotByokProvider(entry)?.name === serverName);
+  if (existing) {
+    const entry = copilotByokProvider(existing)!;
+    // Identity is name plus type. A changed port is the same provider, so the
+    // base URL is refreshed; anything else means someone else wrote this entry.
+    if (!ownership || entry.name !== ownership.provider.name || entry.type !== ownership.provider.type) {
+      throw new Error(`Copilot already has a provider named '${serverName}' that Caveman did not write; refusing to replace it`);
+    }
+    entry.baseUrl = baseUrl;
+  } else {
+    providers.push({ name: serverName, type: "openai", baseUrl });
+  }
+
+  const alreadyModeled = models.some((entry) => {
+    const modelEntry = copilotByokModel(entry);
+    return modelEntry?.provider === serverName && modelEntry.id === model;
+  });
+  if (!alreadyModeled) models.push({ id: model, provider: serverName });
+
+  const ownedModels = new Set<string>([...(ownership?.models ?? []), model]);
+  const provider: CopilotByokProvider = { name: serverName, type: "openai", baseUrl };
+  registry.providers = providers;
+  registry.models = models;
+
+  durableAtomicWriteFile(ownershipPath, Buffer.from(`${JSON.stringify({ provider, models: [...ownedModels].sort(), path }, null, 2)}
+`));
+  try {
+    durableAtomicWriteFile(path, Buffer.from(`${JSON.stringify(registry, null, 2)}
+`));
+  } catch (error) {
+    throw new Error(`could not write ${path}: ${(error as Error).message}; the ownership record at ${ownershipPath} was already saved, so re-run the install after fixing the file`);
+  }
+
+  process.stderr.write(`${mark("ok")} Copilot CLI: provider '${serverName}' serves ${serverName}/${model}
+`);
+  process.stderr.write(dim(`→ pick it with \`copilot --model ${serverName}/${model}\`, or in the model picker\n`));
+  return 1;
+}
+
+// uninstallCopilotProvider removes the entry only while it still looks like what
+// install wrote, so a provider someone else edited survives.
+function uninstallCopilotProvider(serverName: string): void {
+  const ownershipPath = copilotProviderOwnershipPath(serverName);
+  let ownership: CopilotProviderOwnership;
+  try {
+    const parsed = JSON.parse(readFileSync(ownershipPath, "utf8")) as CopilotProviderOwnership;
+    if (!copilotByokProvider(parsed?.provider) || !Array.isArray(parsed.models)) throw new Error("invalid ownership record");
+    ownership = parsed;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      throw new Error(`no Caveman-owned Copilot provider named '${serverName}'`);
+    }
+    throw new Error(`cannot read the Copilot provider ownership record for '${serverName}': ${(error as Error).message}`);
+  }
+
+  const path = ownership.path || copilotProvidersFile();
+  const registry = readCopilotRegistry(path);
+  const providers = copilotRegistryList(registry, "providers");
+  const models = copilotRegistryList(registry, "models");
+  const existing = copilotByokProvider(providers.find((entry) => copilotByokProvider(entry)?.name === serverName));
+  if (!existing || existing.type !== ownership.provider.type) {
+    process.stderr.write(`${mark("warn")} Copilot CLI: provider '${serverName}' changed or is absent; preserving it and its ownership record\n`);
+    process.exitCode = 1;
+    return;
+  }
+
+  registry.providers = providers.filter((entry) => copilotByokProvider(entry)?.name !== serverName);
+  registry.models = models.filter((entry) => copilotByokModel(entry)?.provider !== serverName);
+  try {
+    durableAtomicWriteFile(path, Buffer.from(`${JSON.stringify(registry, null, 2)}\n`));
+  } catch (error) {
+    throw new Error(`could not write ${path}: ${(error as Error).message}; the provider is still registered`);
+  }
+  try {
+    durableUnlink(ownershipPath);
+  } catch (error) {
+    throw new Error(`Copilot provider '${serverName}' was removed, but its ownership record cleanup failed at ${ownershipPath}: ${(error as Error).message}; remove the stale record manually`);
+  }
+  process.stderr.write(`${mark("ok")} Copilot CLI: provider '${serverName}' removed\n`);
+}
+
+function providerUsage(): never {
+  const prefix = currentInvocation?.group ? `${invokedAs()} ${currentInvocation.group} provider` : `${invokedAs()} provider`;
+  console.error(`usage: ${prefix} install copilot --model <id> [--server caveman]`);
+  console.error(`       ${prefix} uninstall copilot [--server caveman]`);
+  console.error("  registers the local proxy as a Copilot BYOK provider so the model appears in the picker");
+  console.error("  writes no credential: the proxy trusts a loopback caller unless CAVEMAN_AUTH_TOKEN is set");
+  process.exit(2);
+}
+
+function providerInstall(target: string | undefined, model: string, serverName = "caveman"): number {
+  if (target !== "copilot") {
+    console.error(`provider install supports copilot only; got ${JSON.stringify(target ?? "")}`);
+    process.exit(2);
+  }
+  if (!model.trim()) {
+    console.error("provider install copilot needs --model <id>, the provider's model name");
+    process.exit(2);
+  }
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(serverName)) {
+    console.error(`invalid provider name ${JSON.stringify(serverName)}; use a lower-case slug`);
+    process.exit(2);
+  }
+  return installCopilotProvider(serverName, model.trim());
+}
+
+function providerUninstall(target: string | undefined, serverName = "caveman"): void {
+  if (target !== "copilot") {
+    console.error(`provider uninstall supports copilot only; got ${JSON.stringify(target ?? "")}`);
+    process.exit(2);
+  }
+  uninstallCopilotProvider(serverName);
 }
 
 function installMcpForAgent(a: AgentProfile, mcp: { command: string; args: string[] }, serverName = "caveman"): boolean {

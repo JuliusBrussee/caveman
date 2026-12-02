@@ -260,6 +260,14 @@
       "suites": [
         "output"
       ]
+    },
+    {
+      "id": "caveman-context",
+      "summary": "Shrink a large tool result before reasoning over it, and recover the exact original on demand.",
+      "delivery": [
+        "cli"
+      ],
+      "suites": []
     }
   ],
   "suites": {

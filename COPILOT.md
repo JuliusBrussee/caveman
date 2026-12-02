@@ -56,6 +56,7 @@ Four separate things, and they do not overlap:
 | Voice modes in the Copilot CLI | `copilot plugin marketplace add JuliusBrussee/caveman` then `copilot plugin install caveman@caveman` | Skills and CLI agents, from the plugin package |
 | Voice modes plus a session hook in the Copilot CLI | `npx -y github:JuliusBrussee/caveman -- --only copilot` | Skills, CLI agents, and `$COPILOT_HOME/hooks/caveman.json`, so a new session starts in the configured mode |
 | `/caveman` prompts in a repository's Copilot Chat | `npx -y github:JuliusBrussee/caveman -- --only copilot --with-init` | `.github/prompts/*.prompt.md` and `.github/copilot-instructions.md` in that repository |
+| Every session through the proxy | `caveman tools provider install copilot --model <id>` | A BYOK provider entry, so the model shows in the picker |
 | Caveman's own tools inside Copilot | `caveman tools mcp install copilot` | A Caveman MCP server registration in Copilot's user config |
 
 The first three are alternatives for the *voice*; the last is unrelated and does
@@ -71,6 +72,7 @@ not change how Copilot talks to a model.
 | `.copilot/README.md` | Records the source/package split | Yes |
 | `.copilot-plugin/` | The installable package | **No** — generated |
 | `.github/plugin/marketplace.json` | The catalog the CLI reads | **No** — generated |
+| `skills/caveman-context/SKILL.md` | Teaches the agent to compress and retrieve through the MCP tools | Yes |
 | `installer/lib/copilot-agents.js` | The CLI agents the installer writes to `$COPILOT_HOME/agents/` | Yes |
 | `installer/install.js` | The `--only copilot` provider entry | Yes |
 | `src/tools/caveman-init.js` | Generates the Copilot Chat prompt files | Yes |
@@ -79,9 +81,71 @@ not change how Copilot talks to a model.
 `copilot plugin install` and the `--only copilot` installer are independent
 paths. Installing both gives you the skills twice; prefer one.
 
-## Route one session through the proxy
+## Route every session through the proxy
 
-Optional and opt-in. This routes a single Copilot CLI session through the local
+Copilot CLI reads a user-level BYOK registry at
+`$COPILOT_HOME/providers.json` (or the file named by `COPILOT_PROVIDERS_CONFIG`).
+Registering the local proxy there puts it in front of a model for every session,
+with no launcher:
+
+```bash
+caveman tools provider install copilot --model <model-id>
+copilot --model caveman/<model-id>
+```
+
+The model then appears in the model picker as `caveman/<model-id>`.
+
+What the command does, and does not do:
+
+- It writes a provider entry of type `openai` with the proxy's `/compat/v1` base
+  URL, plus one model. Re-running with another `--model` adds that model.
+- It preserves sibling providers, their models, and any key it does not
+  recognise in the file.
+- It refreshes the base URL if the proxy listener moved.
+- It refuses to replace a provider named `caveman` that it did not write.
+- It writes **no credential**. Copilot stores entries in that file as plain text
+  and does not expand environment variables, so a token there would be readable
+  by anything that reads the file. The local proxy trusts a loopback caller
+  unless the operator exported `CAVEMAN_AUTH_TOKEN`, and a token belongs in the
+  environment.
+
+Remove it with `caveman tools provider uninstall copilot`, which deletes only
+the entry while it still looks like the one install wrote.
+
+The proxy still has to be running in `compress` mode with `CAVEMAN_RECOVERY=mcp`
+and a configured `providers.openai_compatible.base_url`; the registry only
+decides where Copilot sends the request.
+
+### Limits worth knowing
+
+- **Auto model selection never routes to a locally registered provider.** The
+  GitHub documentation lists models added for the picker among those Auto
+  excludes. On a plan where Auto is the only choice, the proxy is bypassed —
+  use [agent-side compression](#compress-in-the-agent) instead.
+- **Copilot Fusion is not an extension point.** It routes between models it
+  identifies; it does not accept an arbitrary provider or a custom plan.
+- Only the CLI (and the other BYOK surfaces) read `providers.json`. VS Code
+  configures BYOK through its own settings.
+
+## Compress in the agent
+
+The `caveman-context` skill tells the agent to call `caveman_compress` before
+reasoning over a large tool result, and `caveman_retrieve` when the answer needs
+an exact value. Both are MCP tools, so this needs
+`caveman tools mcp install copilot` and nothing else:
+
+- no proxy, so it works on a subscription plan;
+- no base URL, so it survives a plan that forces Auto;
+- independent of Fusion.
+
+The trade-off is that the model decides. A session that read an 18 KB log did
+call `caveman_compress` and answered from the compressed form, but a model that
+ignores the skill falls back to the host's own output handling.
+
+## Route one session through the proxy (launcher)
+
+Use this instead of the persistent provider when you want the routing to last
+exactly one session. Optional and opt-in. This routes a single Copilot CLI session through the local
 Caveman proxy to a user-owned OpenAI-compatible model, so that session's
 requests can be transformed and recorded locally:
 
