@@ -124,6 +124,9 @@ Three local-environment traps in the CLI suite:
 - The launcher SIGINT test (`agent-shortcut`) and the detached-scan test
   (`learn-autopilot`) are timing-sensitive at `--test-concurrency=4` on a loaded
   machine; they pass with `--test-concurrency=1`.
+- `node:sqlite` returns a BLOB column as a `Uint8Array`, where `toString("utf8")`
+  yields comma-separated byte values instead of text. Wrap it in `Buffer.from()`
+  before any string test on a stored original.
 
 `npm pack --json` changed shape in npm 12: it now returns an object keyed by
 package name where callers expect an array. Two checks written for the older

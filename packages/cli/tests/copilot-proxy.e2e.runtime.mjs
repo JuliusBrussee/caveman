@@ -79,9 +79,29 @@ function closeServer(server) {
 // A large tools array is what a real Copilot request carries, and it is the part
 // the tool-catalog shrink can actually elide. A plain repeated message is not a
 // guaranteed transform target, so the fixture uses the shape Copilot sends.
+// A tool result is where a real Copilot session carries its bulk: the output of
+// a shell command, a file read, a search. It is also the only part a content
+// compressor will elide — a repeated prose block is not a transform target, so a
+// payload without one cannot tell compression from pass-through.
 function copilotToolsPayload() {
+  const log = Array.from({ length: 400 }, (_, i) =>
+    `2026-12-01T10:${String(i % 60).padStart(2, "0")}:00Z INFO request=req_${i} route=/api/items status=200 duration_ms=${10 + (i % 7)} user=u_${i % 5} note="processed batch entry number ${i}"`).join("\n");
   return {
-    messages: [{ role: "user", content: "Reply with the single word OK." }],
+    messages: [
+      { role: "user", content: "Read the log and tell me what failed." },
+      {
+        role: "assistant",
+        content: null,
+        tool_calls: [{
+          id: "call_1",
+          type: "function",
+          function: { name: "read_file", arguments: "{\"path\":\"/var/log/app.log\"}" },
+        }],
+      },
+      { role: "tool", tool_call_id: "call_1", content: log },
+      { role: "user", content: "Reply with the single word OK." },
+    ],
+    // The tool catalog rides along, because a real request always carries it.
     tools: Array.from({ length: 40 }, (_, index) => ({
       type: "function",
       function: {
@@ -288,7 +308,7 @@ process.stdout.write(JSON.stringify({
     let request;
     try {
       const query = db.prepare(
-        "SELECT provider, model, status_code, compression_eligible, recovery_handle, raw_request_sha256, transformed_request_sha256, request_tokens_before, request_tokens_after FROM requests ORDER BY id",
+        "SELECT provider, model, status_code, compression_eligible, recovery_handle, raw_request_sha256, transformed_request_sha256, request_tokens_before, request_tokens_after, compression_ratio, compression_tokens_before, compression_tokens_after, optimization_ids FROM requests ORDER BY id",
       );
       const deadline = Date.now() + 2_000;
       let rows = query.all();
@@ -305,17 +325,24 @@ process.stdout.write(JSON.stringify({
       db.close();
     }
 
-    let recovery = null;
-    if (request.recovery_handle) {
+    // A request can disclose more than one handle: the tool catalog and the tool
+    // result each keep their own original. Resolve every one of them.
+    const handles = String(request.recovery_handle ?? "").split(",").filter(Boolean);
+    const recoveries = [];
+    if (handles.length > 0) {
       const ccr = new DatabaseSync(join(caveHome, "ccr.db"), { readOnly: true });
       try {
-        recovery = ccr.prepare("SELECT handle, original FROM recoveries WHERE handle = ?").get(request.recovery_handle) ?? null;
+        const query = ccr.prepare("SELECT handle, original FROM recoveries WHERE handle = ?");
+        for (const handle of handles) {
+          const row = query.get(handle);
+          if (row) recoveries.push(row);
+        }
       } finally {
         ccr.close();
       }
     }
 
-    return { sentBytes, proxiedBytes, request, recovery, child };
+    return { sentBytes, proxiedBytes, request, handles, recoveries, child };
   } finally {
     await stopChild(proxy);
     await closeServer(upstream);
@@ -350,14 +377,57 @@ test("Copilot BYOK launcher transforms the request and stores a recoverable orig
     "the recorded transformed hash must differ from the original request hash",
   );
   assert.equal(Number(observed.request.compression_eligible), 1);
-  assert.match(observed.request.recovery_handle ?? "", /^ccr_[0-9a-f]{32}$/);
+  assert.ok(observed.handles.length > 0, "a compressed request must disclose at least one handle");
+  for (const handle of observed.handles) {
+    assert.match(handle, /^ccr_[0-9a-f]{32}$/, `published handle ${handle} has the wrong shape`);
+  }
 
-  assert.ok(observed.recovery, "the disclosed handle must resolve in the local CCR store");
+  // The tool result is what a content compressor elides, so these numbers are
+  // the difference between "the request was transformed" and "the bytes were
+  // rearranged": only the content compressor counts the tokens it removed.
+  assert.match(
+    observed.request.optimization_ids ?? "",
+    /caveman-compression/,
+    "the content compressor must be the optimizer that ran",
+  );
+  const tokensBefore = Number(observed.request.compression_tokens_before);
+  const tokensAfter = Number(observed.request.compression_tokens_after);
+  assert.ok(tokensBefore > 0, `the content compressor must count the tokens it read (got ${tokensBefore})`);
+  assert.ok(
+    tokensAfter < tokensBefore,
+    `the content compressor must remove tokens (${tokensBefore} -> ${tokensAfter})`,
+  );
+  assert.ok(
+    Number(observed.request.compression_ratio) > 0,
+    `a compressed request must report a non-zero ratio (got ${observed.request.compression_ratio})`,
+  );
+  assert.ok(
+    Number(observed.request.request_tokens_after) < Number(observed.request.request_tokens_before),
+    "the whole-request token count must fall too",
+  );
+
+  assert.equal(
+    observed.recoveries.length,
+    observed.handles.length,
+    "every published handle must resolve in the local CCR store",
+  );
   // Content addressing is what makes retrieval byte-exact: the handle body is the
   // first 16 bytes of the stored original's SHA-256.
-  const digest = createHash("sha256").update(observed.recovery.original).digest("hex");
-  assert.equal(observed.recovery.handle, `ccr_${digest.slice(0, 32)}`);
-  assert.ok(observed.recovery.original.length > 0, "the stored original must not be empty");
+  for (const recovery of observed.recoveries) {
+    const digest = createHash("sha256").update(recovery.original).digest("hex");
+    assert.equal(recovery.handle, `ccr_${digest.slice(0, 32)}`, `handle ${recovery.handle} is not content-addressed`);
+    assert.ok(recovery.original.length > 0, `handle ${recovery.handle} stored an empty original`);
+  }
+  // One of the originals must be the tool result the session read. That is the
+  // content compressor's work, not the tool catalog's. `original` is a blob, so
+  // it needs an explicit Buffer conversion before any string test.
+  const toolResults = observed.recoveries.filter((recovery) =>
+    Buffer.from(recovery.original).toString("utf8").includes("processed batch entry number 0"));
+  assert.equal(toolResults.length, 1, "exactly one original must be the elided tool result");
+  assert.ok(
+    toolResults[0].original.length > 20_000,
+    `the elided tool result should be the full log (got ${toolResults[0].original.length} bytes)`,
+  );
 });
 
 test("the proxy leaves the same request uncompressed when MCP recovery is off", async (t) => {
