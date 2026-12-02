@@ -127,6 +127,32 @@ decides where Copilot sends the request.
 - Only the CLI (and the other BYOK surfaces) read `providers.json`. VS Code
   configures BYOK through its own settings.
 
+## Compress tool output before the model reads it
+
+The installer registers a Copilot CLI `postToolUse` hook. It receives the exact
+text a tool is about to hand to the model, compresses it, and returns a
+replacement through `modifiedResult`. The original is stored in the local
+recovery store, and the replacement ends with the handle so
+`caveman_retrieve` can return the exact bytes.
+
+This is the only Caveman path that works under **Auto model selection**, because
+it runs in the host's tool pipeline before the text enters the context and never
+depends on the model choosing to call a tool. It is also cache-safe: the
+compressed form enters once and stays part of the stable prefix.
+
+Behaviour, all fail-toward-the-original:
+
+| Case | Result |
+|---|---|
+| Tool result under 2 KB | Untouched (`{}`) |
+| Engine missing, failing, or slow | Untouched |
+| Compressed form not smaller | Untouched |
+| Malformed hook payload | Untouched, exit 0 |
+
+Only shell and file-reading tools are matched (`bash`, `view`, `grep`, `glob`,
+`shell`), since those are where bulk arrives. Raise or lower the size floor with
+`CAVEMAN_COPILOT_HOOK_MIN_BYTES`.
+
 ## Compress in the agent
 
 Two things work without a proxy, so they work under Auto model selection too.

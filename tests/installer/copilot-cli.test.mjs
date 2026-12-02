@@ -74,7 +74,34 @@ test('installs an owned sessionStart hook that injects the ruleset; rerun and un
   assert.equal(entry.timeoutSec, 10);
   assert.match(entry.bash, /caveman-host-session-start\.js'? copilot$/);
   assert.match(entry.powershell, /^node ".+caveman-host-session-start\.js" copilot$/);
-  assert.deepEqual(Object.keys(config.hooks), ['sessionStart'], 'userPromptSubmitted output is dropped by Copilot');
+  assert.deepEqual(
+    Object.keys(config.hooks).sort(),
+    ['postToolUse', 'sessionStart'],
+    'userPromptSubmitted output is dropped by Copilot; postToolUse replaces a tool result',
+  );
+
+  // The postToolUse hook is the only Caveman compression path that survives Auto
+  // model selection, so its wiring is part of the contract.
+  const [postTool] = config.hooks.postToolUse;
+  assert.equal(postTool.type, 'command');
+  assert.match(postTool.matcher, /bash/);
+  assert.match(postTool.bash, /caveman-host-post-tool-use\.js'? copilot$/);
+  assert.match(postTool.powershell, /^node ".+caveman-host-post-tool-use\.js" copilot$/);
+
+  // A small result must pass through untouched, and an unparseable payload must
+  // fail toward the original rather than break the session.
+  const postToolCommand = process.platform === 'win32' ? postTool.powershell : postTool.bash;
+  const keep = spawnSync(postToolCommand, {
+    shell: true, cwd: dir, env,
+    input: JSON.stringify({ sessionId: 's', toolName: 'bash', toolResult: { resultType: 'success', textResultForLlm: 'short' } }),
+    encoding: 'utf8',
+  });
+  assert.equal(keep.status, 0, keep.stderr);
+  assert.deepEqual(JSON.parse(keep.stdout), {}, 'a small tool result must be kept');
+
+  const broken = spawnSync(postToolCommand, { shell: true, cwd: dir, env, input: 'not json', encoding: 'utf8' });
+  assert.equal(broken.status, 0, broken.stderr);
+  assert.deepEqual(JSON.parse(broken.stdout), {}, 'a malformed payload must keep the original');
   assertAgent(root, 'caveman');
   assertAgent(root, 'ultracave');
 

@@ -80,7 +80,7 @@ If you want to install for one agent (or want to know exactly what command runs 
 | **Cursor** | `npx -y github:JuliusBrussee/caveman -- --only cursor` *(or the [Cursor plugin](#cursor))* | Yes (session hook) |
 | **Windsurf** | `npx skills add JuliusBrussee/caveman -a windsurf -g` | Per-session by default; `--with-init` for an always-on rule file |
 | **Cline** | `npx skills add JuliusBrussee/caveman -a cline -g` | Per-session by default; `--with-init` for an always-on rule file |
-| **GitHub Copilot** | `npx -y github:JuliusBrussee/caveman -- --only copilot --with-init` | Copilot CLI: Yes (session hook; select `caveman` or `ultracave` with `/agent`). VS Code: `/caveman` and `/ultracave` prompts via `--with-init` |
+| **GitHub Copilot** | `npx -y github:JuliusBrussee/caveman -- --only copilot --with-init` | Copilot CLI: Yes (session hook; select `caveman`, `ultracave`, or `megacave` with `/agent`, and tool output is compressed before the model reads it). VS Code: `/caveman` and `/ultracave` prompts via `--with-init` |
 | **Continue** | `npx -y github:JuliusBrussee/caveman -- --only continue` | No — invoke the Caveman skill |
 | **Kilo Code** | `npx skills add JuliusBrussee/caveman -a kilo -g` | No |
 | **Roo Code** | `npx skills add JuliusBrussee/caveman -a roo -g` | No |

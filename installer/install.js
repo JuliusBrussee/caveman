@@ -1184,6 +1184,16 @@ function installCopilotCliHook(ctx) {
         powershell: HOST_HOOKS.hookCommand(root, 'copilot', node, 'win32'),
         timeoutSec: 10,
       }],
+      // Compress a tool result before the model sees it. This is the only
+      // Caveman path that survives Auto model selection, because it runs in the
+      // host's tool pipeline and never depends on the model calling a tool.
+      postToolUse: [{
+        type: 'command',
+        matcher: 'bash|view|grep|glob|shell',
+        bash: HOST_HOOKS.hookCommand(root, 'copilot', node, 'posix', HOST_HOOKS.POST_TOOL_SCRIPT),
+        powershell: HOST_HOOKS.hookCommand(root, 'copilot', node, 'win32', HOST_HOOKS.POST_TOOL_SCRIPT),
+        timeoutSec: 10,
+      }],
     },
   };
   if (opts.dryRun) {
