@@ -15,13 +15,16 @@ const path = require('path');
 
 const PAYLOAD_DIR = 'caveman';
 const HOOK_SCRIPT = 'caveman-host-session-start.js';
+// Copilot CLI only: its postToolUse hook can replace a tool result, a contract no
+// other host here offers. Kept out of the shared payload and out of the Claude
+// checksum manifest so Cursor does not receive a file it cannot use.
 const POST_TOOL_SCRIPT = 'caveman-host-post-tool-use.js';
-const HOOK_FILES = [HOOK_SCRIPT, POST_TOOL_SCRIPT, 'caveman-config.js', 'package.json'];
+const HOOK_FILES = [HOOK_SCRIPT, 'caveman-config.js', 'package.json'];
 const RULESET_SKILLS = ['caveman', 'ultracave', 'megacave'];
 
 // One owned directory, so uninstall removes it whole and the digest covers
 // every file. Callers attach `register` to wire the host's hook config.
-function payloadOperation(repoRoot) {
+function payloadOperation(repoRoot, { postToolHook = false } = {}) {
   return {
     relativePath: PAYLOAD_DIR,
     write: (stage) => {
@@ -30,6 +33,7 @@ function payloadOperation(repoRoot) {
         fs.copyFileSync(source, path.join(stage, ...target));
       };
       for (const name of HOOK_FILES) copy(path.join(repoRoot, 'src', 'hooks', name), 'hooks', name);
+      if (postToolHook) copy(path.join(repoRoot, 'installer', 'copilot', POST_TOOL_SCRIPT), 'hooks', POST_TOOL_SCRIPT);
       for (const id of RULESET_SKILLS) copy(path.join(repoRoot, 'skills', id, 'SKILL.md'), 'skills', id, 'SKILL.md');
     },
   };

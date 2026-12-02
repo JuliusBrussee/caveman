@@ -11,7 +11,9 @@ import { fileURLToPath } from "node:url";
 // deterministic and does not depend on an installed caveman-engine.
 
 const here = dirname(fileURLToPath(import.meta.url));
-const hook = join(here, "..", "..", "src", "hooks", "caveman-host-post-tool-use.js");
+// Copilot-only: lives under installer/copilot so the shared hook payload and the
+// Claude checksum manifest stay free of a file only this host can use.
+const hook = join(here, "..", "..", "installer", "copilot", "caveman-host-post-tool-use.js");
 
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), "cave-post-tool-"));

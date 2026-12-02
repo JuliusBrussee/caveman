@@ -1204,7 +1204,7 @@ function installCopilotCliHook(ctx) {
     OWNED.installOwned({
       root, integration: 'copilot-cli', force: opts.force, note,
       operations: [
-        HOST_HOOKS.payloadOperation(repoRoot),
+        HOST_HOOKS.payloadOperation(repoRoot, { postToolHook: true }),
         { relativePath: COPILOT_HOOK_FILE, write: (stage) => fs.writeFileSync(stage, JSON.stringify(hook, null, 2) + '\n') },
       ],
     });

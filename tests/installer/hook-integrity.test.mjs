@@ -15,12 +15,11 @@ import { isolatedEnv } from './_isolated-env.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const HOOKS = path.join(REPO_ROOT, 'src', 'hooks');
-// The manifest also pins the host payloads that only the Cursor and Copilot CLI
-// installs copy; the Claude hook install never lands them.
-const HOST_PAYLOADS = new Set(['caveman-host-session-start.js', 'caveman-host-post-tool-use.js']);
+// The manifest also pins caveman-host-session-start.js, which only the Cursor
+// and Copilot CLI installs copy; the Claude hook install never lands it.
 const HOOK_FILES = fs.readFileSync(path.join(HOOKS, 'checksums.sha256'), 'utf8')
   .split('\n').filter(Boolean).map((line) => line.split(/\s+/)[1])
-  .filter((f) => !HOST_PAYLOADS.has(f));
+  .filter((f) => f !== 'caveman-host-session-start.js');
 
 function setup({ manifest = true, tamper = null } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'caveman-hook-integrity-'));
