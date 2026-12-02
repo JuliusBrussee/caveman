@@ -10933,10 +10933,22 @@ function hermesNativeConfig(source: string, gw: string, mcpBinary: string): { te
   lines.splice(insertAt, 0, ...routeBlock);
 
   let pluginBlock: string | null = null;
+  let emptyInlineEnabledLine: string | null = null;
   const plugins = topLevelSection(lines, "plugins");
   if (plugins) {
     let enabled = -1;
     for (let i = plugins.start + 1; i < plugins.end; i++) {
+      // Hermes accepts both forms. An EMPTY inline list holds nothing to
+      // preserve, so it becomes the block form the owned entry is inserted
+      // under (a trailing comment stays). Non-empty inline lists stay refused:
+      // keeping arbitrary flow-sequence items exact needs a YAML parser.
+      const emptyInline = lines[i]!.match(/^(  (?:enabled|"enabled"|'enabled'):)\s*\[\s*\](\s*#.*)?$/);
+      if (emptyInline) {
+        emptyInlineEnabledLine = lines[i]!;
+        lines[i] = `${emptyInline[1]}${emptyInline[2] ?? ""}`;
+        enabled = i;
+        break;
+      }
       if (/^  (?:enabled|"enabled"|'enabled'):\s*\[/.test(lines[i]!)) throw new Error("Hermes plugins.enabled uses inline YAML; refusing unsafe native merge");
       if (/^  (?:enabled|"enabled"|'enabled'):\s*(?:#.*)?$/.test(lines[i]!)) { enabled = i; break; }
     }
@@ -10977,6 +10989,10 @@ function hermesNativeConfig(source: string, gw: string, mcpBinary: string): { te
       route_block: routeBlock.join("\n"),
       previous_route_lines: previousRouteLines,
       plugin_block: pluginBlock,
+      // Only when `enabled: []` was rewritten to block form: disable puts the
+      // original line back once our entry is gone, so a bare `enabled:` (null)
+      // never replaces the user's empty list.
+      ...(emptyInlineEnabledLine === null ? {} : { enabled_line: emptyInlineEnabledLine }),
       mcp_block: mcpBlock,
     },
   };
@@ -15288,6 +15304,8 @@ function hermesRestoreOwnedByValue(text: string, owned: NativeJournal["operation
     if (createdEnabled && !yamlKeyHasChildren(lines, enabledAt, lines.length)) {
       lines.splice(enabledAt, 1);
       if (createdSection && !yamlKeyHasChildren(lines, plugins.start, lines.length)) lines.splice(plugins.start, 1);
+    } else if (typeof owned?.enabled_line === "string" && !yamlKeyHasChildren(lines, enabledAt, lines.length)) {
+      lines[enabledAt] = owned.enabled_line;
     }
   }
 
