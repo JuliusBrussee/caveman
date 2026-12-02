@@ -7,6 +7,18 @@ import test from "node:test";
 
 const packageRoot = resolve(import.meta.dirname, "..");
 
+// npm writes prepack output to stdout ahead of the JSON manifest, and npm 12
+// returns an object keyed by package name where older versions return an array
+// of one entry. The manifest is always the pretty-printed JSON that starts on
+// its own line, so parse from that line and normalize both shapes.
+function packManifest(stdout) {
+  const lines = stdout.split("\n");
+  const start = lines.findIndex((line) => line === "[" || line === "{");
+  assert.notEqual(start, -1, `no JSON manifest in npm pack output: ${stdout}`);
+  const parsed = JSON.parse(lines.slice(start).join("\n"));
+  return Array.isArray(parsed) ? parsed[0] : Object.values(parsed)[0];
+}
+
 // npm is npm.cmd on Windows, and spawning a .cmd requires a shell there.
 const isWindows = process.platform === "win32";
 const npmBin = isWindows ? "npm.cmd" : "npm";
@@ -25,9 +37,7 @@ test("packed caveman-mcp installs and launches an explicit verified binary", () 
       shell: isWindows,
     });
     assert.equal(pack.status, 0, pack.stderr);
-    const jsonAt = pack.stdout.indexOf('[\n');
-    assert.notEqual(jsonAt, -1, pack.stdout);
-    const metadata = JSON.parse(pack.stdout.slice(jsonAt))[0];
+    const metadata = packManifest(pack.stdout);
     const names = new Set(metadata.files.map((entry) => entry.path));
     assert.ok(names.has("bin/caveman-mcp.mjs"));
     assert.ok(names.has("bin/binary-installer.generated.mjs"));

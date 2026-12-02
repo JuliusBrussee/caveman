@@ -427,8 +427,23 @@ def verify_package_contents() -> None:
             env={"npm_config_cache": str(Path(tmp) / "npm-cache")},
         )
     payload = json.loads(result.stdout)
-    ensure(isinstance(payload, list) and len(payload) == 1, "unexpected npm pack manifest")
-    files = {entry["path"] for entry in payload[0]["files"]}
+    if isinstance(payload, list):
+        manifests = payload
+    elif isinstance(payload, dict) and "files" in payload:
+        manifests = [payload]
+    elif isinstance(payload, dict) and len(payload) == 1:
+        entry = next(iter(payload.values()))
+        manifests = [entry] if isinstance(entry, dict) else []
+    else:
+        manifests = []
+    ensure(len(manifests) == 1, "unexpected npm pack manifest")
+    entries = manifests[0].get("files")
+    ensure(isinstance(entries, list), "npm pack manifest has no files list")
+    ensure(
+        all(isinstance(entry, dict) and isinstance(entry.get("path"), str) for entry in entries),
+        "each npm pack file entry must carry a string path",
+    )
+    files = {entry["path"] for entry in entries}
     required = {
         "installer/install.js",
         ".codex/codex-sessionstart.js",  # Codex always-on hook payload (#573)

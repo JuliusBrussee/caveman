@@ -16,6 +16,18 @@ const packageRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 const packageParent = join(packageRoot, "..");
 const surfaceRoot = existsSync(join(packageParent, "agents")) ? packageParent : join(packageParent, "..");
 
+// npm writes prepack output to stdout ahead of the JSON manifest, and npm 12
+// returns an object keyed by package name where older versions return an array
+// of one entry. The manifest is always the pretty-printed JSON that starts on
+// its own line, so parse from that line and normalize both shapes.
+function packManifest(stdout) {
+  const lines = stdout.split("\n");
+  const start = lines.findIndex((line) => line === "[" || line === "{");
+  assert.notEqual(start, -1, `no JSON manifest in npm pack output: ${stdout}`);
+  const parsed = JSON.parse(lines.slice(start).join("\n"));
+  return Array.isArray(parsed) ? parsed[0] : Object.values(parsed)[0];
+}
+
 test("packed CLI injects bundled delegate before Claude and Codex startup", () => {
   const workspace = mkdtempSync(join(tmpdir(), "cave-delegate-package-"));
   const packDir = join(workspace, "pack");
@@ -29,7 +41,7 @@ test("packed CLI injects bundled delegate before Claude and Codex startup", () =
     { cwd: packageRoot, env: npmEnv, encoding: "utf8", maxBuffer: 10 * 1024 * 1024 },
   );
   assert.equal(packed.status, 0, packed.stderr);
-  const metadata = JSON.parse(packed.stdout)[0];
+  const metadata = packManifest(packed.stdout);
   assert.ok(
     metadata.files.some((file) => file.path === "dist/caveman-delegate-mcp.mjs"),
     "npm artifact must contain bundled delegate server",
