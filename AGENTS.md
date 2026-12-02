@@ -17,6 +17,7 @@ Why it is built this way: [`docs/WHY.md`](docs/WHY.md). How it works:
 | `src/hooks/`, `src/rules/`, `src/tools/`, `src/plugins/opencode/` | Claude Code hooks, the always-on rule body, the per-repo rule writer, the opencode plugin |
 | `installer/` | `install.js`, the only installer (`install.sh` / `install.ps1` are shims) |
 | `.claude-plugin/`, `.codex-plugin/`, `.cursor-plugin/`, `hooks/hooks-cursor.json`, `GEMINI.md`, `gemini-extension.json` | Plugin and extension manifests (must stay at the root) |
+| `.copilot/`, `.copilot-plugin/` | Copilot CLI plugin: `.copilot/` is the manifest source and compiler, `.copilot-plugin/` the generated Agent Plugins 1.0 package. See [`COPILOT.md`](COPILOT.md) |
 | `plugins/caveman/`, `dist/caveman.skill` | CI-generated mirrors. Never edit by hand |
 | `packages/cli/` | The `caveman` CLI |
 | `engine/`, `proxy/`, `mcp/`, `mem/`, `shrink/` | Go runtime: compression Engine, provider proxy, MCP server, cavemem, tool-catalog shrink |
@@ -74,8 +75,10 @@ Read the one for the folder you touch.
   belong there. `plugin.json` must not list agents. `commands/` keeps one `.md`.
 - Edit sources, never mirrors: `skills/<name>/SKILL.md`, not
   `plugins/caveman/`; `skills/caveman/SKILL.md` and `skills/activation-rule.mjs`,
-  not the generated `src/rules/caveman-activate.md`. After editing skills,
-  agent profiles, or recipes run `node packages/cli/scripts/compile-registries.mjs`
+  not the generated `src/rules/caveman-activate.md`; `.copilot/` and
+  `installer/lib/copilot-agents.js`, not the generated `.copilot-plugin/`. After
+  editing skills, agent profiles, or recipes run
+  `node packages/cli/scripts/compile-registries.mjs`
   and commit the generated files with their source.
 - Any edit under `src/hooks/` means regenerating `src/hooks/checksums.sha256`.
 - Mode state goes through the `caveman-config.js` helpers, flag writes through

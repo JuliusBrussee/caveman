@@ -13,6 +13,10 @@ const AGENTS = [
     name: 'ultracave',
     description: 'Maximum-compression Caveman mode; keep technical payload intact.',
   },
+  {
+    name: 'megacave',
+    description: 'Classical Chinese Caveman mode; technical terms stay verbatim.',
+  },
 ];
 
 function agentContent(repoRoot, { name, description }) {
@@ -37,4 +41,4 @@ function uninstall({ root, dryRun = false, note = () => {}, warn = () => {} }) {
   return OWNED.uninstallOwned({ root, integration: 'copilot-agents', dryRun, note, warn });
 }
 
-module.exports = { install, uninstall };
+module.exports = { install, uninstall, AGENT_MODES: AGENTS };

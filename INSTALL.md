@@ -220,12 +220,18 @@ see the rules twice, turn one of them off.
 
 ### GitHub Copilot CLI
 
-`--only copilot` installs the skills for every Copilot surface. If the Copilot
-CLI is on your machine (`copilot` on PATH, or `COPILOT_HOME` set), it also adds
-a session hook so every new `copilot` session starts in caveman mode — no
-`/caveman` needed. It follows your configured default (`CAVEMAN_DEFAULT_MODE`,
-a repo `.caveman.json`, or your user config), so `"defaultMode": "off"` keeps
-sessions normal. Checked with Copilot CLI 1.0.92.
+Two ways in, and they overlap — prefer one. Both are native integrations:
+neither routes, compresses, or meters Copilot traffic.
+
+- **Plugin.** `copilot plugin install JuliusBrussee/caveman:.copilot-plugin`
+  installs the three response skills and the three Copilot CLI agents from this
+  repository's committed `.copilot-plugin/` package. No installer, no hook.
+- **Installer.** `--only copilot` (below) installs the skills for every Copilot
+  surface and, when the Copilot CLI is on your machine (`copilot` on PATH, or
+  `COPILOT_HOME` set), adds a session hook so every new `copilot` session starts
+  in caveman mode — no `/caveman` needed. It follows your configured default
+  (`CAVEMAN_DEFAULT_MODE`, a repo `.caveman.json`, or your user config), so
+  `"defaultMode": "off"` keeps sessions normal. Checked with Copilot CLI 1.0.92.
 
 Files, all owned by the installer and removed by `--uninstall`:
 `$COPILOT_HOME/hooks/caveman.json` (default `~/.copilot/hooks/`) and
@@ -234,6 +240,9 @@ hook with `--no-hooks` (it skips adding one; `--uninstall` removes one already
 there). VS Code reads the same `hooks/` folder, but its
 documented session output is shaped differently and this path is untested
 there: for VS Code Copilot Chat, use `--with-init` for always-on.
+
+Everything Copilot in this repository, and which piece to pick, is in
+[`COPILOT.md`](COPILOT.md).
 
 ### Antigravity CLI
 

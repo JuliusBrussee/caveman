@@ -83,19 +83,19 @@ test('installs an owned sessionStart hook that injects the ruleset; rerun and un
   assert.match(JSON.parse(sh.stdout).additionalContext, /CAVEMAN MODE ACTIVE — mode: caveman/);
 
   const before = fs.readFileSync(hookPath(root), 'utf8');
-  const agentsBefore = ['caveman', 'ultracave'].map((name) => fs.readFileSync(agentPath(root, name), 'utf8'));
+  const modeNames = ['caveman', 'ultracave', 'megacave'];
+  const agentsBefore = modeNames.map((name) => fs.readFileSync(agentPath(root, name), 'utf8'));
   r = run('--only', 'copilot');
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.equal(fs.readFileSync(hookPath(root), 'utf8'), before);
-  assert.deepEqual(['caveman', 'ultracave'].map((name) => fs.readFileSync(agentPath(root, name), 'utf8')), agentsBefore);
+  assert.deepEqual(modeNames.map((name) => fs.readFileSync(agentPath(root, name), 'utf8')), agentsBefore);
   assert.equal(fs.existsSync(path.join(root, '.caveman-copilot-cli-backups')), false);
 
   r = run('--uninstall');
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.equal(fs.existsSync(hookPath(root)), false);
   assert.equal(fs.existsSync(path.join(root, 'caveman')), false);
-  assert.equal(fs.existsSync(agentPath(root, 'caveman')), false);
-  assert.equal(fs.existsSync(agentPath(root, 'ultracave')), false);
+  for (const name of modeNames) assert.equal(fs.existsSync(agentPath(root, name)), false);
   assert.equal(fs.readFileSync(foreign, 'utf8'), '{"version":1,"hooks":{}}\n');
 });
 
@@ -157,4 +157,5 @@ test('uninstall preserves modified native agent files', (t) => {
   assert.equal(removed.status, 1, removed.stdout + removed.stderr);
   assert.equal(fs.readFileSync(modified, 'utf8').endsWith('\nuser change\n'), true);
   assert.equal(fs.existsSync(agentPath(root, 'ultracave')), false);
+  assert.equal(fs.existsSync(agentPath(root, 'megacave')), false);
 });
