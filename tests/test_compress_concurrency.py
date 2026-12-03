@@ -279,7 +279,9 @@ class CompressFileLockIntegrationTests(unittest.TestCase):
                     if replacement is None:
                         path.unlink()
                     else:
-                        path.write_bytes(replacement)
+                        editor_save = path.with_suffix(".edited")
+                        editor_save.write_bytes(replacement)
+                        editor_save.replace(path)
                     return "# Heading\n\nCondensed prose.\n"
 
                 with mock.patch.object(compress_mod, "call_claude", side_effect=provider_reply):
@@ -293,6 +295,11 @@ class CompressFileLockIntegrationTests(unittest.TestCase):
                 backup = compress_mod.backup_dir_for(path) / "task.original.md"
                 self.assertFalse(backup.exists())
                 self.assertFalse(path.with_name("task.md.caveman-staged").exists())
+
+                if replacement is not None:
+                    with mock.patch.object(compress_mod, "call_claude", return_value="# Heading\n\nCondensed notes.\n"):
+                        self.assertTrue(compress_mod.compress_file(path))
+                    self.assertEqual(backup.read_bytes(), replacement)
 
     def test_concurrent_compress_calls_serialize_instead_of_interleaving(self):
         # Two threads on the SAME file used to interleave; the lock instead serializes them so exactly one call_claude runs.
