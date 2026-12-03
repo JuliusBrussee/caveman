@@ -264,6 +264,36 @@ class FileLockTests(unittest.TestCase):
 
 
 class CompressFileLockIntegrationTests(unittest.TestCase):
+    def test_source_edit_or_removal_during_provider_call_aborts(self):
+        original = b"# Heading\n\nProse to compress, long enough to pass the identity check here.\n"
+        edited = original.replace(b"Prose", b"Notes")
+        for replacement in (edited, None):
+            with self.subTest(removed=replacement is None), \
+                    tempfile.TemporaryDirectory() as tmp, \
+                    tempfile.TemporaryDirectory() as data_home, \
+                    mock.patch.dict(os.environ, {"XDG_DATA_HOME": data_home, "LOCALAPPDATA": data_home}):
+                path = Path(tmp) / "task.md"
+                path.write_bytes(original)
+
+                def provider_reply(_prompt):
+                    if replacement is None:
+                        path.unlink()
+                    else:
+                        path.write_bytes(replacement)
+                    return "# Heading\n\nCondensed prose.\n"
+
+                with mock.patch.object(compress_mod, "call_claude", side_effect=provider_reply):
+                    with self.assertRaisesRegex(ValueError, "Source file changed during compression"):
+                        compress_mod.compress_file(path)
+
+                if replacement is None:
+                    self.assertFalse(path.exists())
+                else:
+                    self.assertEqual(path.read_bytes(), replacement)
+                backup = compress_mod.backup_dir_for(path) / "task.original.md"
+                self.assertFalse(backup.exists())
+                self.assertFalse(path.with_name("task.md.caveman-staged").exists())
+
     def test_concurrent_compress_calls_serialize_instead_of_interleaving(self):
         # Two threads on the SAME file used to interleave; the lock instead serializes them so exactly one call_claude runs.
         with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as data_home:
