@@ -191,6 +191,15 @@ on uninstall. Failed registration retains the owned package, journal, and backup
 so OMP cannot be left pointing at deleted files. Fix the reported host error and
 rerun the install, or uninstall. Failed deregistration retains those files too.
 
+If you route OMP through a local Caveman proxy configured for MCP recovery,
+register `caveman-mcp` in [OMP's MCP configuration](https://github.com/can1357/oh-my-pi/blob/v19.2.1/docs/mcp-config.md#file-shape)
+and check that `caveman_retrieve` appears in the model's tool list. With Bash
+enabled, OMP mounts discoverable tools as shell commands by default. Run
+`omp config set tools.commands false` and restart OMP to expose all enabled
+tools at the top level. To keep shell-command discovery for other tools,
+expose recovery through an
+[essential custom tool](https://github.com/can1357/oh-my-pi/blob/v19.2.1/docs/custom-tools.md#how-tools-are-exposed-to-the-model).
+
 ### Cursor
 
 Two ways in. Pick one: with both, every chat gets the rules twice.
