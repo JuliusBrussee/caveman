@@ -170,6 +170,9 @@ claude plugin marketplace add JuliusBrussee/caveman && claude plugin install cav
 # Gemini CLI
 gemini extensions install https://github.com/JuliusBrussee/caveman
 
+# Antigravity CLI (Gemini CLI's successor)
+npx -y github:JuliusBrussee/caveman -- --only antigravity-cli
+
 # Every agent on your machine at once, plus the Claude Code statusline badge (skills need Node.js 18+, the runtime 22.13+)
 curl -fsSL https://raw.githubusercontent.com/JuliusBrussee/caveman/v5.1.0/install.sh | bash
 ```
