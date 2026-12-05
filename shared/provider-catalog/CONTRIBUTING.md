@@ -2,8 +2,10 @@
 
 Price updates are public data changes, and every number must stay traceable.
 One pull request updates `catalog/current.yaml` and adds one new dated snapshot
-(`catalog/YYYY-MM-DD.yaml`). It touches nothing else: the catalog CI lane
-rejects mixed changes so price review stays auditable.
+(`catalog/YYYY-MM-DD.yaml`). Update the pinned Go expectations in the same
+PR if the price data changes them. The catalog CI lane allows the catalog's
+pinned Go tests, the lane definition, and these instructions. It rejects
+unrelated changes so price review stays auditable.
 
 Rules enforced by `validate_catalog.py` and the Go tests in
 `shared/platform/catalog`:

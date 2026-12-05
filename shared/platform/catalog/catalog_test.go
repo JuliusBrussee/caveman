@@ -94,13 +94,10 @@ func TestOldestVerifiedAtIsNotSilentlyAdvanced(t *testing.T) {
 			oldest, oldestTime = entry, verified
 		}
 	}
-	// Re-pinned 2026-11-06, and the move comes from a DELETION, not a date
-	// edit. That day's price re-check moved 34 rows to 2026-11-06; the only
-	// two 2026-07-10 rows it did not move, vertex gemini-2.5-pro and
-	// gemini-2.5-flash, were removed because Vertex retired both on
-	// 2026-10-20. claude-sonnet-5's own 2026-08-05 date is untouched; it is
-	// simply the oldest row left.
-	wantProvider, wantModel, wantRegion, wantVerifiedAt := "anthropic", "claude-sonnet-5", "global", "2026-08-05T00:00:00Z"
+	// On 2026-12-05 nine August prices were checked against their vendors.
+	// The retired Sonnet 4.5 rows still price historical transcripts and
+	// retain their original attestations until that lookup can use snapshots.
+	wantProvider, wantModel, wantRegion, wantVerifiedAt := "anthropic", "claude-sonnet-4-5", "global", "2026-08-10T00:00:00Z"
 	if oldest.Provider != wantProvider || oldest.Model != wantModel || oldest.Region != wantRegion || oldest.VerifiedAt != wantVerifiedAt {
 		t.Fatalf("oldest verified_at row = %s/%s@%s verified_at=%s, want %s/%s@%s verified_at=%s (a capability-only edit must never move this)",
 			oldest.Provider, oldest.Model, oldest.Region, oldest.VerifiedAt, wantProvider, wantModel, wantRegion, wantVerifiedAt)
@@ -119,12 +116,11 @@ func TestOldestVerifiedAtIsNotSilentlyAdvanced(t *testing.T) {
 		// 2026-07-10 is gone: 11 of its rows moved to 2026-11-06 with a real price
 		// re-check, and vertex gemini-2.5-pro/flash were removed (Vertex retired
 		// both 2026-10-20). 2026-07-23 is gone the same way: all 23 re-checked.
-		"2026-08-05T00:00:00Z": 1,
-		"2026-08-07T00:00:00Z": 1,
-		"2026-08-10T00:00:00Z": 9,
+		"2026-08-10T00:00:00Z": 2, // Retired Sonnet 4.5 IDs; historical report lookups still use these rows
 		"2026-09-28T00:00:00Z": 7,
 		"2026-10-08T00:00:00Z": 4,  // claude-sonnet-5-5, claude-haiku-5-5, gpt-6.1-sol, gpt-6-luna added
 		"2026-11-06T00:00:00Z": 34, // 11 of the 2026-07-10 rows and all 23 2026-07-23 rows, prices re-checked, none changed
+		"2026-12-05T00:00:00Z": 9,  // August prices re-checked against vendor pricing
 	}
 	gotDates := map[string]int{}
 	for _, entry := range entries {
