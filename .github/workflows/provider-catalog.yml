@@ -48,7 +48,7 @@ jobs:
                 new_snapshot_count=$((new_snapshot_count + 1))
                 ;;
               # The same change must update static price and provenance expectations.
-              shared/platform/catalog/catalog_test.go|proxy/internal/standalone/golden_rows_test.go)
+              shared/platform/catalog/catalog_test.go)
                 ;;
               # The lane definition and its contributor instructions describe this scope.
               .github/workflows/provider-catalog.yml|shared/provider-catalog/AGENTS.md|shared/provider-catalog/CONTRIBUTING.md)
