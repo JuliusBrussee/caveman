@@ -12,6 +12,7 @@ import tempfile
 import types
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 
@@ -30,17 +31,17 @@ def load_measure():
     return module
 
 
-def usage(inp: int, out: int) -> dict:
+def usage(inp: int, out: int, cost: float = 0.01) -> dict:
     return {
         "input_tokens": 4,
         "cache_creation_input_tokens": inp - 4,
         "cache_read_input_tokens": 0,
         "output_tokens": out,
-        "total_cost_usd": 0.01,
+        "total_cost_usd": cost,
     }
 
 
-SNAPSHOT = {
+SNAPSHOT: dict[str, Any] = {
     "metadata": {
         "generated_at": "2026-10-05T00:00:00+00:00",
         "claude_cli_version": "9.9.9 (Claude Code)",
@@ -90,6 +91,44 @@ class MeasureUsageTests(unittest.TestCase):
     def test_no_usage_table_without_usage(self) -> None:
         text = self.run_measure(SNAPSHOT)
         self.assertNotIn("Claude-reported", text)
+        self.assertNotIn("Net session delta", text)
+
+    def test_net_savings_reports_net_tokens_cost_delta_and_break_even(self) -> None:
+        snapshot = {
+            **SNAPSHOT,
+            "arms": {
+                **SNAPSHOT["arms"],
+                "ultracave": ["one", "one"],
+                "megacave": ["one two three", "one two three"],
+            },
+            "usage": {
+                "__baseline__": [usage(20000, 400, 0.05), usage(20000, 500, 0.06)],
+                "__terse__": [usage(17000, 100, 0.02), usage(17000, 200, 0.03)],
+                # +1100 median input added, +75 median output saved -> net -1025, ceil(1100/75)=15 turns
+                "caveman": [usage(18000, 50, 0.021), usage(18200, 100, 0.032)],
+                # +0 input added, +80/+150 output saved -> net positive, 1 turn break-even
+                "ultracave": [usage(17000, 20, 0.015), usage(17000, 50, 0.020)],
+                # longer output than terse -> never breaks even
+                "megacave": [usage(18000, 120, 0.025), usage(18000, 220, 0.035)],
+            },
+        }
+        text = self.run_measure(snapshot)
+        self.assertIn("Net session delta vs terse control", text)
+        self.assertIn("| **ultracave** | +115 | +115 | +230 | −$0.0150 | 1 |", text)
+        self.assertIn("| **caveman** | +75 | -1025 | -2050 | +$0.0030 | 15 |", text)
+        self.assertIn("| **megacave** | -20 | -1020 | -2040 | +$0.0100 | never |", text)
+
+    def test_net_savings_handles_missing_cost(self) -> None:
+        snapshot = {
+            **SNAPSHOT,
+            "usage": {
+                "__baseline__": [usage(20000, 400, 0.0), usage(20000, 500, 0.0)],
+                "__terse__": [usage(17000, 100, 0.0), usage(17000, 200, 0.0)],
+                "caveman": [usage(18000, 50, 0.0), usage(18200, 100, 0.0)],
+            },
+        }
+        text = self.run_measure(snapshot)
+        self.assertIn("| **caveman** | +75 | -1025 | -2050 | — | 15 |", text)
 
 
 if __name__ == "__main__":
