@@ -124,6 +124,11 @@ func (w *wsClientFrameRewriter) transformCreatePayload(payload []byte) ([]byte, 
 	if !ok || typ != "response.create" {
 		return nil, false
 	}
+	// Check the original subscription frame before either rewrite. Its tool
+	// catalog may carry the MCP recovery proof.
+	if w.endpoint == "/chatgpt/responses" && !w.srv.liveZoneCompressionAllowed(wsOpenAIAdapter, payload) {
+		return nil, false
+	}
 	model, _ := jsonsplice.StringField(payload, root, "model")
 	meta := providers.RequestMetadata{
 		Provider: "openai",
