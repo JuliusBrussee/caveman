@@ -49,6 +49,38 @@ func serverRetrieveSupported(provider, routePath string) bool {
 	}
 }
 
+// The Responses continuation can answer one local function call and appends
+// its output to the request's inline input.
+func responsesAllowServerRetrieve(body []byte) bool {
+	root, ok := gatewayRootObjectSpan(body)
+	if !ok {
+		return false
+	}
+	if tools, found := gatewayFindObjectField(body, root, "tools"); found {
+		if body[tools.start] != '[' || gatewaySkipJSONSpace(body, tools.start+1) != tools.end-1 {
+			return false
+		}
+	}
+	if choice, found := gatewayFindObjectField(body, root, "tool_choice"); found {
+		var value *string
+		if json.Unmarshal(body[choice.start:choice.end], &value) != nil || (value != nil && *value != "auto") {
+			return false
+		}
+	}
+	if background, found := gatewayFindObjectField(body, root, "background"); found &&
+		bytes.Equal(body[background.start:background.end], []byte("true")) {
+		return false
+	}
+	// A Conversation automatically appends input and output at the provider.
+	// Sending the accumulated inline input again would duplicate those items.
+	if conversation, found := gatewayFindObjectField(body, root, "conversation"); found &&
+		!bytes.Equal(body[conversation.start:conversation.end], []byte("null")) {
+		return false
+	}
+	input, found := gatewayFindObjectField(body, root, "input")
+	return found && (body[input.start] == '[' || body[input.start] == '"')
+}
+
 func injectRetrieveTool(provider, routePath string, body []byte) ([]byte, bool) {
 	if hasRetrieveTool(body) {
 		return body, false
@@ -899,8 +931,18 @@ func stripRetrieveCall(provider, routePath string, respBody []byte) ([]byte, boo
 	return out, true
 }
 
-func (s *Server) forwardCleaned(provider, routePath string, cur *http.Response, respBody []byte, requestID string) *http.Response {
+func (s *Server) finishRetrieveResponse(provider, routePath string, cur *http.Response, respBody []byte, requestID string) *http.Response {
+	responses := providerUsesResponsesTools(provider, routePath)
+	if responses && !json.Valid(respBody) {
+		return retrieveResponseReadFailed()
+	}
 	if cleaned, ok := stripRetrieveCall(provider, routePath, respBody); ok {
+		if responses {
+			if s.logger != nil {
+				s.logger.Warn("Responses retrieval ended with an unresolved internal call", "request_id", requestID)
+			}
+			return retrieveIncompleteResponse()
+		}
 		if s.logger != nil {
 			s.logger.Warn("retrieve loop ended with unresolved caveman_retrieve call; stripped it from client response", "request_id", requestID)
 		}
@@ -908,6 +950,10 @@ func (s *Server) forwardCleaned(provider, routePath string, cur *http.Response, 
 		return bufferedBody(cur, cleaned)
 	}
 	return bufferedBody(cur, respBody)
+}
+
+func retrieveIncompleteResponse() *http.Response {
+	return retrieveFailureResponse("cave_retrieve_incomplete", "Local context retrieval did not complete.")
 }
 
 func retrieveFailureResponse(kind, message string) *http.Response {
@@ -991,33 +1037,30 @@ func replayOriginalResponse(ctx context.Context, upstream *http.Client, reqURL *
 }
 
 func (s *Server) runRetrieveLoop(ctx context.Context, upstream *http.Client, reqURL *url.URL, headers http.Header, reqBody, originalBody []byte, handles []string, resp *http.Response, adapter providers.Adapter, provider, routePath, requestID string) (*http.Response, []providers.UsageObservation, bool, bool) {
+	responses := providerUsesResponsesTools(provider, routePath)
+	if responses && resp.StatusCode >= 300 {
+		return resp, nil, false, false
+	}
 	var calls []providers.UsageObservation
 	retrieved := false
 	allowedHandles := allowedRetrieveHandles(handles)
-	retriever, ok := s.compressor.(Retriever)
-	if !ok {
-		respBody, tooLarge, err := readRetrieveResponseBody(resp)
-		if tooLarge {
-			if s.logger != nil {
-				s.logger.Warn("retrieve loop bypassed inspection for large upstream response", "request_id", requestID, "max_bytes", maxRetrieveResponseBytes())
-			}
-			replayed, ok := replayOriginalResponse(ctx, upstream, reqURL, headers, originalBody, resp)
-			return replayed, calls, false, ok
-		}
-		_ = resp.Body.Close()
-		if err != nil {
-			return retrieveResponseReadFailed(), calls, retrieved, false
-		}
-		_, _, _, retrieved = parseRetrieveCall(provider, routePath, respBody)
-		return s.forwardCleaned(provider, routePath, resp, respBody, requestID), calls, retrieved, false
-	}
+	retriever, canRetrieve := s.compressor.(Retriever)
 	cur := resp
 	curReq := reqBody
-	for i := 0; i < maxRetrieves; i++ {
+	for i := 0; ; i++ {
+		if responses && streamingResponse(cur.Header) {
+			_ = cur.Body.Close()
+			return retrieveResponseReadFailed(), calls, retrieved, false
+		}
 		respBody, tooLarge, err := readRetrieveResponseBody(cur)
 		if tooLarge {
 			if s.logger != nil {
-				s.logger.Warn("retrieve loop bypassed inspection for large upstream response", "request_id", requestID, "max_bytes", maxRetrieveResponseBytes())
+				s.logger.Warn("retrieve loop response exceeded inspection limit", "request_id", requestID, "max_bytes", maxRetrieveResponseBytes())
+			}
+			if responses {
+				// Upstream may already have run inference for the rewritten request.
+				_ = cur.Body.Close()
+				return retrieveResponseTooLarge(), calls, retrieved, false
 			}
 			replayed, ok := replayOriginalResponse(ctx, upstream, reqURL, headers, originalBody, cur)
 			return replayed, calls, retrieved, ok
@@ -1027,15 +1070,15 @@ func (s *Server) runRetrieveLoop(ctx context.Context, upstream *http.Client, req
 			return retrieveResponseReadFailed(), calls, retrieved, false
 		}
 		callID, handle, query, ok := parseRetrieveCall(provider, routePath, respBody)
-		if !ok {
-			return s.forwardCleaned(provider, routePath, cur, respBody, requestID), calls, retrieved, false
+		retrieved = retrieved || ok
+		if !ok || !canRetrieve || i == maxRetrieves {
+			return s.finishRetrieveResponse(provider, routePath, cur, respBody, requestID), calls, retrieved, false
 		}
-		retrieved = true
 		if _, allowed := allowedHandles[handle]; !allowed {
 			if s.logger != nil {
-				s.logger.Warn("ccr retrieve handle was not created for current request; stripping call", "request_id", requestID)
+				s.logger.Warn("ccr retrieve handle was not created for current request", "request_id", requestID)
 			}
-			return s.forwardCleaned(provider, routePath, cur, respBody, requestID), calls, retrieved, false
+			return s.finishRetrieveResponse(provider, routePath, cur, respBody, requestID), calls, retrieved, false
 		}
 		// Intercepted response is a real provider call. Capture its usage before
 		// any recovery/build/continuation step can fail.
@@ -1045,17 +1088,17 @@ func (s *Server) runRetrieveLoop(ctx context.Context, upstream *http.Client, req
 		recovered, err := retriever.RetrieveOriginal(handle, query)
 		if err != nil {
 			if s.logger != nil {
-				s.logger.Warn("ccr retrieve failed; forwarding cleaned response", "error", redact.Error(err), "request_id", requestID)
+				s.logger.Warn("ccr retrieve failed", "error", redact.Error(err), "request_id", requestID)
 			}
-			return s.forwardCleaned(provider, routePath, cur, respBody, requestID), calls, retrieved, false
+			return s.finishRetrieveResponse(provider, routePath, cur, respBody, requestID), calls, retrieved, false
 		}
 		nextReqBody, ok := appendRetrieveResult(provider, routePath, curReq, respBody, callID, string(recovered))
 		if !ok {
-			return s.forwardCleaned(provider, routePath, cur, respBody, requestID), calls, retrieved, false
+			return s.finishRetrieveResponse(provider, routePath, cur, respBody, requestID), calls, retrieved, false
 		}
 		nextReq, err := http.NewRequestWithContext(ctx, http.MethodPost, reqURL.String(), bytes.NewReader(nextReqBody))
 		if err != nil {
-			return s.forwardCleaned(provider, routePath, cur, respBody, requestID), calls, retrieved, false
+			return s.finishRetrieveResponse(provider, routePath, cur, respBody, requestID), calls, retrieved, false
 		}
 		nextReq.Header = headers.Clone()
 		nextResp, err := upstream.Do(nextReq)
@@ -1063,22 +1106,16 @@ func (s *Server) runRetrieveLoop(ctx context.Context, upstream *http.Client, req
 			if s.logger != nil {
 				s.logger.Warn("ccr retrieve continuation upstream failed", "error", redact.Error(err), "request_id", requestID)
 			}
-			return s.forwardCleaned(provider, routePath, cur, respBody, requestID), calls, retrieved, false
+			return s.finishRetrieveResponse(provider, routePath, cur, respBody, requestID), calls, retrieved, false
+		}
+		if responses && nextResp.StatusCode >= 300 {
+			_ = nextResp.Body.Close()
+			if s.logger != nil {
+				s.logger.Warn("Responses retrieval continuation was rejected", "status", nextResp.StatusCode, "request_id", requestID)
+			}
+			return retrieveIncompleteResponse(), calls, retrieved, false
 		}
 		cur = nextResp
 		curReq = nextReqBody
 	}
-	respBody, tooLarge, err := readRetrieveResponseBody(cur)
-	if tooLarge {
-		if s.logger != nil {
-			s.logger.Warn("retrieve loop bypassed final inspection for large upstream response", "request_id", requestID, "max_bytes", maxRetrieveResponseBytes())
-		}
-		replayed, ok := replayOriginalResponse(ctx, upstream, reqURL, headers, originalBody, cur)
-		return replayed, calls, retrieved, ok
-	}
-	_ = cur.Body.Close()
-	if err != nil {
-		return retrieveResponseReadFailed(), calls, retrieved, false
-	}
-	return s.forwardCleaned(provider, routePath, cur, respBody, requestID), calls, retrieved, false
 }
