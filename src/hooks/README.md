@@ -2,7 +2,7 @@
 
 These hooks are **bundled with the caveman plugin** and activate automatically when the plugin is installed. No manual setup required.
 
-If you installed caveman standalone (without the plugin), the unified Node installer at `installer/install.js` wires them into your `settings.json` for you — run `node installer/install.js --only claude` from a clone, or `npx -y github:JuliusBrussee/caveman -- --only claude` for the curl-pipe path.
+If you installed caveman standalone (without the plugin), the unified installer at `installer/install.js` wires them into your `settings.json` for you — run `node installer/install.js --only claude` from a clone, or `npx -y github:JuliusBrussee/caveman -- --only claude` for the curl-pipe path. On a Bun-only machine, run `bun installer/install.js --only claude` or `bun x --bun github:JuliusBrussee/caveman -- --only claude`; the hooks are written to run under Bun.
 
 ## What's Included
 
@@ -194,11 +194,13 @@ passing `^[A-Za-z0-9_-]{1,128}$` first.
 
 If installed via plugin: disable the plugin — hooks deactivate automatically.
 
-If installed via the standalone Node installer:
+If installed via the standalone installer:
 ```bash
 npx -y github:JuliusBrussee/caveman -- --uninstall
 # or, from a clone:
 node installer/install.js --uninstall
+# Bun-only:
+bun x --bun github:JuliusBrussee/caveman -- --uninstall
 ```
 
 Or manually:

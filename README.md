@@ -85,7 +85,9 @@ Pick your club:
 npx @caveman-ai/cli@latest
 ```
 
-One command. Mac, Linux, Windows. Caveman find your agents and your logins, show what it change. Press Enter. Done. Needs Node.js 22.13+.
+One command. Mac, Linux, Windows. Caveman find your agents and your logins, show what it change. Press Enter. Done. Needs Node.js 22.13+ or Bun.
+
+Bun machine, no Node? Run `bun x --bun @caveman-ai/cli@latest`.
 
 After that, plain `claude` stays caveman'd. So do Codex, Gemini CLI, OpenCode, and [30+ more](./INSTALL.md). It runs on your machine, with your keys and your Claude Pro/Max login. One rock. That it.
 
@@ -170,7 +172,7 @@ claude plugin marketplace add JuliusBrussee/caveman && claude plugin install cav
 # Gemini CLI
 gemini extensions install https://github.com/JuliusBrussee/caveman
 
-# Every agent on your machine at once, plus the Claude Code statusline badge (skills need Node.js 18+, the runtime 22.13+)
+# Every agent on your machine at once, plus the Claude Code statusline badge (skills need Node.js 18+ or Bun, the runtime 22.13+ or Bun)
 curl -fsSL https://raw.githubusercontent.com/JuliusBrussee/caveman/v5.1.0/install.sh | bash
 ```
 

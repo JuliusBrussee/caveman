@@ -37,7 +37,7 @@ if ! command -v node >/dev/null 2>&1; then
     echo "caveman: Node.js (≥18) or Bun required. Install:" >&2
     echo "  macOS:  brew install node" >&2
     echo "  Linux:  see https://nodejs.org or use nvm (https://github.com/nvm-sh/nvm)" >&2
-    echo "  Bun (experimental skills-only fallback): https://bun.sh" >&2
+    echo "  Bun: https://bun.sh" >&2
     exit 1
   fi
 fi
@@ -63,33 +63,31 @@ first_run() {
     esac
   done
   if [ "$RUNTIME" = bun ]; then
-    echo
-    echo "caveman: skills installer finished with Bun. The runtime (smaller inputs, Auto routing) needs Node 22.13+."
-    echo "  Install Node (https://nodejs.org), then run: npx -y @caveman-ai/cli@$CLI_VERSION"
-    return 0
-  fi
-  # The skills above run on Node 18; the CLI (runtime, routing) needs 22.13.
-  node_version=$(node -p "process.versions.node")
-  node_minor=${node_version#*.}
-  node_minor=${node_minor%%.*}
-  case "$node_minor" in ''|*[!0-9]*) node_minor=0 ;; esac
-  if [ "$NODE_MAJOR" -lt 22 ] || { [ "$NODE_MAJOR" -eq 22 ] && [ "$node_minor" -lt 13 ]; }; then
-    echo
-    echo "caveman: skills installed. The runtime (smaller inputs, Auto routing) needs Node 22.13+; this is v$node_version."
-    echo "  Upgrade Node (https://nodejs.org), then run: npx -y @caveman-ai/cli@$CLI_VERSION"
-    return 0
+    # --bun overrides the package's Node shebang; no separate bunx is needed.
+    set -- bun x --bun "@caveman-ai/cli@$CLI_VERSION" setup
+  else
+    # The skills above run on Node 18; the CLI (runtime, routing) needs 22.13.
+    node_version=$(node -p "process.versions.node")
+    node_minor=${node_version#*.}
+    node_minor=${node_minor%%.*}
+    case "$node_minor" in ''|*[!0-9]*) node_minor=0 ;; esac
+    if [ "$NODE_MAJOR" -lt 22 ] || { [ "$NODE_MAJOR" -eq 22 ] && [ "$node_minor" -lt 13 ]; }; then
+      echo
+      echo "caveman: skills installed. The runtime (smaller inputs, Auto routing) needs Node 22.13+; this is v$node_version."
+      echo "  Upgrade Node (https://nodejs.org), then run: npx -y @caveman-ai/cli@$CLI_VERSION"
+      return 0
+    fi
+    set -- npx -y "@caveman-ai/cli@$CLI_VERSION" setup
   fi
   # The caveman on PATH when it is this release or newer: an older CLI has an
-  # older setup, so npx runs this one and its setup installs it for good, but
-  # over a newer CLI that would be a downgrade. A prerelease ranks below its
-  # own release, and two prereleases of one release rank as semver orders
-  # them; a version that cannot be read counts as older. The probe gives up
-  # after 10s (macOS has no `timeout`). install.ps1 carries it too.
+  # older setup, so the runner executes this one and its setup installs it for
+  # good, but over a newer CLI that would be a downgrade. A prerelease ranks
+  # below its own release, and two prereleases of one release rank as semver
+  # orders them; a version that cannot be read counts as older. The probe gives
+  # up after 10s (macOS has no `timeout`). install.ps1 carries it too.
   if command -v caveman >/dev/null 2>&1 &&
-    node -e 'const r=require(`child_process`).spawnSync(`caveman --version`,{shell:true,encoding:`utf8`,timeout:1e4,killSignal:`SIGKILL`,stdio:[`ignore`,`pipe`,`ignore`],windowsHide:true});const v=s=>(s=/^(\d+)\.(\d+)\.(\d+)(?:-([\w.-]+))?/.exec(s))&&[s[1],s[2],s[3],+!s[4],...s[4]?s[4].split(`.`):[]].map(x=>/^\d+$/.test(x)?+x:x);let h;try{h=v(JSON.parse(r.stdout).version)}catch{}const c=(a,b)=>a===b?0:a===undefined?-1:b===undefined?1:typeof a!=typeof b?(typeof a==`number`?-1:1):a<b?-1:1;const w=v(process.argv[1]),d=h&&w&&[...h,...w].map((_,i)=>c(h[i],w[i])).find(x=>x);process.exitCode=h&&w&&!(d<0)?0:1' "$CLI_VERSION" </dev/null 2>/dev/null; then
+    "$RUNTIME" -e 'const r=require(`child_process`).spawnSync(`caveman --version`,{shell:true,encoding:`utf8`,timeout:1e4,killSignal:`SIGKILL`,stdio:[`ignore`,`pipe`,`ignore`],windowsHide:true});const v=s=>(s=/^(\d+)\.(\d+)\.(\d+)(?:-([\w.-]+))?/.exec(s))&&[s[1],s[2],s[3],+!s[4],...s[4]?s[4].split(`.`):[]].map(x=>/^\d+$/.test(x)?+x:x);let h;try{h=v(JSON.parse(r.stdout).version)}catch{}const c=(a,b)=>a===b?0:a===undefined?-1:b===undefined?1:typeof a!=typeof b?(typeof a==`number`?-1:1):a<b?-1:1;const w=v(process.argv[1]),d=h&&w&&[...h,...w].map((_,i)=>c(h[i],w[i])).find(x=>x);process.exitCode=h&&w&&!(d<0)?0:1' "$CLI_VERSION" </dev/null 2>/dev/null; then
     set -- caveman setup
-  else
-    set -- npx -y "@caveman-ai/cli@$CLI_VERSION" setup
   fi
   if [ "$launch" = 1 ] && [ -t 1 ] && { : </dev/tty; } 2>/dev/null; then
     echo

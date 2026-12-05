@@ -569,15 +569,43 @@ function nodeMeetsFloor(executable) {
   }
 }
 
-// The node every hook command this installer writes runs with (#1452). The
-// default pins the install-time node by absolute path, because GUI-launched
-// hosts start without the shell PATH (#249, #805). `--hook-node node` trades
-// that for bare `node`, resolved through the hook process's PATH when it runs,
-// so a version-manager switch or prune needs no reinstall — but the host must
-// then see node on its PATH. `--hook-node <path>` pins a node of your choice.
-// Windows Codex, Cursor and Copilot hooks write bare `node` regardless.
+// The JavaScript runtime every hook command this installer writes runs with.
+// Node keeps the #1452 behavior: pin the install-time absolute path because
+// GUI-launched hosts start without the shell PATH (#249, #805), or use bare
+// `node` when explicitly requested. A Bun install pins its own executable;
+// `--hook-node` remains an explicit request for Node instead. Windows Codex,
+// Cursor and Copilot hooks use the runtime's bare name, as they did for Node.
+// Bun's process.execPath is the versioned install directory (mise, Homebrew),
+// which an upgrade removes. The PATH entry beside it is the stable symlink, as
+// long as it resolves to this same Bun; a different tool's shim is not frozen
+// into every hook command.
+function absoluteBunPath() {
+  if (!IS_WIN) {
+    try {
+      const r = child_process.spawnSync('/bin/sh', ['-c', 'command -v bun'], { encoding: 'utf8' });
+      const candidate = (r.stdout || '').trim().split(/\r?\n/, 1)[0];
+      if (r.status === 0 && candidate && path.isAbsolute(candidate) && !FNM_MULTISHELL.test(path.resolve(candidate))) {
+        if (fs.realpathSync(candidate) === fs.realpathSync(process.execPath)) return candidate;
+      }
+    } catch (_) {}
+  }
+  return process.execPath;
+}
+
 function hookNode(opts) {
-  return (opts && opts.hookNode) || absoluteNodePath();
+  return (opts && opts.hookNode) || (IS_BUN ? absoluteBunPath() : absoluteNodePath());
+}
+
+function windowsHookRuntime(opts) {
+  // An explicit --hook-node is a request for Node, even under Bun.
+  return opts && opts.hookNode ? 'node' : (IS_BUN ? 'bun' : 'node');
+}
+
+// How to run this installer again from the package, in the runtime that is
+// already running it. Bun has no `npx`, and its `bun x --bun` form is what
+// packageInvocation launches.
+function packageRunnerHint() {
+  return IS_BUN ? `bun x --bun github:${REPO}` : `npx -y github:${REPO}`;
 }
 
 // writeSettings re-serializes plain JSON, so comments and trailing commas go.
@@ -1001,7 +1029,7 @@ function installCodexHook(ctx) {
   const hooksPath = path.join(home, 'hooks.json');
   const script = codexHookScript(home);
   if (!repoRoot) {
-    note(`  skipped Codex always-on hook: needs the full caveman package (npx -y github:${REPO} -- --only codex)`);
+    note(`  skipped Codex always-on hook: needs the full caveman package (${packageRunnerHint()} -- --only codex)`);
     results.skipped.push(['codex-hooks', 'needs the full caveman package']);
     return;
   }
@@ -1050,12 +1078,12 @@ function installCodexHook(ctx) {
     list.splice(at === -1 ? list.length : Math.min(at, list.length), 0, {
       // compact: Codex 0.160 sends it, and compaction prunes the injected ruleset.
       matcher: 'startup|resume|clear|compact',
-      // Absolute node on POSIX by default: the native codex binary does not
-      // run a login shell, so bare `node` can miss PATH. `--hook-node node`
-      // opts into that lookup anyway (#1452). Windows keeps bare `node`: a
+      // Absolute runtime on POSIX by default: the native codex binary does not
+      // run a login shell, so a bare runtime can miss PATH. `--hook-node node`
+      // opts into Node lookup anyway (#1452). Windows keeps a bare runtime: a
       // quoted leading path is a string, not a command, in PowerShell
       // (host-hooks.js).
-      hooks: [{ type: 'command', command: IS_WIN ? 'node ' + PLATFORM_PATHS.hookCommand(script, []) : PLATFORM_PATHS.hookCommand(hookNode(opts), [script]), timeout: 5, statusMessage: 'Loading caveman mode' }],
+      hooks: [{ type: 'command', command: IS_WIN ? windowsHookRuntime(opts) + ' ' + PLATFORM_PATHS.hookCommand(script, []) : PLATFORM_PATHS.hookCommand(hookNode(opts), [script]), timeout: 5, statusMessage: 'Loading caveman mode' }],
     });
     doc.hooks.SessionStart = list;
     if (JSON.stringify(doc) === before) {
@@ -1086,7 +1114,7 @@ function installGrokAgentsBlock(ctx) {
   const { note, warn, opts, repoRoot, results } = ctx;
   const target = grokAgentsMdPath();
   if (!repoRoot) {
-    note(`  skipped always-on block in ${target}: needs the full caveman package (npx -y github:${REPO} -- --only grok)`);
+    note(`  skipped always-on block in ${target}: needs the full caveman package (${packageRunnerHint()} -- --only grok)`);
     return;
   }
   if (opts.dryRun) {
@@ -1776,9 +1804,10 @@ function installOpencode(ctx) {
       // so we always wire one through.
       if (!cfg.mcp || typeof cfg.mcp !== 'object') cfg.mcp = {};
       if (!cfg.mcp['caveman-shrink']) {
+        const shrinkRunner = packageInvocation([MCP_SHRINK_PKG, ...opts.withMcpShrink]);
         cfg.mcp['caveman-shrink'] = {
           type: 'local',
-          command: ['npx', '-y', MCP_SHRINK_PKG, ...opts.withMcpShrink],
+          command: [shrinkRunner.command, ...shrinkRunner.args],
           enabled: true,
         };
         process.stdout.write(`  registered caveman-shrink MCP server (wraps: ${opts.withMcpShrink.join(' ')})\n`);
@@ -2018,12 +2047,15 @@ async function installHooks(ctx) {
 // ── MCP shrink wiring ─────────────────────────────────────────────────────
 function installMcpShrink(ctx) {
   const { note, warn, opts } = ctx;
-  // Probe npm first — registry outage = clean skip with manual snippet.
-  const probe = captureSpawn('npm', ['view', MCP_SHRINK_PKG, 'name']);
+  // Probe the active package manager first — registry outage = clean skip.
+  const probe = IS_BUN
+    ? captureSpawn(process.execPath, ['pm', 'view', MCP_SHRINK_PKG, 'name'])
+    : captureSpawn('npm', ['view', MCP_SHRINK_PKG, 'name']);
   if (probe.status !== 0) {
-    warn(`    'npm view ${MCP_SHRINK_PKG}' returned no metadata — registry unreachable or package missing.`);
+    const command = IS_BUN ? `bun pm view ${MCP_SHRINK_PKG}` : `npm view ${MCP_SHRINK_PKG}`;
+    warn(`    '${command}' returned no metadata — registry unreachable or package missing.`);
     note('    Skipping registration. Re-run --with-mcp-shrink when the registry is reachable.');
-    return { kind: 'skip', why: 'npm registry probe failed' };
+    return { kind: 'skip', why: `${IS_BUN ? 'Bun' : 'npm'} registry probe failed` };
   }
   // Detect modern `claude mcp add`
   const help = captureSpawn('claude', ['mcp', '--help']);
@@ -2034,12 +2066,12 @@ function installMcpShrink(ctx) {
   }
   // opts.withMcpShrink is always an array of upstream-cmd tokens by the
   // time we get here; parseArgs rejects bare --with-mcp-shrink. The proxy
-  // gets `npx -y caveman-shrink <upstream tokens...>` so it has something
-  // to wrap.
+  // runs through the installer's package runner so it has something to wrap.
   const upstream = opts.withMcpShrink;
+  const runner = packageInvocation([MCP_SHRINK_PKG, ...upstream]);
   const r = runSpawn(
     'claude',
-    ['mcp', 'add', 'caveman-shrink', '--', 'npx', '-y', MCP_SHRINK_PKG, ...upstream],
+    ['mcp', 'add', 'caveman-shrink', '--', runner.command, ...runner.args],
     null, opts.dryRun
   );
   if (spawnOk(r)) {
@@ -2068,8 +2100,8 @@ async function runInit(ctx) {
   // install (a clone, or npx github:...) ships src/tools/caveman-init.js, and
   // pinning it in the hooks manifest would go stale on every SKILL.md change
   // (skills/compile.mjs rewrites its RULE_BODY).
-  warn('  per-repo init needs the full caveman package — run: npx -y github:' + REPO + ' -- --with-init');
-  warn('  (or node installer/install.js --with-init from a clone)');
+  warn(`  per-repo init needs the full caveman package — run: ${packageRunnerHint()} -- --with-init`);
+  warn(`  (or ${IS_BUN ? 'bun installer/install.js' : 'node installer/install.js'} --with-init from a clone)`);
   return false;
 }
 
@@ -2232,8 +2264,9 @@ function newerBundledCli() {
 // that CLI is also the `caveman` first on PATH. Null when there is no bundled
 // CLI or its floor is met.
 function bundledCliNodeFloorUnmet() {
-  // The CLI is Node-only even when Bun emulates a sufficiently new Node.
-  if (IS_BUN) return '22.13';
+  // The CLI now runs under Bun; Bun's emulated Node version is not the floor
+  // the package declares for Node.
+  if (IS_BUN) return null;
   try {
     const pkg = JSON.parse(fs.readFileSync(require.resolve('@caveman-ai/cli/package.json'), 'utf8'));
     const floor = /^>=\s*(\d+)(?:\.(\d+))?(?:\.(\d+))?\s*$/.exec((pkg.engines && pkg.engines.node) || '');
@@ -2299,7 +2332,9 @@ function uninstall(ctx) {
     const stranded = remainingNativeIntegrations();
     if (stranded.length > 0) cleanupFailed = true;
     for (const agent of stranded) warn(`  ${agent}: native Caveman routing is still installed and was not removed here.`);
-    if (stranded.length > 0 && cliNodeFloor) warn(`  The Caveman CLI needs Node ${cliNodeFloor} or newer; this is ${IS_BUN ? `Bun ${process.versions.bun}` : process.version}. Upgrade Node first.`);
+    if (stranded.length > 0 && cliNodeFloor) warn(IS_BUN
+      ? `  The Caveman CLI needs Node ${cliNodeFloor} compatibility or newer; this is Bun ${process.versions.bun} (Node ${process.versions.node}). Upgrade Bun first.`
+      : `  The Caveman CLI needs Node ${cliNodeFloor} or newer; this is ${process.version}. Upgrade Node first.`);
     if (stranded.length > 0) warn('  Run `caveman disable --all` (reinstall @caveman-ai/cli first if needed) to restore the host settings.');
   }
 
@@ -2779,14 +2814,14 @@ function printHelp() {
 USAGE
   npx -y github:JuliusBrussee/caveman -- [flags]
   node installer/install.js [flags]
-  bun installer/install.js [flags]    # experimental skills-only fallback
+  bun installer/install.js [flags]    # Bun-only installation and hooks
   bash install.sh [flags]              # Node first, Bun when Node is absent
   pwsh install.ps1 [flags]             # same runtime selection on Windows
 
 RUNTIMES
-  Node >=18, or Bun for skills and file-based integrations. With Bun,
-  automatic hooks are skipped; Claude's plugin, --with-hooks and
-  --with-mcp-shrink still require Node. The runtime CLI needs Node 22.13+.
+  Node >=18, or Bun. Hooks use the runtime running this installer; Bun package
+  execution uses bun x --bun. First-run setup and the compression/routing CLI
+  run under either runtime. Each agent's own runtime requirements still apply.
 
 FLAGS
   --dry-run             Print what would run, do nothing.
@@ -2813,7 +2848,8 @@ FLAGS
                         switching Node versions needs no reinstall, but the
                         agent must see node on its PATH. A path pins that node.
                         (Windows Codex, Cursor and Copilot hooks always use
-                        \`node\`.)
+                        the bare runtime name. Bun installs pin Bun by default;
+                        this flag explicitly selects Node instead.)
   --with-init           Write per-repo IDE rule files into \$PWD.
   --with-mcp-shrink="<upstream cmd>"
                         Claude Code (and opencode): register caveman-shrink MCP
@@ -2852,19 +2888,6 @@ async function main() {
   if (opts.help) { printHelp(); return 0; }
   if (opts.listOnly) { printList(opts.noColor); return 0; }
 
-  // Reject explicit unsupported work before any host command or file write.
-  // Automatically installed hooks are optional; never persist commands that
-  // will later ask the user's host for an absent Node executable.
-  if (IS_BUN) {
-    if (opts.withHooks === true || opts.withMcpShrink) {
-      die('caveman: --with-hooks and --with-mcp-shrink require Node >=18; Bun supports skills-only installation.');
-    }
-    if (opts.only.includes('claude')) {
-      die('caveman: the Claude Code plugin requires Node >=18 for its hooks. Install Node and retry.');
-    }
-    opts.withHooks = false;
-  }
-
   checkWslWindowsNode();
   checkNodeVersion();
 
@@ -2896,7 +2919,7 @@ async function main() {
   ctx.say('🪨 caveman installer');
   ctx.note(`  ${REPO}`);
   if (opts.dryRun) ctx.note('  (dry run — nothing will be written)');
-  if (IS_BUN) ctx.note('  Bun: installing skills without Node-only hooks. Install Node >=18 for automatic activation.');
+  if (IS_BUN) ctx.note('  Bun: using Bun for hooks and package execution. Agent runtime requirements still apply.');
   process.stdout.write('\n');
 
   // Detect everything once
@@ -2915,7 +2938,6 @@ async function main() {
   // are auto-skipped — user must opt in via `--only <id>`. Stops the installer
   // from firing `npx skills add ...` against agents the user never installed
   // just because some other tool created `~/.foo` along the way.
-  let unsupportedSkips = 0;
   for (const prov of PROVIDERS) {
     if (!want(prov.id)) continue;
     if (prov.soft && !explicit(prov.id)) continue;
@@ -2925,11 +2947,6 @@ async function main() {
     // no repo clone is available; openclaw bails when the workspace dir is
     // missing without --force).
     if (!explicit(prov.id) && !detectMatch(prov.detect)) continue;
-    if (IS_BUN && prov.id === 'claude') {
-      ctx.results.skipped.push(['claude', 'plugin hooks require Node >=18; install Node and retry']);
-      unsupportedSkips++;
-      continue;
-    }
     if (prov.id === 'claude')   { await installClaude(ctx); continue; }
     if (prov.id === 'gemini')   { installGemini(ctx); continue; }
     if (prov.id === 'opencode') { installOpencode(ctx); continue; }
@@ -2979,11 +2996,10 @@ async function main() {
   ctx.note("  start any session and say 'caveman mode', or run /caveman in Claude Code");
   ctx.note('  measure what caveman save you: run /caveman-stats');
   ctx.note('  verified team savings coming soon — join waitlist: https://caveman.so');
-  ctx.note(`  uninstall: npx -y github:${REPO} -- --uninstall`);
+  ctx.note(IS_BUN ? `  uninstall: bun x --bun github:${REPO} --uninstall` : `  uninstall: npx -y github:${REPO} -- --uninstall`);
 
-  // Unsupported providers are not successful skips: they must not hide a
-  // failure of every attempted install. Preserve Node skip accounting.
-  if (ctx.results.detected > 0 && !ctx.results.installed.length && ctx.results.skipped.length === unsupportedSkips) return 1;
+  // A detected install that produced neither files nor a successful skip failed.
+  if (ctx.results.detected > 0 && !ctx.results.installed.length && ctx.results.skipped.length === 0) return 1;
   return 0;
 }
 

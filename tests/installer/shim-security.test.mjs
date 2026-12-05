@@ -171,8 +171,8 @@ test("shell install hands the first run to a caveman on PATH that is this releas
 
 // Both shims ask the caveman on PATH the same question in the same words.
 test("both shims carry the same PATH CLI probe", () => {
-  const sh = shellShim.match(/node -e '([^']+)' "\$CLI_VERSION"/)?.[1];
-  const ps1 = powershellShim.match(/& node -e '([^']+)' \$CliVersion/)?.[1];
+  const sh = shellShim.match(/"\$RUNTIME" -e '([^']+)' "\$CLI_VERSION"/)?.[1];
+  const ps1 = powershellShim.match(/& \$Runtime -e '([^']+)' \$CliVersion/)?.[1];
   assert.ok(sh, "install.sh has no PATH CLI probe");
   assert.equal(ps1, sh, "install.ps1 probes the PATH CLI differently from install.sh");
   // PowerShell 5.1 drops a double quote inside an argument to a native command (#249).
@@ -183,7 +183,7 @@ test("both shims carry the same PATH CLI probe", () => {
 // Two prereleases of one release rank by semver precedence: a PATH CLI at
 // 2.1.0-beta.1 is older than a pinned 2.1.0-beta.2, so npx runs the pinned one.
 test("the PATH CLI probe orders two prereleases of one release by semver", { skip: process.platform === "win32" }, () => {
-  const probe = shellShim.match(/node -e '([^']+)' "\$CLI_VERSION"/)?.[1];
+  const probe = shellShim.match(/"\$RUNTIME" -e '([^']+)' "\$CLI_VERSION"/)?.[1];
   const fakeBin = mkdtempSync(join(tmpdir(), "caveman-shim-prerelease-"));
   try {
     const keepsPath = (have, want) => {
