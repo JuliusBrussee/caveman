@@ -427,8 +427,23 @@ def verify_package_contents() -> None:
             env={"npm_config_cache": str(Path(tmp) / "npm-cache")},
         )
     payload = json.loads(result.stdout)
-    ensure(isinstance(payload, list) and len(payload) == 1, "unexpected npm pack manifest")
-    files = {entry["path"] for entry in payload[0]["files"]}
+    if isinstance(payload, list):
+        manifests = payload
+    elif isinstance(payload, dict) and "files" in payload:
+        manifests = [payload]
+    elif isinstance(payload, dict) and len(payload) == 1:
+        entry = next(iter(payload.values()))
+        manifests = [entry] if isinstance(entry, dict) else []
+    else:
+        manifests = []
+    ensure(len(manifests) == 1, "unexpected npm pack manifest")
+    entries = manifests[0].get("files")
+    ensure(isinstance(entries, list), "npm pack manifest has no files list")
+    ensure(
+        all(isinstance(entry, dict) and isinstance(entry.get("path"), str) for entry in entries),
+        "each npm pack file entry must carry a string path",
+    )
+    files = {entry["path"] for entry in entries}
     required = {
         "installer/install.js",
         ".codex/codex-sessionstart.js",  # Codex always-on hook payload (#573)
@@ -447,6 +462,136 @@ def verify_package_contents() -> None:
     )
     ensure(not leaked, f"launch tarball contains Python cache artifacts: {leaked}")
     print(f"Launch tarball contains {len(files)} files with no Python cache artifacts")
+
+
+def verify_copilot_plugin() -> None:
+    section("Copilot Plugin Package")
+    schema = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
+    # Agent Plugins 1.0 fixes the schema allowlist and the component locations.
+    # A path field such as `skills` or `agents` belongs to a legacy plugin, which
+    # Copilot CLI reports and ignores rather than honoring.
+    allowed = {
+        "$schema", "name", "version", "description", "author", "homepage",
+        "repository", "license", "keywords", "extensions",
+    }
+
+    source_manifest = read_json(ROOT / ".copilot/plugin.json")
+    ensure(isinstance(source_manifest, dict), ".copilot/plugin.json must be a JSON object")
+    ensure(
+        source_manifest.get("$schema") == schema,
+        ".copilot/plugin.json must declare the Agent Plugins 1.0 schema",
+    )
+    unknown = sorted(set(source_manifest) - allowed)
+    ensure(not unknown, f".copilot/plugin.json has keys the schema does not allow: {unknown}")
+    ensure(
+        "version" not in source_manifest,
+        ".copilot/plugin.json must not pin a version; the compiler injects the repository version",
+    )
+
+    package_manifest = read_json(ROOT / ".copilot-plugin/plugin.json")
+    ensure(isinstance(package_manifest, dict), ".copilot-plugin/plugin.json must be a JSON object")
+    ensure(
+        package_manifest.get("$schema") == schema,
+        ".copilot-plugin/plugin.json lost its Agent Plugins schema",
+    )
+    root_version = read_json(ROOT / "package.json")["version"]
+    ensure(
+        package_manifest.get("version") == root_version,
+        "packaged plugin version must match the repository version",
+    )
+    unknown = sorted(set(package_manifest) - allowed)
+    ensure(not unknown, f".copilot-plugin/plugin.json has keys the schema does not allow: {unknown}")
+
+    # The shipped skills are the `output` suite: the modes that work in any chat.
+    registry = read_json(ROOT / "skills/registry.json")
+    # The plugin ships the output suite from `skills/`, plus skills authored under
+    # `.copilot/skills/` for this host only. Each source is checked against the
+    # directory it actually came from.
+    output_suite = sorted(registry["suites"]["output"])
+    ensure(output_suite, "the skills registry declares no output-suite skills")
+    copilot_only_root = ROOT / ".copilot/skills"
+    copilot_only = (
+        sorted(entry.name for entry in copilot_only_root.iterdir() if entry.is_dir())
+        if copilot_only_root.is_dir() else []
+    )
+    sources = {name: ROOT / "skills" / name for name in output_suite}
+    sources.update({name: copilot_only_root / name for name in copilot_only})
+    expected_skills = sorted(sources)
+    skills_root = ROOT / ".copilot-plugin/skills"
+    ensure(skills_root.is_dir(), "missing .copilot-plugin/skills/")
+    packaged = sorted(entry.name for entry in skills_root.iterdir() if entry.is_dir())
+    ensure(
+        packaged == expected_skills,
+        f"plugin skills must be exactly {expected_skills}, found {packaged}",
+    )
+    for name in expected_skills:
+        ensure(
+            (skills_root / name / "SKILL.md").is_file(),
+            f"packaged skill {name} has no SKILL.md",
+        )
+        for source in sorted(sources[name].iterdir()):
+            if not source.is_file():
+                continue
+            mirror = skills_root / name / source.name
+            ensure(mirror.is_file(), f"plugin mirror missing skills/{name}/{source.name}")
+            ensure(
+                mirror.read_text(encoding="utf-8") == source.read_text(encoding="utf-8"),
+                f"plugin skill copy drifted from {source.relative_to(ROOT)}",
+            )
+
+    # The agent set comes from the installer, so the plugin and the installer
+    # cannot advertise different modes.
+    agent_modes = run([
+        "node", "-e",
+        "console.log(require('./installer/lib/copilot-agents.js').AGENT_MODES.map((a) => a.name).join('\\n'))",
+    ]).stdout.split()
+    ensure(agent_modes, "the installer exports no Copilot agent modes")
+    agents_root = ROOT / ".copilot-plugin/com.github.copilot/agents"
+    ensure(agents_root.is_dir(), "missing .copilot-plugin/com.github.copilot/agents/")
+    packaged_agents = sorted(entry.name for entry in agents_root.iterdir() if entry.is_file())
+    ensure(
+        packaged_agents == sorted(f"{name}.agent.md" for name in agent_modes),
+        f"plugin agents must match the installer modes {agent_modes}, found {packaged_agents}",
+    )
+    for name in agent_modes:
+        body = (agents_root / f"{name}.agent.md").read_text(encoding="utf-8")
+        ensure(
+            re.match(r"^---\nname: ", body) is not None,
+            f"{name}.agent.md must open with its agent frontmatter",
+        )
+
+    # The marketplace catalog is the only install form the CLI has not
+    # deprecated, so its source must be the package this check just validated.
+    marketplace = read_json(ROOT / ".github/plugin/marketplace.json")
+    marketplace_schema = "https://agent-plugins.org/schemas/1.0.0/marketplace.schema.json"
+    ensure(
+        marketplace.get("$schema") == marketplace_schema,
+        ".github/plugin/marketplace.json must declare the Agent Plugins marketplace schema",
+    )
+    ensure(
+        isinstance(marketplace.get("owner"), dict),
+        ".github/plugin/marketplace.json needs an owner object; the CLI rejects a catalog without one",
+    )
+    entries = marketplace.get("plugins")
+    ensure(isinstance(entries, list) and entries, ".github/plugin/marketplace.json lists no plugins")
+    sources = {entry.get("source") for entry in entries if isinstance(entry, dict)}
+    ensure(
+        sources == {"./.copilot-plugin"},
+        f"marketplace plugins must all source ./.copilot-plugin, found {sorted(str(s) for s in sources)}",
+    )
+    for entry in entries:
+        ensure(
+            entry.get("version") == root_version,
+            "marketplace plugin version must match the repository version",
+        )
+        ensure(
+            entry.get("name") == package_manifest.get("name"),
+            "the marketplace plugin name must match the package manifest name",
+        )
+
+    # Freshness: the committed package must be exactly what the compiler emits.
+    run(["node", ".copilot/compile.mjs", "--check"])
+    print(f"Copilot plugin package matches its sources ({len(packaged)} skill(s), {len(packaged_agents)} agent(s))")
 
 
 def verify_powershell_static() -> None:
@@ -1302,6 +1447,7 @@ def main() -> int:
         verify_synced_files,
         verify_manifests_and_syntax,
         verify_package_contents,
+        verify_copilot_plugin,
         verify_powershell_static,
         verify_hidden_child_windows,
         verify_python_text_io_encoding,

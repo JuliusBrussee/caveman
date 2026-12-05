@@ -157,7 +157,7 @@ npx skills add JuliusBrussee/caveman -g
 Type `/caveman` (`$caveman` in Codex) if it doesn't start on its own. Say `stop caveman` to go back.
 
 <details>
-<summary><strong>Other ways in</strong>: Claude app and phone, Claude Code plugin, Gemini, every agent at once, Windows, uninstall</summary>
+<summary><strong>Other ways in</strong>: Claude app and phone, Claude Code plugin, Gemini, GitHub Copilot, every agent at once, Windows, uninstall</summary>
 
 <br>
 
@@ -169,6 +169,9 @@ claude plugin marketplace add JuliusBrussee/caveman && claude plugin install cav
 
 # Gemini CLI
 gemini extensions install https://github.com/JuliusBrussee/caveman
+
+# GitHub Copilot CLI plugin (skills and agents; see COPILOT.md for the rest)
+copilot plugin install JuliusBrussee/caveman:.copilot-plugin
 
 # Every agent on your machine at once, plus the Claude Code statusline badge (skills need Node.js 18+, the runtime 22.13+)
 curl -fsSL https://raw.githubusercontent.com/JuliusBrussee/caveman/v5.1.0/install.sh | bash

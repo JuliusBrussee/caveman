@@ -17,6 +17,7 @@ Why it is built this way: [`docs/WHY.md`](docs/WHY.md). How it works:
 | `src/hooks/`, `src/rules/`, `src/tools/`, `src/plugins/opencode/` | Claude Code hooks, the always-on rule body, the per-repo rule writer, the opencode plugin |
 | `installer/` | `install.js`, the only installer (`install.sh` / `install.ps1` are shims) |
 | `.claude-plugin/`, `.codex-plugin/`, `.cursor-plugin/`, `hooks/hooks-cursor.json`, `GEMINI.md`, `gemini-extension.json` | Plugin and extension manifests (must stay at the root) |
+| `.copilot/`, `.copilot-plugin/` | Copilot CLI plugin: `.copilot/` is the manifest source and compiler, `.copilot-plugin/` the generated Agent Plugins 1.0 package. See [`COPILOT.md`](COPILOT.md) |
 | `plugins/caveman/`, `dist/caveman.skill` | CI-generated mirrors. Never edit by hand |
 | `packages/cli/` | The `caveman` CLI |
 | `engine/`, `proxy/`, `mcp/`, `mem/`, `shrink/` | Go runtime: compression Engine, provider proxy, MCP server, cavemem, tool-catalog shrink |
@@ -65,8 +66,9 @@ Read the one for the folder you touch.
   new skill directory installs into every user's agent; name it in a code span
   in `README.md` or here, or `tests/verify_repo.py` fails. Shipped skills:
   `caveman`, `ultracave`, `megacave`, `caveman-commit`, `caveman-review`,
-  `caveman-help`, `caveman-stats`, `caveman-compress`, `cavecrew`,
-  `caveman-setup`, `caveman-discover`, `caveman-learn`, `caveman-manage`,
+  `caveman-help`, `caveman-stats`, `caveman-compress`, `caveman-context`,
+  `cavecrew`, `caveman-setup`, `caveman-discover`, `caveman-learn`,
+  `caveman-manage`,
   `caveman-optimize`, `caveman-explore`, `caveman-evidence-review`,
   `investigate-first`, `lean-build`, `surgical-patch`, `safe-refactor`,
   `migration`, `verify-and-stop`.
@@ -74,8 +76,10 @@ Read the one for the folder you touch.
   belong there. `plugin.json` must not list agents. `commands/` keeps one `.md`.
 - Edit sources, never mirrors: `skills/<name>/SKILL.md`, not
   `plugins/caveman/`; `skills/caveman/SKILL.md` and `skills/activation-rule.mjs`,
-  not the generated `src/rules/caveman-activate.md`. After editing skills,
-  agent profiles, or recipes run `node packages/cli/scripts/compile-registries.mjs`
+  not the generated `src/rules/caveman-activate.md`; `.copilot/` and
+  `installer/lib/copilot-agents.js`, not the generated `.copilot-plugin/`. After
+  editing skills, agent profiles, or recipes run
+  `node packages/cli/scripts/compile-registries.mjs`
   and commit the generated files with their source.
 - Any edit under `src/hooks/` means regenerating `src/hooks/checksums.sha256`.
 - Mode state goes through the `caveman-config.js` helpers, flag writes through
@@ -110,6 +114,26 @@ node .github/scripts/check-doc-links.mjs <files>  # documentation links
 
 Run the narrowest suite for what you changed first, then `verify_repo.py`.
 `npm run test:windows` covers Windows path handling.
+
+Three local-environment traps in the CLI suite:
+
+- Tests that assert file permission bits fail under a group-writable `umask`
+  (for example `0002`). Run the suite with `umask 0022`.
+- A locale that formats numbers with a comma decimal separator (for example
+  `pt_BR`) fails output assertions such as `1200` becoming `1.200`. Set
+  `LANG=en_US.UTF-8`.
+- The launcher SIGINT test (`agent-shortcut`) and the detached-scan test
+  (`learn-autopilot`) are timing-sensitive at `--test-concurrency=4` on a loaded
+  machine; they pass with `--test-concurrency=1`.
+- `node:sqlite` returns a BLOB column as a `Uint8Array`, where `toString("utf8")`
+  yields comma-separated byte values instead of text. Wrap it in `Buffer.from()`
+  before any string test on a stored original.
+
+`npm pack --json` changed shape in npm 12: it now returns an object keyed by
+package name where callers expect an array. Two checks written for the older
+shape fail on npm 12 and predate the Copilot work:
+`tests/delegate-packaging.runtime.mjs` and the `Package Contents` check in
+`tests/verify_repo.py` (both report `unexpected npm pack manifest`).
 
 ## Commits and pull requests
 

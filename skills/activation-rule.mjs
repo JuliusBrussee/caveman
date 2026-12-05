@@ -41,3 +41,17 @@ export function embedRuleBody(source, body) {
   const escaped = body.replace(/[\\`]/g, "\\$&").replace(/\$\{/g, "\\${");
   return source.replace(literal, () => `const RULE_BODY = \`${escaped}\`;`);
 }
+
+// Replace the `const MODE_BODIES = {...};` object in caveman-init.js.
+export function embedModeBodies(source, bodies) {
+  const literal = /^const MODE_BODIES = \{[^]*?\};$/m;
+  if (!literal.test(source)) throw new Error("caveman-init.js: `const MODE_BODIES = {...};` not found");
+  if (!Object.hasOwn(bodies, "caveman") || !Object.hasOwn(bodies, "ultracave") || !Object.hasOwn(bodies, "megacave")) {
+    throw new Error("mode bodies must contain caveman, ultracave, and megacave");
+  }
+  const encoded = JSON.stringify(bodies, null, 2)
+    .replace(/</g, "\\u003c")
+    .replace(/>/g, "\\u003e")
+    .replace(/&/g, "\\u0026");
+  return source.replace(literal, () => `const MODE_BODIES = ${encoded};`);
+}

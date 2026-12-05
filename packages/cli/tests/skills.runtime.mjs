@@ -148,6 +148,7 @@ test("skills list --json exposes closed metadata and deterministic suites", asyn
     value.skills.map((skill) => skill.id).sort(),
     [
       "caveman",
+      "caveman-context",
       "caveman-discover",
       "caveman-evidence-review",
       "caveman-explore",

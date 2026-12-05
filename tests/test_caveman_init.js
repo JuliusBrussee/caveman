@@ -10,6 +10,19 @@ const { execFileSync, spawnSync } = require('child_process');
 
 const ROOT = path.resolve(__dirname, '..');
 const INIT = path.join(ROOT, 'src', 'tools', 'caveman-init.js');
+const COPILOT_CLI_PROMPTS = {
+  'caveman-cli-agent': ['caveman <agent>', /if.*agent.*missing.*ask/i],
+  'caveman-cli-status': ['caveman status'],
+  'caveman-cli-on': ['caveman on browse'],
+  'caveman-cli-off': ['caveman off browse'],
+  'caveman-cli-login': ['caveman login'],
+  'caveman-cli-learn': ['caveman learn'],
+  'caveman-cli-trial': ['caveman trial -- <command>', /if.*command.*missing.*ask/i],
+  'caveman-cli-shrink': ['caveman shrink -- <command>', /if.*command.*missing.*ask/i],
+  'caveman-cli-convert': ['caveman convert --dry-run', /--dry-run/],
+  'caveman-cli-stats': ['caveman stats'],
+  'caveman-cli-doctor': ['caveman doctor'],
+};
 
 let passed = 0;
 let failed = 0;
@@ -60,8 +73,8 @@ test('greenfield: creates all rule files with proper frontmatter', (tmp) => {
 test('idempotent: re-running on a clean install skips all', (tmp) => {
   runInit(tmp);
   const out = runInit(tmp);
-  // 6 repo rule files skipped-already-installed + openclaw skipped (no workspace)
-  assert.match(out, /7 skipped/);
+  // 20 repo targets skipped-already-installed + openclaw skipped (no workspace)
+  assert.match(out, /21 skipped/);
   assert.doesNotMatch(out, /[1-9]\d* added/);
 });
 
@@ -120,11 +133,17 @@ for (const [agent, file] of [
 test('--dry-run: announces but writes nothing', (tmp) => {
   const out = runInit(tmp, '--dry-run');
   assert.match(out, /\(dry run\)/);
-  assert.match(out, /6 added/);
+  assert.match(out, /20 added/);
   assert.ok(!fs.existsSync(path.join(tmp, '.cursor')));
   assert.ok(!fs.existsSync(path.join(tmp, '.windsurf')));
   assert.ok(!fs.existsSync(path.join(tmp, '.clinerules')));
   assert.ok(!fs.existsSync(path.join(tmp, '.github/copilot-instructions.md')));
+  assert.ok(!fs.existsSync(path.join(tmp, '.github/prompts/caveman.prompt.md')));
+  assert.ok(!fs.existsSync(path.join(tmp, '.github/prompts/ultracave.prompt.md')));
+  assert.ok(!fs.existsSync(path.join(tmp, '.github/prompts/megacave.prompt.md')));
+  for (const name of Object.keys(COPILOT_CLI_PROMPTS)) {
+    assert.ok(!fs.existsSync(path.join(tmp, '.github/prompts', `${name}.prompt.md`)));
+  }
   assert.ok(!fs.existsSync(path.join(tmp, '.opencode')));
   assert.ok(!fs.existsSync(path.join(tmp, 'AGENTS.md')));
 });
@@ -134,6 +153,73 @@ test('--only filters to one target', (tmp) => {
   assert.match(out, /1 added/);
   assert.ok(fs.existsSync(path.join(tmp, '.clinerules/caveman.md')));
   assert.ok(!fs.existsSync(path.join(tmp, '.cursor')));
+});
+
+test('--only copilot creates native prompt files and skips/reruns/forces/dry-runs them', (tmp) => {
+  assert.match(runInit(tmp, '--only', 'copilot'), /15 added/);
+
+  for (const mode of ['caveman', 'ultracave', 'megacave']) {
+    const prompt = path.join(tmp, '.github/prompts', `${mode}.prompt.md`);
+    assert.ok(fs.existsSync(prompt));
+    const body = fs.readFileSync(prompt, 'utf8');
+    assert.match(body, /^---\ndescription:/);
+
+    const skill = fs.readFileSync(path.join(ROOT, 'skills', mode, 'SKILL.md'), 'utf8');
+    const close = skill.indexOf('\n---\n', 4);
+    assert.ok(close >= 0);
+    const instructions = skill.slice(close + 5).trim();
+    assert.ok(body.endsWith(instructions), `${mode}.prompt.md must contain the complete mode body`);
+  }
+
+  const caveman = fs.readFileSync(path.join(tmp, '.github/prompts/caveman.prompt.md'), 'utf8');
+  const ultracave = fs.readFileSync(path.join(tmp, '.github/prompts/ultracave.prompt.md'), 'utf8');
+  const megacave = fs.readFileSync(path.join(tmp, '.github/prompts/megacave.prompt.md'), 'utf8');
+  assert.match(caveman, /Respond terse like smart caveman/);
+  assert.match(ultracave, /Payload only/);
+  assert.match(megacave, /以文言答/);
+
+  const cavemanOriginal = caveman;
+  fs.writeFileSync(path.join(tmp, '.github/prompts/caveman.prompt.md'), cavemanOriginal + '\nOld body.\n');
+  assert.match(runInit(tmp, '--only', 'copilot'), /skipped-already-installed/);
+  assert.match(fs.readFileSync(path.join(tmp, '.github/prompts/caveman.prompt.md'), 'utf8'), /Old body/);
+
+  assert.match(runInit(tmp, '--only', 'copilot', '--force'), /overwritten/);
+  assert.strictEqual(
+    fs.readFileSync(path.join(tmp, '.github/prompts/caveman.prompt.md'), 'utf8'),
+    cavemanOriginal,
+  );
+
+  fs.writeFileSync(path.join(tmp, '.github/prompts/caveman.prompt.md'), 'Keep me.\n');
+  assert.match(runInit(tmp, '--only', 'copilot', '--force', '--dry-run'), /14 overwritten/);
+  assert.strictEqual(
+    fs.readFileSync(path.join(tmp, '.github/prompts/caveman.prompt.md'), 'utf8'),
+    'Keep me.\n',
+  );
+});
+
+test('--only copilot creates CLI prompts with explicit command and safety guidance', (tmp) => {
+  runInit(tmp, '--only', 'copilot');
+  const prompts = path.join(tmp, '.github/prompts');
+  const promptFiles = fs.readdirSync(prompts).filter((file) => file.endsWith('.prompt.md'));
+  assert.equal(promptFiles.length, 14, 'Copilot Chat must receive exactly 14 prompt files');
+  assert.deepStrictEqual(
+    promptFiles
+      .filter((file) => file.startsWith('caveman-cli-'))
+      .map((file) => file.slice(0, -'.prompt.md'.length))
+      .sort(),
+    Object.keys(COPILOT_CLI_PROMPTS).sort(),
+    'the CLI prompt names must match the approved set exactly',
+  );
+  for (const [name, [command, ...rules]] of Object.entries(COPILOT_CLI_PROMPTS)) {
+    const file = path.join(prompts, `${name}.prompt.md`);
+    assert.ok(fs.existsSync(file), `${name}.prompt.md must exist`);
+    const body = fs.readFileSync(file, 'utf8');
+    assert.match(body, /^---\ndescription:/);
+    assert.ok(body.includes(command), `${name}.prompt.md must invoke ${command}`);
+    for (const rule of rules) assert.match(body, rule);
+    assert.match(body, /never.*guess|do not guess/i);
+    assert.match(body, /do not claim Copilot Chat traffic is routed|Copilot Chat's own requests are not routed/i);
+  }
 });
 
 test('detects sentinel and skips files that already have caveman content', (tmp) => {

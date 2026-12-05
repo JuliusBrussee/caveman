@@ -17,6 +17,17 @@ test("caveman-init.js embedded RULE_BODY equals src/rules/caveman-activate.md", 
   assert.equal(require("../../src/tools/caveman-init.js").RULE_BODY, read("src/rules/caveman-activate.md"));
 });
 
+test("caveman-init.js embedded mode bodies equal canonical skill instruction bodies", () => {
+  const { MODE_BODIES } = require("../../src/tools/caveman-init.js");
+  for (const mode of ["caveman", "ultracave"]) {
+    const skill = read(`skills/${mode}/SKILL.md`);
+    const close = skill.indexOf("\n---\n", 4);
+    assert.ok(close >= 0, `skills/${mode}/SKILL.md: frontmatter must be closed`);
+    const instructions = skill.slice(close + 5).trim();
+    assert.equal(MODE_BODIES[mode], instructions);
+  }
+});
+
 test("openclaw embedded bootstrap fallback equals src/rules/caveman-openclaw-bootstrap.md", () => {
   const { loadBootstrapSnippet } = require("../../installer/lib/openclaw.js");
   assert.equal(loadBootstrapSnippet(null), read("src/rules/caveman-openclaw-bootstrap.md"));

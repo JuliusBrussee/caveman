@@ -14,11 +14,11 @@ const registryRoot = candidates.find((candidate) =>
   && existsSync(join(candidate, "skills", "compile.mjs")));
 
 if (!registryRoot) {
-  console.error("registry compile failed: agents/, integrations/, and skills/ must share a parent with the CLI package");
+  console.error("registry compile failed: agents/, integrations/, skills/, and .copilot/ must share a parent with the CLI package");
   process.exit(1);
 }
 
-for (const registry of ["agents", "integrations", "skills"]) {
+for (const registry of ["agents", "integrations", "skills", ".copilot"]) {
   const result = spawnSync(
     process.execPath,
     [join(registryRoot, registry, "compile.mjs")],

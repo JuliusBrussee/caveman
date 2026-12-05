@@ -80,7 +80,7 @@ If you want to install for one agent (or want to know exactly what command runs 
 | **Cursor** | `npx -y github:JuliusBrussee/caveman -- --only cursor` *(or the [Cursor plugin](#cursor))* | Yes (session hook) |
 | **Windsurf** | `npx skills add JuliusBrussee/caveman -a windsurf -g` | Per-session by default; `--with-init` for an always-on rule file |
 | **Cline** | `npx skills add JuliusBrussee/caveman -a cline -g` | Per-session by default; `--with-init` for an always-on rule file |
-| **GitHub Copilot** | `npx -y github:JuliusBrussee/caveman -- --only copilot --with-init` | Copilot CLI: Yes (session hook). VS Code: repo-wide instructions via `--with-init` |
+| **GitHub Copilot** | `npx -y github:JuliusBrussee/caveman -- --only copilot --with-init` | Copilot CLI: Yes (session hook; select `caveman`, `ultracave`, or `megacave` with `/agent`, and tool output is compressed before the model reads it). VS Code: `/caveman` and `/ultracave` prompts via `--with-init` |
 | **Continue** | `npx -y github:JuliusBrussee/caveman -- --only continue` | No — invoke the Caveman skill |
 | **Kilo Code** | `npx skills add JuliusBrussee/caveman -a kilo -g` | No |
 | **Roo Code** | `npx skills add JuliusBrussee/caveman -a roo -g` | No |
@@ -220,12 +220,18 @@ see the rules twice, turn one of them off.
 
 ### GitHub Copilot CLI
 
-`--only copilot` installs the skills for every Copilot surface. If the Copilot
-CLI is on your machine (`copilot` on PATH, or `COPILOT_HOME` set), it also adds
-a session hook so every new `copilot` session starts in caveman mode — no
-`/caveman` needed. It follows your configured default (`CAVEMAN_DEFAULT_MODE`,
-a repo `.caveman.json`, or your user config), so `"defaultMode": "off"` keeps
-sessions normal. Checked with Copilot CLI 1.0.92.
+Two ways in, and they overlap — prefer one. Both are native integrations:
+neither routes, compresses, or meters Copilot traffic.
+
+- **Plugin.** `copilot plugin install JuliusBrussee/caveman:.copilot-plugin`
+  installs the three response skills and the three Copilot CLI agents from this
+  repository's committed `.copilot-plugin/` package. No installer, no hook.
+- **Installer.** `--only copilot` (below) installs the skills for every Copilot
+  surface and, when the Copilot CLI is on your machine (`copilot` on PATH, or
+  `COPILOT_HOME` set), adds a session hook so every new `copilot` session starts
+  in caveman mode — no `/caveman` needed. It follows your configured default
+  (`CAVEMAN_DEFAULT_MODE`, a repo `.caveman.json`, or your user config), so
+  `"defaultMode": "off"` keeps sessions normal. Checked with Copilot CLI 1.0.92.
 
 Files, all owned by the installer and removed by `--uninstall`:
 `$COPILOT_HOME/hooks/caveman.json` (default `~/.copilot/hooks/`) and
@@ -234,6 +240,17 @@ hook with `--no-hooks` (it skips adding one; `--uninstall` removes one already
 there). VS Code reads the same `hooks/` folder, but its
 documented session output is shaped differently and this path is untested
 there: for VS Code Copilot Chat, use `--with-init` for always-on.
+
+Caveman's recovery tools are a separate, opt-in registration:
+`caveman tools mcp install copilot` runs `copilot mcp add` and records what it
+wrote, so `caveman tools mcp uninstall copilot` removes only that entry and
+leaves a registration you made yourself alone. Registering the server exposes
+Caveman's tools to Copilot; it does not compress or meter Copilot model
+traffic. To route one session through a user-owned OpenAI-compatible model
+instead, use `caveman run --copilot --proxy --model <id>`.
+
+Everything Copilot in this repository, and which piece to pick, is in
+[`COPILOT.md`](COPILOT.md).
 
 ### Antigravity CLI
 
@@ -273,9 +290,46 @@ VS Code can install plugins in Claude's format, and this repo is one.
 
 1. Turn on agent plugins with the `chat.plugins.enabled` setting.
 2. Open the Command Palette, run **Chat: Install Plugin From Source**, and paste `https://github.com/JuliusBrussee/caveman`.
-3. In Copilot Chat, pick `caveman` from the `/` menu or say "caveman mode".
 
-Expect skills only, and no auto-start: VS Code reads a Claude plugin's hooks from a file caveman does not ship. We have not tested this path yet. For caveman on every Copilot reply in one repo, run `npx -y github:JuliusBrussee/caveman -- --only copilot --with-init` at the repo root. It writes Copilot's rule file, `.github/copilot-instructions.md`, and also adds rule files for Cursor, Windsurf, Cline and `AGENTS.md`.
+This plugin path installs the skills only; it does not create Copilot's native prompt files or load this repo's Claude hooks. To create Copilot Chat prompts for a repository, run this at its root:
+
+```bash
+npx -y github:JuliusBrussee/caveman -- --only copilot --with-init
+```
+
+Or, from a Caveman checkout, run the standalone initializer:
+
+```bash
+node src/tools/caveman-init.js --only copilot
+```
+
+The initializer writes 14 native prompt files under `.github/prompts/`. In Copilot Chat, use `/caveman`, `/ultracave`, or `/megacave` for voice modes. The 11 CLI prompts invoke these commands:
+
+| Copilot Chat prompt | Caveman command |
+|---|---|
+| `/caveman-cli-agent` | `caveman <agent>` |
+| `/caveman-cli-status` | `caveman status` |
+| `/caveman-cli-on` | `caveman on browse` |
+| `/caveman-cli-off` | `caveman off browse` |
+| `/caveman-cli-login` | `caveman login` |
+| `/caveman-cli-learn` | `caveman learn` |
+| `/caveman-cli-trial` | `caveman trial -- <command>` |
+| `/caveman-cli-shrink` | `caveman shrink -- <command>` |
+| `/caveman-cli-convert` | `caveman convert --dry-run` |
+| `/caveman-cli-stats` | `caveman stats` |
+| `/caveman-cli-doctor` | `caveman doctor` |
+
+The agent, trial, and shrink prompts ask for a missing required value instead of guessing. Conversion defaults to `--dry-run`; prompts preserve CLI confirmation and safety behavior. These Copilot Chat prompts are distinct from the native agents installed for Copilot CLI. Copilot Chat's own requests are not routed through Caveman or counted by its proxy. The initializer also adds `.github/copilot-instructions.md` and rule files for Cursor, Windsurf, Cline, and `AGENTS.md`.
+
+### GitHub Copilot CLI
+
+The Copilot CLI installer creates native `caveman` and `ultracave` agents under `$COPILOT_HOME/agents/` when `copilot` is on `PATH` or `COPILOT_HOME` is set. Install them with:
+
+```bash
+npx -y github:JuliusBrussee/caveman -- --only copilot
+```
+
+In Copilot CLI, select a mode with `/agent`, then choose `caveman` or `ultracave`. These are agent selections, not direct `/caveman` or `/ultracave` commands.
 
 ### Kiro (IDE and CLI)
 

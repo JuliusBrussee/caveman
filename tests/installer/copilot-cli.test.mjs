@@ -34,7 +34,14 @@ function fixture(t, { copilotBin = true, copilotHome = true } = {}) {
   const base = Object.fromEntries(Object.entries(isolatedEnv(home)).filter(([key]) =>
     !['caveman_default_mode', 'copilot_home'].includes(key.toLowerCase())));
   const env = stubEnv(base, bin);
+  if (!copilotBin) {
+    env.PATH = env.PATH.split(path.delimiter)
+      .filter((entry) => !['', '.'].includes(entry) &&
+        !['', '.exe', '.cmd', '.bat'].some((suffix) => fs.existsSync(path.join(entry, `copilot${suffix}`)))
+      ).join(path.delimiter);
+  }
   if (copilotHome) env.COPILOT_HOME = root;
+  else delete env.COPILOT_HOME;
   const run = (...args) => spawnSync(process.execPath, [INSTALLER, ...args, '--non-interactive'], {
     encoding: 'utf8', cwd: dir, env,
   });
@@ -42,6 +49,15 @@ function fixture(t, { copilotBin = true, copilotHome = true } = {}) {
 }
 
 const hookPath = (root) => path.join(root, 'hooks', 'caveman.json');
+const agentPath = (root, name) => path.join(root, 'agents', `${name}.agent.md`);
+const skillBody = (name) => fs.readFileSync(path.join(ROOT, 'skills', name, 'SKILL.md'), 'utf8')
+  .replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '');
+
+function assertAgent(root, name) {
+  const contents = fs.readFileSync(agentPath(root, name), 'utf8');
+  assert.match(contents, new RegExp(`^---\\nname: ${name}\\ndescription: .+\\n---\\n\\n`));
+  assert.equal(contents.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n\r?\n/, ''), skillBody(name));
+}
 
 test('installs an owned sessionStart hook that injects the ruleset; rerun and uninstall keep foreign hooks', (t) => {
   const { dir, root, env, run } = fixture(t);
@@ -58,22 +74,55 @@ test('installs an owned sessionStart hook that injects the ruleset; rerun and un
   assert.equal(entry.timeoutSec, 10);
   assert.match(entry.bash, /caveman-host-session-start\.js'? copilot$/);
   assert.match(entry.powershell, /^node ".+caveman-host-session-start\.js" copilot$/);
-  assert.deepEqual(Object.keys(config.hooks), ['sessionStart'], 'userPromptSubmitted output is dropped by Copilot');
+  assert.deepEqual(
+    Object.keys(config.hooks).sort(),
+    ['postToolUse', 'sessionStart'],
+    'userPromptSubmitted output is dropped by Copilot; postToolUse replaces a tool result',
+  );
+
+  // The postToolUse hook is the only Caveman compression path that survives Auto
+  // model selection, so its wiring is part of the contract.
+  const [postTool] = config.hooks.postToolUse;
+  assert.equal(postTool.type, 'command');
+  assert.match(postTool.matcher, /bash/);
+  assert.match(postTool.bash, /caveman-host-post-tool-use\.js'? copilot$/);
+  assert.match(postTool.powershell, /^node ".+caveman-host-post-tool-use\.js" copilot$/);
+
+  // A small result must pass through untouched, and an unparseable payload must
+  // fail toward the original rather than break the session.
+  const postToolCommand = process.platform === 'win32' ? postTool.powershell : postTool.bash;
+  const keep = spawnSync(postToolCommand, {
+    shell: true, cwd: dir, env,
+    input: JSON.stringify({ sessionId: 's', toolName: 'bash', toolResult: { resultType: 'success', textResultForLlm: 'short' } }),
+    encoding: 'utf8',
+  });
+  assert.equal(keep.status, 0, keep.stderr);
+  assert.deepEqual(JSON.parse(keep.stdout), {}, 'a small tool result must be kept');
+
+  const broken = spawnSync(postToolCommand, { shell: true, cwd: dir, env, input: 'not json', encoding: 'utf8' });
+  assert.equal(broken.status, 0, broken.stderr);
+  assert.deepEqual(JSON.parse(broken.stdout), {}, 'a malformed payload must keep the original');
+  assertAgent(root, 'caveman');
+  assertAgent(root, 'ultracave');
 
   const command = process.platform === 'win32' ? entry.powershell : entry.bash;
   const sh = spawnSync(command, { shell: true, cwd: dir, env, input: JSON.stringify({ cwd: dir, source: 'startup' }), encoding: 'utf8' });
   assert.match(JSON.parse(sh.stdout).additionalContext, /CAVEMAN MODE ACTIVE — mode: caveman/);
 
   const before = fs.readFileSync(hookPath(root), 'utf8');
+  const modeNames = ['caveman', 'ultracave', 'megacave'];
+  const agentsBefore = modeNames.map((name) => fs.readFileSync(agentPath(root, name), 'utf8'));
   r = run('--only', 'copilot');
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.equal(fs.readFileSync(hookPath(root), 'utf8'), before);
+  assert.deepEqual(modeNames.map((name) => fs.readFileSync(agentPath(root, name), 'utf8')), agentsBefore);
   assert.equal(fs.existsSync(path.join(root, '.caveman-copilot-cli-backups')), false);
 
   r = run('--uninstall');
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.equal(fs.existsSync(hookPath(root)), false);
   assert.equal(fs.existsSync(path.join(root, 'caveman')), false);
+  for (const name of modeNames) assert.equal(fs.existsSync(agentPath(root, name)), false);
   assert.equal(fs.readFileSync(foreign, 'utf8'), '{"version":1,"hooks":{}}\n');
 });
 
@@ -92,14 +141,18 @@ test('no Copilot CLI and no COPILOT_HOME: skills only, no hook', (t) => {
   const r = run('--only', 'copilot');
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.equal(fs.existsSync(path.join(home, '.copilot', 'skills', 'caveman')), true, 'stub wrote the skills');
+  assert.equal(fs.existsSync(path.join(home, '.copilot', 'hooks', 'caveman.json')), false);
+  assert.equal(fs.existsSync(path.join(home, '.copilot', 'agents')), false);
   assert.deepEqual(fs.readdirSync(path.join(home, '.copilot')), ['skills']);
 });
 
-test('--no-hooks skips the hook', (t) => {
+test('--no-hooks skips the hook but still installs native agents', (t) => {
   const { root, run } = fixture(t);
   const r = run('--only', 'copilot', '--no-hooks');
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.equal(fs.existsSync(hookPath(root)), false);
+  assertAgent(root, 'caveman');
+  assertAgent(root, 'ultracave');
 });
 
 test('a user file at hooks/caveman.json is never overwritten', (t) => {
@@ -109,4 +162,27 @@ test('a user file at hooks/caveman.json is never overwritten', (t) => {
   const r = run('--only', 'copilot');
   assert.match(r.stderr, /ownership conflict/);
   assert.equal(fs.readFileSync(hookPath(root), 'utf8'), 'mine\n');
+});
+
+test('a foreign agent file conflicts without replacement', (t) => {
+  const { root, run } = fixture(t);
+  const foreign = agentPath(root, 'caveman');
+  fs.mkdirSync(path.dirname(foreign), { recursive: true });
+  fs.writeFileSync(foreign, 'mine\n');
+  const r = run('--only', 'copilot');
+  assert.match(r.stderr, /ownership conflict/);
+  assert.equal(fs.readFileSync(foreign, 'utf8'), 'mine\n');
+});
+
+test('uninstall preserves modified native agent files', (t) => {
+  const { root, run } = fixture(t);
+  const installed = run('--only', 'copilot');
+  assert.equal(installed.status, 0, installed.stdout + installed.stderr);
+  const modified = agentPath(root, 'caveman');
+  fs.appendFileSync(modified, '\nuser change\n');
+  const removed = run('--uninstall');
+  assert.equal(removed.status, 1, removed.stdout + removed.stderr);
+  assert.equal(fs.readFileSync(modified, 'utf8').endsWith('\nuser change\n'), true);
+  assert.equal(fs.existsSync(agentPath(root, 'ultracave')), false);
+  assert.equal(fs.existsSync(agentPath(root, 'megacave')), false);
 });

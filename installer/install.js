@@ -29,6 +29,7 @@ const PROVIDER_SKILLS = require('./lib/provider-skills');
 const { transformOpencodeAgentFrontmatter } = require('./lib/opencode-agent');
 const CURSOR_NATIVE = require('./lib/cursor-native');
 const HOST_HOOKS = require('./lib/host-hooks');
+const COPILOT_AGENTS = require('./lib/copilot-agents');
 const PORTABLE = require('./lib/portable-process');
 const PLATFORM_PATHS = require('./lib/platform-paths');
 const { parseCommandArgs } = require('./lib/command-args');
@@ -943,7 +944,10 @@ function installViaSkills(ctx, prov) {
     results.installed.push(prov.id);
     if (prov.id === 'codex' && opts.withHooks !== false) installCodexHook(ctx);
     if (prov.id === 'cursor') installCursorNative(ctx);
-    if (prov.id === 'copilot') installCopilotCliHook(ctx);
+    if (prov.id === 'copilot') {
+      installCopilotCliAgents(ctx);
+      installCopilotCliHook(ctx);
+    }
   } else results.failed.push([prov.id, `skills add (${prov.profile}) failed`]);
   process.stdout.write('\n');
 }
@@ -1140,6 +1144,26 @@ function copilotHome() {
   return process.env.COPILOT_HOME || path.join(os.homedir(), '.copilot');
 }
 
+function installCopilotCliAgents(ctx) {
+  const { note, warn, opts, repoRoot, results } = ctx;
+  const root = copilotHome();
+  if (!(hasCmd('copilot') || process.env.COPILOT_HOME)) return;
+  if (!repoRoot) {
+    note('  Copilot CLI agents need the caveman package files; skipped.');
+    return;
+  }
+  if (opts.dryRun) {
+    note(`  would install Caveman Copilot CLI agents under ${path.join(root, 'agents')}`);
+    return;
+  }
+  try {
+    COPILOT_AGENTS.install({ root, repoRoot, force: opts.force, note });
+  } catch (error) {
+    warn(`  Copilot CLI agents were not installed: ${error.message}`);
+    results.failed.push(['copilot (CLI agents)', error.message]);
+  }
+}
+
 function installCopilotCliHook(ctx) {
   const { note, warn, opts, results, repoRoot } = ctx;
   const root = copilotHome();
@@ -1160,6 +1184,16 @@ function installCopilotCliHook(ctx) {
         powershell: HOST_HOOKS.hookCommand(root, 'copilot', node, 'win32'),
         timeoutSec: 10,
       }],
+      // Compress a tool result before the model sees it. This is the only
+      // Caveman path that survives Auto model selection, because it runs in the
+      // host's tool pipeline and never depends on the model calling a tool.
+      postToolUse: [{
+        type: 'command',
+        matcher: 'bash|view|grep|glob|shell',
+        bash: HOST_HOOKS.hookCommand(root, 'copilot', node, 'posix', HOST_HOOKS.POST_TOOL_SCRIPT),
+        powershell: HOST_HOOKS.hookCommand(root, 'copilot', node, 'win32', HOST_HOOKS.POST_TOOL_SCRIPT),
+        timeoutSec: 10,
+      }],
     },
   };
   if (opts.dryRun) {
@@ -1170,7 +1204,7 @@ function installCopilotCliHook(ctx) {
     OWNED.installOwned({
       root, integration: 'copilot-cli', force: opts.force, note,
       operations: [
-        HOST_HOOKS.payloadOperation(repoRoot),
+        HOST_HOOKS.payloadOperation(repoRoot, { postToolHook: true }),
         { relativePath: COPILOT_HOOK_FILE, write: (stage) => fs.writeFileSync(stage, JSON.stringify(hook, null, 2) + '\n') },
       ],
     });
@@ -1183,7 +1217,7 @@ function installCopilotCliHook(ctx) {
 
 // ── hermes native install ──────────────────────────────────────────────────
 // Drops the caveman skills into ~/.hermes/skills/productivity/ (or HERMES_HOME if set).
-const HERMES_SKILL_DIRS = ['caveman', 'ultracave', 'megacave', 'caveman-commit', 'caveman-review', 'caveman-help', 'caveman-stats', 'caveman-compress', 'cavecrew'];
+const HERMES_SKILL_DIRS = ['caveman', 'ultracave', 'megacave', 'caveman-commit', 'caveman-review', 'caveman-help', 'caveman-stats', 'caveman-compress', 'caveman-context', 'cavecrew'];
 
 function hermesConfigDir() {
   // Hermes uses ~/.hermes by default, or HERMES_HOME env var. Hermes 0.21.5 reads
@@ -1309,7 +1343,7 @@ function installAntigravityCli(ctx) {
 // opencode.json with a "plugin" array entry. Mirrors the Claude Code hook
 // architecture as closely as opencode allows — only the statusline is missing
 // (opencode's TUI exposes no plugin-writable badge).
-const OPENCODE_SKILL_DIRS  = ['caveman', 'ultracave', 'megacave', 'caveman-commit', 'caveman-review', 'caveman-help', 'caveman-stats', 'caveman-compress', 'cavecrew'];
+const OPENCODE_SKILL_DIRS  = ['caveman', 'ultracave', 'megacave', 'caveman-commit', 'caveman-review', 'caveman-help', 'caveman-stats', 'caveman-compress', 'caveman-context', 'cavecrew'];
 const OPENCODE_AGENT_FILES = ['cavecrew-investigator.md', 'cavecrew-builder.md', 'cavecrew-reviewer.md'];
 const OPENCODE_COMMAND_FILES = ['caveman.md', 'ultracave.md', 'megacave.md', 'caveman-commit.md', 'caveman-review.md', 'caveman-compress.md', 'caveman-stats.md', 'caveman-help.md'];
 // The directory: opencode 1.x imports it through its package.json main
@@ -2434,6 +2468,15 @@ function uninstall(ctx) {
   } catch (error) {
     cleanupFailed = true;
     warn(`  Copilot CLI cleanup incomplete; left integration untouched: ${error.message}`);
+  }
+
+  try {
+    const removed = COPILOT_AGENTS.uninstall({ root: copilotHome(), dryRun: opts.dryRun, note, warn });
+    if (removed.hadJournal && removed.changed.length === 0) ok('  removed the caveman Copilot CLI agents');
+    if (removed.changed.length) cleanupFailed = true;
+  } catch (error) {
+    cleanupFailed = true;
+    warn(`  Copilot CLI agent cleanup incomplete; left integration untouched: ${error.message}`);
   }
 
   // opencode native install — ownership journal is authority. Never infer
