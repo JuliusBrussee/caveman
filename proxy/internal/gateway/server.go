@@ -281,6 +281,10 @@ type RequestRecord struct {
 	// of whether any bytes were ultimately saved. It is the denominator behind the
 	// requests_eligible_for_compression stats field.
 	CompressionEligible bool
+	// CompressionSkipReason is why an eligible request booked 0 new compression
+	// tokens (issue #1626). Empty when the request was not a candidate or when
+	// new tokens were actually trimmed.
+	CompressionSkipReason string
 	// AgentSlug is the wrapped agent that produced the call (from x-cave-agent;
 	// "unlabeled-agent" when absent) — the per-agent attribution dimension.
 	AgentSlug string

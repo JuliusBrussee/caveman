@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strings"
 	"sync"
 
 	"github.com/JuliusBrussee/caveman/engine"
@@ -233,18 +232,7 @@ func retrieveError(err error) ToolResult {
 //     is what made inventory-mismatch and webhook-delivery-gaps unanswerable on
 //     2026-08-08 — the agent was shown a reference the recovery tool rejected.
 func normalizeRecoveryHandle(handle string) string {
-	handle = strings.TrimSpace(handle)
-	if strings.HasPrefix(handle, "<<") && strings.HasSuffix(handle, ">>") {
-		handle = strings.TrimSuffix(strings.TrimPrefix(handle, "<<"), ">>")
-		handle = strings.TrimSpace(handle)
-	}
-	if rest, ok := strings.CutPrefix(handle, "ccr://"); ok {
-		return strings.Trim(strings.TrimSpace(rest), "/")
-	}
-	if rest, ok := strings.CutPrefix(handle, "ccr:"); ok {
-		return strings.TrimSpace(rest)
-	}
-	return handle
+	return engine.NormalizeRecoveryHandle(handle)
 }
 
 type toonEncodePayload struct {

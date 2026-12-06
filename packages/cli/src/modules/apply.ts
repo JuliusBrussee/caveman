@@ -93,6 +93,9 @@ export type ModuleHost = {
   // What doctor says, with the fix, when the recovery store refuses new
   // recoveries (damaged, or full with nothing to expire); undefined otherwise.
   recoveryStoreProblem(): string | undefined;
+  // Recent eligible requests that booked 0 new compression tokens, with
+  // skip reasons (issue #1626). Undefined when none were recorded.
+  compressionSkipNote(): string | undefined;
   // What a wired agent still asks of the user before Caveman's hooks run
   // (Codex: trust them in /hooks); undefined when nothing.
   agentAsk(agent: string): string | undefined;

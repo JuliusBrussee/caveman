@@ -194,6 +194,8 @@ func Compress(context, query string, opts Options) Result {
 		return unchanged(context, name, policy, "cut below the minimum")
 	case strings.Contains(context, "…") && markerLine.MatchString(context):
 		return unchanged(context, name, policy, "context has a line that reads as an elision marker")
+	case isPagedToolView(context):
+		return unchanged(context, name, policy, "paged view")
 	}
 	splitLines := strings.Split(context, "\n")
 	shape := ClassifyShape(splitLines)
@@ -1136,4 +1138,26 @@ func marker(n int) string {
 		return "… 1 line …"
 	}
 	return fmt.Sprintf("… %d lines …", n)
+}
+
+// isPagedToolView detects an already-paginated tool result (OMP or OpenCode
+// read footers). Compounding trim-2 onto a partial view is refused by design
+// (issue #1626). A complete-file footer is not a paged view.
+func isPagedToolView(context string) bool {
+	lines := strings.Split(context, "\n")
+	seen := 0
+	for i := len(lines) - 1; i >= 0 && seen < 5; i-- {
+		line := strings.TrimSpace(lines[i])
+		if line == "" {
+			continue
+		}
+		seen++
+		if strings.HasPrefix(line, "(Showing lines ") ||
+			strings.HasPrefix(line, "(File has more lines") ||
+			strings.HasPrefix(line, "(Output capped") ||
+			(strings.HasPrefix(line, "[Showing lines ") && strings.Contains(line, " of ")) {
+			return true
+		}
+	}
+	return false
 }
