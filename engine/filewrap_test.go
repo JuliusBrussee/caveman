@@ -2,6 +2,7 @@ package engine
 
 import (
 	"bytes"
+	"fmt"
 	"testing"
 
 	"github.com/JuliusBrussee/caveman/engine/ccr"
@@ -167,5 +168,45 @@ func handler001(w *Widget) string {
 	}
 	if !bytes.Equal(got, input) {
 		t.Fatal("retrieved bytes differ from wrapped original")
+	}
+}
+
+func TestUTF8BOMDoesNotHideContentType(t *testing.T) {
+	store, err := ccr.OpenMemory()
+	if err != nil {
+		t.Fatalf("memory store: %v", err)
+	}
+	defer store.Close()
+	eng := New(store, nil)
+	var body bytes.Buffer
+	body.WriteString("[\n")
+	for i := range 60 {
+		if i > 0 {
+			body.WriteString(",\n")
+		}
+		fmt.Fprintf(&body, `  {"id": %d, "name": "user%d", "role": "member", "active": true}`, i, i)
+	}
+	body.WriteString("\n]\n")
+	input := append([]byte("\xef\xbb\xbf"), body.Bytes()...)
+
+	if got := eng.Detect(input); got != TypeJSON {
+		t.Fatalf("Detect(BOM + JSON) = %q, want %q", got, TypeJSON)
+	}
+	res, err := eng.Compress(input, Options{Mode: ModeCompress})
+	if err != nil {
+		t.Fatalf("compress: %v", err)
+	}
+	if res.TokensAfter >= res.TokensBefore {
+		t.Fatalf("BOM-prefixed JSON did not compress: before=%d after=%d", res.TokensBefore, res.TokensAfter)
+	}
+	if !bytes.HasPrefix(res.Output, []byte("\xef\xbb\xbf")) {
+		t.Fatalf("compressed output dropped the BOM: %q", res.Output[:16])
+	}
+	got, err := eng.Retrieve(res.RecoveryHandle)
+	if err != nil {
+		t.Fatalf("retrieve: %v", err)
+	}
+	if !bytes.Equal(got, input) {
+		t.Fatal("retrieved bytes differ from BOM-prefixed original")
 	}
 }

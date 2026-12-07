@@ -190,6 +190,18 @@ func unwrapFetchedWebContent(input []byte) ([]byte, fileWrapper) {
 	}
 }
 
+// unwrapUTF8BOM separates a leading UTF-8 byte order mark. Windows editors and
+// PowerShell's UTF8 encoding write one, and like a wrapper it sits in front of
+// the real first byte: JSON never validates and the payload falls to `text`.
+// rewrap puts it back so the output keeps the bytes the file started with.
+func unwrapUTF8BOM(input []byte) ([]byte, fileWrapper) {
+	bom := []byte("\xef\xbb\xbf")
+	if !bytes.HasPrefix(input, bom) {
+		return input, fileWrapper{}
+	}
+	return input[len(bom):], fileWrapper{prefix: input[:len(bom)], present: true}
+}
+
 // unwrapInput removes supported presentation wrappers in outer-to-inner order.
 // Six layers cover known agent compositions (e.g. Claude <system-reminder>
 // around a line-numbered listing or <file>, Codex exec_command around a listing
@@ -200,6 +212,11 @@ func unwrapInput(input []byte) ([]byte, inputWrappers) {
 	body := input
 	wrappers := make(inputWrappers, 0, 3)
 	for range 6 {
+		if inner, wrapper := unwrapUTF8BOM(body); wrapper.present {
+			body = inner
+			wrappers = append(wrappers, wrapper)
+			continue
+		}
 		if inner, wrapper := unwrapClaudeSystemReminder(body); wrapper.present {
 			body = inner
 			wrappers = append(wrappers, wrapper)
