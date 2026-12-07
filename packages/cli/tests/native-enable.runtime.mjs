@@ -273,6 +273,11 @@ test("enable/disable codex owns marked config blocks and preserves unrelated dri
   const installedHooks = JSON.parse(readFileSync(hooksPath, "utf8")).hooks;
   assert.match(JSON.stringify(installedHooks.PreToolUse), /native-hook codex/);
   assert.match(JSON.stringify(installedHooks.PermissionRequest), /native-hook codex/);
+  if (process.platform === "win32") {
+    const native = installedHooks.SessionStart.find((entry) => /native-hook codex/.test(entry.hooks[0].command));
+    assert.match(native.hooks[0].commandWindows, /^\".*caveman-proxy\.exe\" native-hook codex/);
+    assert.doesNotMatch(native.hooks[0].commandWindows, /(^|\s)&\s/);
+  }
   // Codex has no PostToolUseFailure event (hooks/list drops it), and shrink-hook
   // declines every Codex tool call (#1037): neither is written.
   assert.equal(installedHooks.PostToolUseFailure, undefined);

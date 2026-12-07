@@ -8200,9 +8200,10 @@ export function normalizeHookPath(
 export function quoteHookPath(
   path: string,
   platform: NodeJS.Platform = process.platform,
+  powershell: boolean = platform === "win32",
 ): string {
   const normalized = normalizeHookPath(path, platform);
-  if (platform === "win32") return `'${normalized.replace(/'/g, "''")}'`;
+  if (platform === "win32") return powershell ? `'${normalized.replace(/'/g, "''")}'` : `"${path.replace(/"/g, '""')}"`;
   return `'${normalized.replace(/'/g, `'"'"'`)}'`;
 }
 
@@ -8213,17 +8214,19 @@ export function nativeHookInvocation(
   executableIsProxy: boolean,
   platform: NodeJS.Platform = process.platform,
   node: string = stableNodePath(),
+  powershell: boolean = platform === "win32",
 ): string {
   const executableInvocation = hookExecutableInvocation(
     executable,
     executableIsProxy ? undefined : fastHook,
     platform,
+    powershell,
   );
   // The bridge runs the adapter with node. Hosts started from a GUI or launchd
   // often have none on PATH (nvm, volta, Homebrew), so name this one; the
   // bridge falls back to PATH if it is later removed.
   const invocation = executableIsProxy
-    ? `${executableInvocation} native-hook ${agentId} --adapter ${quoteHookPath(fastHook, platform)} --node ${quoteHookPath(node, platform)}`
+    ? `${executableInvocation} native-hook ${agentId} --adapter ${quoteHookPath(fastHook, platform, powershell)} --node ${quoteHookPath(node, platform, powershell)}`
     : `${executableInvocation} native-hook ${agentId}`;
   return invocation;
 }
@@ -8244,8 +8247,8 @@ export function hookExecutableInvocation(
   powershell: boolean = platform === "win32",
 ): string {
   const invocation = script
-    ? `${quoteHookPath(executable, platform)} ${quoteHookPath(script, platform)}`
-    : quoteHookPath(executable, platform);
+    ? `${quoteHookPath(executable, platform, powershell)} ${quoteHookPath(script, platform, powershell)}`
+    : quoteHookPath(executable, platform, powershell);
   // Claude/Codex/Gemini dispatch command hooks through PowerShell on native
   // Windows. A quoted executable is only a string literal there; `&` is the
   // required invocation operator. POSIX hook commands keep their exact shape.
@@ -8283,23 +8286,24 @@ export function hostShellInvocation(
   return bare.join(" ");
 }
 
-function nativeHookCommand(agentId: string): string {
+function nativeHookCommand(agentId: string, powershell = process.platform === "win32"): string {
   const fastHook = join(dirname(fileURLToPath(import.meta.url)), "native-hook-fast.js");
   const explicitProxy = process.env.CAVEMAN_PROXY_BIN;
   const localProxy = join(cavemanHome(), "bin", process.platform === "win32" ? "caveman-proxy.exe" : "caveman-proxy");
   const proxy = explicitProxy || which("caveman-proxy") || (isExecutable(localProxy) ? localProxy : undefined);
   const bridgeCurrent = proxy ? probeVersionedBinary(proxy, "native_hook_bridge_v1").current : false;
   if (proxy && bridgeCurrent && existsSync(fastHook)) {
-    return nativeHookInvocation(proxy, fastHook, agentId, true);
+    return nativeHookInvocation(proxy, fastHook, agentId, true, process.platform, stableNodePath(), powershell);
   }
   if (existsSync(fastHook)) {
-    return nativeHookInvocation(stableNodePath(), fastHook, agentId, false);
+    return nativeHookInvocation(stableNodePath(), fastHook, agentId, false, process.platform, stableNodePath(), powershell);
   }
   return `${cavemanBinForHook()} native-hook ${agentId}`;
 }
 
-function nativeHookEntry(command: string, agentId?: "claude" | "codex" | "gemini"): Record<string, unknown> {
+function nativeHookEntry(command: string, agentId?: "claude" | "codex" | "gemini", commandWindows?: string): Record<string, unknown> {
   const hook: Record<string, unknown> = { type: "command", command };
+  if (commandWindows !== undefined) hook.commandWindows = commandWindows;
   if (agentId === "claude") {
     hook.timeout = 30;
     if (process.platform === "win32") hook.shell = "powershell";
@@ -8433,6 +8437,7 @@ function nativeHooksDocument(agentId: "claude" | "codex" | "gemini", includeShri
     ? ["SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "PreCompact", "PostCompact", "SubagentStart", "SubagentStop", "Stop", "SessionEnd"]
     : ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "PreCompact", "SubagentStart", "SubagentStop", "Stop", "SessionEnd"];
   const command = nativeHookCommand(agentId);
+  const commandWindows = agentId === "codex" && process.platform === "win32" ? nativeHookCommand(agentId, false) : undefined;
   const identity = `native-hook:${agentId}`;
   for (const event of lifecycle) {
     // Replace, never accumulate: a caveman native-hook entry for this agent
@@ -8442,7 +8447,7 @@ function nativeHooksDocument(agentId: "claude" | "codex" | "gemini", includeShri
     // path change and the host ran three caveman hooks per event.
     const list = (Array.isArray(hooks[event]) ? hooks[event] as Array<Record<string, unknown>> : [])
       .filter((entry) => managedHookIdentity(hookEntryCommand(entry) ?? "") !== identity);
-    list.push(nativeHookEntry(command, agentId));
+    list.push(nativeHookEntry(command, agentId, commandWindows));
     hooks[event] = list;
   }
   {
