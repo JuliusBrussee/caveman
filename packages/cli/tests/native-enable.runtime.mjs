@@ -23,10 +23,19 @@ function fixture({ opencodeVersion = "opencode 1.0.0", opencode2Version = null }
   const runtimeBin = join(home, "runtime-bin");
   mkdirSync(runtimeBin);
   symlinkSync(process.execPath, join(runtimeBin, "node"));
+  const pathSeparator = process.platform === "win32" ? ";" : ":";
   for (const agent of ["claude", "codex", "hermes", "gemini", "aider"]) {
-    writeFileSync(join(bin, agent), `#!/bin/sh\nif [ "$1" = "--version" ]; then echo '${agent} 1.0.0'; fi\n`, { mode: 0o755 });
+    const name = process.platform === "win32" ? `${agent}.cmd` : agent;
+    const body = process.platform === "win32"
+      ? `@echo off\r\nif "%~1"=="--version" echo ${agent} 1.0.0\r\n`
+      : `#!/bin/sh\nif [ "$1" = "--version" ]; then echo '${agent} 1.0.0'; fi\n`;
+    writeFileSync(join(bin, name), body, { mode: 0o755 });
   }
-  writeFileSync(join(bin, "opencode"), `#!/bin/sh\nif [ "$1" = "--version" ]; then echo '${opencodeVersion}'; fi\n`, { mode: 0o755 });
+  const opencodeName = process.platform === "win32" ? "opencode.cmd" : "opencode";
+  const opencodeBody = process.platform === "win32"
+    ? `@echo off\r\nif "%~1"=="--version" echo ${opencodeVersion}\r\n`
+    : `#!/bin/sh\nif [ "$1" = "--version" ]; then echo '${opencodeVersion}'; fi\n`;
+  writeFileSync(join(bin, opencodeName), opencodeBody, { mode: 0o755 });
   // @opencode/cli publishes `opencode` and `opencode2` from one package, so a
   // host can carry two majors at once — and both read the same plugins dir.
   if (opencode2Version) {
@@ -93,7 +102,7 @@ if (process.argv[2] === "shrink-hook") {
     CAVEMAN_TELEMETRY: "0",
     CAVE_NATIVE_CAPTURE: join(home, "native-capture.jsonl"),
     NO_COLOR: "1",
-    PATH: `${bin}:${runtimeBin}:/usr/bin:/bin`,
+    PATH: [bin, runtimeBin, "/usr/bin", "/bin"].join(pathSeparator),
   };
   // Codex auth mode comes from auth.json alone; still keep the runner's own
   // OPENAI_API_KEY out so no fixture depends on the shell it runs from.

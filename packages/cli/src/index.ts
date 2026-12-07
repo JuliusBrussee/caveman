@@ -8249,9 +8249,9 @@ export function hookExecutableInvocation(
   const invocation = script
     ? `${quoteHookPath(executable, platform, powershell)} ${quoteHookPath(script, platform, powershell)}`
     : quoteHookPath(executable, platform, powershell);
-  // Claude/Codex/Gemini dispatch command hooks through PowerShell on native
-  // Windows. A quoted executable is only a string literal there; `&` is the
-  // required invocation operator. POSIX hook commands keep their exact shape.
+  // Claude and other native Windows hosts may dispatch command hooks through
+  // PowerShell. A quoted executable is only a string literal there; `&` is
+  // the required invocation operator. POSIX hook commands keep their shape.
   return platform === "win32" && powershell ? `& ${invocation}` : invocation;
 }
 
@@ -8286,7 +8286,7 @@ export function hostShellInvocation(
   return bare.join(" ");
 }
 
-function nativeHookCommand(agentId: string, powershell = process.platform === "win32"): string {
+export function nativeHookCommand(agentId: string, powershell = process.platform === "win32"): string {
   const fastHook = join(dirname(fileURLToPath(import.meta.url)), "native-hook-fast.js");
   const explicitProxy = process.env.CAVEMAN_PROXY_BIN;
   const localProxy = join(cavemanHome(), "bin", process.platform === "win32" ? "caveman-proxy.exe" : "caveman-proxy");
@@ -8298,7 +8298,7 @@ function nativeHookCommand(agentId: string, powershell = process.platform === "w
   if (existsSync(fastHook)) {
     return nativeHookInvocation(stableNodePath(), fastHook, agentId, false, process.platform, stableNodePath(), powershell);
   }
-  return `${cavemanBinForHook()} native-hook ${agentId}`;
+  return `${cavemanBinForHook(powershell)} native-hook ${agentId}`;
 }
 
 function nativeHookEntry(command: string, agentId?: "claude" | "codex" | "gemini", commandWindows?: string): Record<string, unknown> {

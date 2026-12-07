@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 import { stubEnv } from "./harness/index.mjs";
 import {
@@ -15,6 +16,7 @@ import {
   hookExecutableInvocation,
   hostShellInvocation,
   nativeHookInvocation,
+  nativeHookCommand,
   normalizeHookPath,
   quoteHookPath,
   removeAsideBinaries,
@@ -134,6 +136,21 @@ test("CLI normalizes every path in Windows lifecycle hook commands", () => {
     ),
     '"C:\\Users\\Jane Doe\\O\'Brien\\caveman-proxy.exe" native-hook codex --adapter "C:\\Program Files\\Caveman\\native-hook-fast.js" --node "C:\\Program Files\\nodejs\\node.exe"',
   );
+});
+
+test("Codex fallback native hook command honors CMD mode", { skip: process.platform !== "win32" && "Windows fallback" }, () => {
+  const fastHook = join(dirname(fileURLToPath(import.meta.url)), "..", "dist", "native-hook-fast.js");
+  const hiddenHook = `${fastHook}.codex-fallback-test`;
+  const previousProxy = process.env.CAVEMAN_PROXY_BIN;
+  process.env.CAVEMAN_PROXY_BIN = join(tmpdir(), "missing-caveman-proxy.exe");
+  renameSync(fastHook, hiddenHook);
+  try {
+    assert.doesNotMatch(nativeHookCommand("codex", false), /^& /);
+  } finally {
+    renameSync(hiddenHook, fastHook);
+    if (previousProxy === undefined) delete process.env.CAVEMAN_PROXY_BIN;
+    else process.env.CAVEMAN_PROXY_BIN = previousProxy;
+  }
 });
 
 // Same vector as TestSocketPathWindowsMatchesNodeAdapters in
