@@ -122,6 +122,18 @@ test("CLI normalizes every path in Windows lifecycle hook commands", () => {
     ),
     "& 'C:/Program Files/nodejs/node.exe' 'C:/Program Files/Caveman/native-hook-fast.js' native-hook claude",
   );
+  assert.equal(
+    nativeHookInvocation(
+      "C:\\Users\\Jane Doe\\O'Brien\\caveman-proxy.exe",
+      "C:\\Program Files\\Caveman\\native-hook-fast.js",
+      "codex",
+      true,
+      "win32",
+      "C:\\Program Files\\nodejs\\node.exe",
+      false,
+    ),
+    '"C:\\Users\\Jane Doe\\O\'Brien\\caveman-proxy.exe" native-hook codex --adapter "C:\\Program Files\\Caveman\\native-hook-fast.js" --node "C:\\Program Files\\nodejs\\node.exe"',
+  );
 });
 
 // Same vector as TestSocketPathWindowsMatchesNodeAdapters in
@@ -198,7 +210,7 @@ test("Windows system tools run from System32", () => {
 test("every Windows hook executable prefix uses PowerShell invocation", () => {
   assert.equal(
     hookExecutableInvocation("C:\\Users\\Jane Doe\\AppData\\Roaming\\npm\\caveman.CMD", undefined, "win32", false),
-    "'C:/Users/Jane Doe/AppData/Roaming/npm/caveman.CMD'",
+    '"C:\\Users\\Jane Doe\\AppData\\Roaming\\npm\\caveman.CMD"',
   );
   assert.equal(
     hookExecutableInvocation("C:\\Users\\Jane Doe\\AppData\\Roaming\\npm\\caveman.CMD", undefined, "win32"),
