@@ -455,3 +455,19 @@ func benchmarkCompress(b *testing.B, tokens int) {
 
 func BenchmarkCompress2k(b *testing.B)  { benchmarkCompress(b, 2000) }
 func BenchmarkCompress50k(b *testing.B) { benchmarkCompress(b, 50000) }
+
+func TestPagedViewIsUnchanged(t *testing.T) {
+	var b strings.Builder
+	for i := 0; i < 80; i++ {
+		fmt.Fprintf(&b, "log line %d: something happened in the request pipeline\n", i)
+	}
+	b.WriteString("[Showing lines 1-300 of 700. Use :301- to continue]\n")
+	res := Compress(b.String(), "what error happened in the request pipeline", Options{Point: "balanced"})
+	if !res.Unchanged || res.Reason != "paged view" {
+		t.Fatalf("paged OMP footer: unchanged=%v reason=%q", res.Unchanged, res.Reason)
+	}
+	res2 := Compress(strings.TrimSuffix(b.String(), "[Showing lines 1-300 of 700. Use :301- to continue]\n"), "what error happened in the request pipeline", Options{Point: "balanced"})
+	if res2.Unchanged && res2.Reason == "paged view" {
+		t.Fatalf("footer stripped still reported paged view: %q", res2.Reason)
+	}
+}

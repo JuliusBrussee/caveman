@@ -252,6 +252,7 @@ func (e *Engine) Retrieve(handle string) ([]byte, error) {
 	if e.store == nil {
 		return nil, ccr.ErrNotFound
 	}
+	handle = NormalizeRecoveryHandle(handle)
 	original, err := e.store.Get(handle)
 	if err == nil {
 		return original, nil

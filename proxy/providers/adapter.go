@@ -435,9 +435,10 @@ type RewritableBlock struct {
 // Accepting arbitrary suffixes would let caller-owned namespaces falsely prove
 // recovery and make otherwise unrecoverable compression possible.
 const (
-	recoveryToolName     = "caveman_retrieve"
-	mcpRecoveryToolName  = "mcp__caveman__caveman_retrieve"
-	kiloRecoveryToolName = "caveman_caveman_retrieve"
+	recoveryToolName       = "caveman_retrieve"
+	mcpRecoveryToolName    = "mcp__caveman__caveman_retrieve"
+	ompMCPRecoveryToolName = "mcp__caveman_retrieve"
+	kiloRecoveryToolName   = "caveman_caveman_retrieve"
 	// `caveman wrap claude` registers the recovery MCP server inside its
 	// ephemeral `caveman-wrap` plugin (buildClaudeEphemeralPlugin in
 	// packages/cli/src/index.ts). Claude Code keys a plugin's MCP server as
@@ -449,18 +450,18 @@ const (
 	// Code-Mode (`caveman-codemode`) and Companion (`caveman-tools`) MCP server
 	// recovery spellings across Claude Code, Codex, OpenCode, Kilo, Hermes, Gemini, Qwen.
 	// Note: Hermes sanitizes `-` to `_` (`mcp__<server>__<tool>` and legacy `mcp_<server>_<tool>`).
-	codemodeRecoveryToolName               = "mcp__caveman-codemode__caveman_retrieve"
-	claudeWrapCodemodeRecoveryToolName     = "mcp__plugin_caveman-wrap_caveman-codemode__caveman_retrieve"
-	kiloCodemodeRecoveryToolName           = "caveman-codemode_caveman_retrieve"
-	companionRecoveryToolName              = "mcp__caveman-tools__caveman_retrieve"
-	kiloCompanionRecoveryToolName          = "caveman-tools_caveman_retrieve"
-	hermesNativeRecoveryToolName           = "mcp__caveman_native__caveman_retrieve"
-	hermesNativeLegacyRecoveryToolName     = "mcp_caveman_native_caveman_retrieve"
-	hermesCodemodeRecoveryToolName         = "mcp__caveman_codemode__caveman_retrieve"
-	hermesCodemodeLegacyRecoveryToolName   = "mcp_caveman_codemode_caveman_retrieve"
-	hermesCompanionRecoveryToolName        = "mcp__caveman_tools__caveman_retrieve"
-	hermesCompanionLegacyRecoveryToolName  = "mcp_caveman_tools_caveman_retrieve"
-	hermesLegacyRecoveryToolName           = "mcp_caveman_caveman_retrieve"
+	codemodeRecoveryToolName              = "mcp__caveman-codemode__caveman_retrieve"
+	claudeWrapCodemodeRecoveryToolName    = "mcp__plugin_caveman-wrap_caveman-codemode__caveman_retrieve"
+	kiloCodemodeRecoveryToolName          = "caveman-codemode_caveman_retrieve"
+	companionRecoveryToolName             = "mcp__caveman-tools__caveman_retrieve"
+	kiloCompanionRecoveryToolName         = "caveman-tools_caveman_retrieve"
+	hermesNativeRecoveryToolName          = "mcp__caveman_native__caveman_retrieve"
+	hermesNativeLegacyRecoveryToolName    = "mcp_caveman_native_caveman_retrieve"
+	hermesCodemodeRecoveryToolName        = "mcp__caveman_codemode__caveman_retrieve"
+	hermesCodemodeLegacyRecoveryToolName  = "mcp_caveman_codemode_caveman_retrieve"
+	hermesCompanionRecoveryToolName       = "mcp__caveman_tools__caveman_retrieve"
+	hermesCompanionLegacyRecoveryToolName = "mcp_caveman_tools_caveman_retrieve"
+	hermesLegacyRecoveryToolName          = "mcp_caveman_caveman_retrieve"
 )
 
 // IsRecoveryToolName reports whether a tool call is a caveman recovery call.
@@ -473,7 +474,7 @@ const (
 // elision it was trying to escape. Measured on 2026-08-06: the agent called
 // retrieve, reported "Same truncation", and re-read the same file seven times.
 func IsRecoveryToolName(name string) bool {
-	return name == recoveryToolName || name == mcpRecoveryToolName || name == kiloRecoveryToolName ||
+	return name == recoveryToolName || name == mcpRecoveryToolName || name == ompMCPRecoveryToolName || name == kiloRecoveryToolName ||
 		name == claudeWrapRecoveryToolName ||
 		name == codemodeRecoveryToolName || name == claudeWrapCodemodeRecoveryToolName ||
 		name == kiloCodemodeRecoveryToolName || name == companionRecoveryToolName ||

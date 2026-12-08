@@ -137,7 +137,7 @@ func (w *wsClientFrameRewriter) transformCreatePayload(payload []byte) ([]byte, 
 			changed = true
 		}
 	}
-	comp := w.srv.rewriteRequest(wsOpenAIAdapter, transform.Body, meta, &transform, "ws-responses", nil, true, w.sessionID)
+	comp, _ := w.srv.rewriteRequest(wsOpenAIAdapter, transform.Body, meta, &transform, "ws-responses", nil, true, w.sessionID)
 	if comp != nil && len(transform.Body) > 0 && !bytes.Equal(transform.Body, payload) {
 		changed = true
 	}

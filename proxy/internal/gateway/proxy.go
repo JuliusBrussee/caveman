@@ -492,7 +492,9 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 				// the eligibility denominator counts candidates, not wins.
 				allowNew := s.cacheEpochAllows(r, adapter, meta, body, evidence.SessionID)
 				compressionEligible = allowNew
-				comp = s.rewriteRequest(adapter, body, meta, &transform, requestID, lockedRoutes, allowNew, evidence.SessionID)
+				var rewriteSkip string
+				comp, rewriteSkip = s.rewriteRequest(adapter, body, meta, &transform, requestID, lockedRoutes, allowNew, evidence.SessionID)
+				evidence.compressionSkipReason = rewriteSkip
 			}
 			if serverRetrieveAllowed {
 				if injected, ok := injectRetrieveTool(meta.Provider, meta.Endpoint, transform.Body); ok {
@@ -1313,6 +1315,10 @@ type requestEvidence struct {
 	// poolID is the pool entry the request went to first; upstreamID the
 	// host's own answer id (translate.Reply.UpstreamID).
 	poolID, upstreamID string
+	// compressionSkipReason is why an eligible request booked 0 new compression
+	// tokens (issue #1626). Empty when the request was not a candidate or when
+	// new tokens were actually trimmed.
+	compressionSkipReason string
 }
 
 func requestEvidenceFromHeaders(headers http.Header) requestEvidence {
@@ -1664,6 +1670,10 @@ type compressionOutcome struct {
 	// epochCompacted is true on the single turn where aged tool_result epoch
 	// compaction intentionally froze a new compacted prefix epoch.
 	epochCompacted bool
+	// skipReason is set when this request was a compression candidate but no
+	// new tokens were trimmed (issue #1626): recovery_tool_absent, paged_view,
+	// duplicate_result, and/or below_floor.
+	skipReason string
 }
 
 // recoveryHandles returns the per-block CCR handles, nil-safe so a caller that
@@ -1750,7 +1760,8 @@ func (s *Server) compressRequest(
 	requestID string,
 	lockedRoutes []compiledRoute,
 ) *compressionOutcome {
-	return s.rewriteRequest(adapter, body, meta, transform, requestID, lockedRoutes, true, "")
+	out, _ := s.rewriteRequest(adapter, body, meta, transform, requestID, lockedRoutes, true, "")
+	return out
 }
 
 // rewriteRequest is compressRequest with the new-compression veto exposed:
@@ -1765,14 +1776,35 @@ func (s *Server) rewriteRequest(
 	lockedRoutes []compiledRoute,
 	allowNew bool,
 	sessionID string,
-) *compressionOutcome {
+) (out *compressionOutcome, skipReason string) {
+	var acc compressionSkipAcc
+	acc.recoveryAbsent = !requestDeclaresRecoveryTool(body)
+	defer func() {
+		if out != nil && out.before > 0 {
+			return
+		}
+		hasTool, allBelow := toolResultsBelowFloor(body)
+		if out == nil && hasTool && allBelow {
+			acc.belowFloor = true
+		}
+		// recovery_tool_absent only when the request actually carried tool
+		// results worth trimming (issue #1626). An empty or tiny body is
+		// "nothing to trim", not a missing recovery tool.
+		if acc.recoveryAbsent && !acc.paged && !acc.duplicate && (!hasTool || allBelow) {
+			acc.recoveryAbsent = false
+		}
+		skipReason = acc.String()
+		if out != nil {
+			out.skipReason = skipReason
+		}
+	}()
 	if s.compressor == nil {
-		return nil
+		return nil, ""
 	}
 	richComp, richAware := s.compressor.(RichQueryAwareCompressor)
 	blocks, reassemble, ok := s.extractRewritable(adapter, body, meta, len(lockedRoutes) > 0 || richAware)
 	if !ok {
-		return nil
+		return nil, ""
 	}
 	routeByBlock := make([]int, len(blocks))
 	for i := range routeByBlock {
@@ -1780,7 +1812,7 @@ func (s *Server) rewriteRequest(
 	}
 	if len(lockedRoutes) > 0 {
 		if _, ok := s.compressor.(TypedCompressor); !ok {
-			return nil
+			return nil, ""
 		}
 		for blockIndex, block := range blocks {
 			for routeIndex, route := range lockedRoutes {
@@ -1789,7 +1821,7 @@ func (s *Server) rewriteRequest(
 					continue
 				}
 				if routeByBlock[blockIndex] >= 0 {
-					return nil // ambiguous semantic ownership: original bytes win.
+					return nil, "" // ambiguous semantic ownership: original bytes win.
 				}
 				routeByBlock[blockIndex] = routeIndex
 			}
@@ -1946,6 +1978,7 @@ func (s *Server) rewriteRequest(
 				if handle != RawDecisionHandle {
 					use(i, stored, handle)
 					wire = stored
+					acc.duplicate = true
 					if hasDedupDigest && seenToolBlocks[dedupDigest] == 1 {
 						seenToolReplaced[dedupDigest] = true
 					}
@@ -1985,6 +2018,14 @@ func (s *Server) rewriteRequest(
 			continue
 		}
 		if len(lockedRoutes) > 0 && routeByBlock[i] < 0 {
+			continue
+		}
+		if block.kind == "tool_result" && isPagedToolResult(block.content) {
+			acc.paged = true
+			keepRaw(i, cacheScope)
+			if len(lockedRoutes) == 0 && !isDupToolBlock {
+				deltaIdx.addBlock(block.content, origDigest)
+			}
 			continue
 		}
 		if isDupToolBlock {
@@ -2188,7 +2229,7 @@ func (s *Server) rewriteRequest(
 	}
 
 	if len(handles) == 0 && len(fresh) == 0 {
-		return nil // nothing rewritten — pass through, claim nothing.
+		return nil, "" // nothing rewritten — pass through, claim nothing.
 	}
 	splice := func() ([]byte, bool) {
 		out, err := reassemble(replacements)
@@ -2217,7 +2258,7 @@ func (s *Server) rewriteRequest(
 	if !ok {
 		// ponytail: the memo rows assembled when first sent, so only a
 		// non-deterministic splice gets here; that turn goes out raw.
-		return nil
+		return nil, ""
 	}
 	resplice := false
 	for _, f := range fresh {
@@ -2249,11 +2290,11 @@ func (s *Server) rewriteRequest(
 	}
 	if resplice {
 		if newBody, ok = splice(); !ok {
-			return nil // ponytail: same ceiling, with this turn's rows already recorded
+			return nil, "" // ponytail: same ceiling, with this turn's rows already recorded
 		}
 	}
 	if len(handles) == 0 || bytes.Equal(newBody, body) {
-		return nil
+		return nil, ""
 	}
 	if epochApplied && len(epochPending) > 0 {
 		s.epoch.commitEpoch(epochConvKey, epochTurnCount, epochPending)
@@ -2294,7 +2335,7 @@ func (s *Server) rewriteRequest(
 		after:          after,
 		ratio:          ratio,
 		epochCompacted: epochApplied,
-	}
+	}, ""
 }
 
 // recoveryHandleListMax bounds the comma-joined handle list one telemetry row
@@ -2506,6 +2547,7 @@ func (s *Server) record(start time.Time, ttfb int64, requestID, traceID string, 
 		CacheBust:                    cacheBustCause != "",
 		CacheBustCause:               cacheBustCause,
 		CompressionEligible:          compressionEligible,
+		CompressionSkipReason:        evidence.compressionSkipReason,
 		AgentSlug:                    labelOrDefault(rc.AgentSlug, "unlabeled-agent"),
 		Provider:                     meta.Provider,
 		Model:                        meta.Model,
@@ -2552,6 +2594,13 @@ func (s *Server) record(start time.Time, ttfb int64, requestID, traceID string, 
 	}
 	if compBefore > 0 {
 		row.CompressionTokenCountBasis = standaloneCompressionBasis(comp)
+		row.CompressionSkipReason = ""
+	}
+	if !compressionEligible {
+		row.CompressionSkipReason = ""
+	}
+	if row.CompressionSkipReason != "" && s.logger != nil {
+		s.logger.Info("compression skipped", "request_id", requestID, "skip_reason", row.CompressionSkipReason)
 	}
 	statsMeta := meta
 	if evidence.statsPricingUnsupportedReason != "" {

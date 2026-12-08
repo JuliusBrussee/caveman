@@ -37,6 +37,8 @@ export async function modulesDoctor(): Promise<void> {
   if (down) failures.push(down);
   const store = h.recoveryStoreProblem();
   if (store) failures.push(store);
+  const skips = h.compressionSkipNote();
+  if (skips) notes.push(`· compression: ${skips} · see proxy.log skip_reason`);
   const wired = h.nativeAgents().filter((agent) => agent.wired);
   for (const agent of wired) {
     const state = h.agentState(agent.id);

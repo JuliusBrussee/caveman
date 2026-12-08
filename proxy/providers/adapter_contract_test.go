@@ -39,6 +39,7 @@ func TestIsRecoveryToolName(t *testing.T) {
 	}{
 		{name: "caveman_retrieve", want: true},
 		{name: "mcp__caveman__caveman_retrieve", want: true},
+		{name: "mcp__caveman_retrieve", want: true},    // OMP MCP spelling
 		{name: "caveman_caveman_retrieve", want: true}, // Kilo CLI 7.5.6
 		{name: "mcp__evil__caveman_retrieve", want: false},
 		{name: "user_caveman_retrieve", want: false},

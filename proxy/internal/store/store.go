@@ -62,6 +62,7 @@ CREATE TABLE IF NOT EXISTS requests (
   cache_bust INTEGER,
   cache_bust_cause TEXT,
   compression_eligible INTEGER,
+  compression_skip_reason TEXT,
   agent_slug TEXT,
   provider TEXT,
   model TEXT,
@@ -363,6 +364,7 @@ var migrations = []string{
 	`ALTER TABLE requests ADD COLUMN cache_bust INTEGER`,
 	`ALTER TABLE requests ADD COLUMN cache_bust_cause TEXT`,
 	`ALTER TABLE requests ADD COLUMN compression_eligible INTEGER`,
+	`ALTER TABLE requests ADD COLUMN compression_skip_reason TEXT`,
 	`ALTER TABLE requests ADD COLUMN request_hash_complete INTEGER NOT NULL DEFAULT 0`,
 	`ALTER TABLE requests ADD COLUMN route_pool_id TEXT`,
 	`ALTER TABLE requests ADD COLUMN route_reason TEXT`,
@@ -700,7 +702,7 @@ func sanitizeRequestRecord(rec *gateway.RequestRecord) {
 const insertRequestSQL = `INSERT INTO requests (
 		    ts, request_id, trace_id, label, session_id, session_correlation_basis, agent_build_sha256, efficiency_plan_sha256,
 		    context_bill, transform_trace, transform_location, cache_epoch, cache_prefix_sha256,
-		    provider_cache_prefix_sha256, provider_cache_component_sha256, cache_boundary_known, cache_bust, cache_bust_cause, compression_eligible,
+		    provider_cache_prefix_sha256, provider_cache_component_sha256, cache_boundary_known, cache_bust, cache_bust_cause, compression_eligible, compression_skip_reason,
 		    agent_slug, provider, model, route_from, route_to, endpoint, stream,
             status_code, error_code, latency_ms, ttfb_ms, request_bytes, response_bytes,
             input_tokens, output_tokens, cached_input_tokens, cache_creation_input_tokens,
@@ -714,14 +716,14 @@ const insertRequestSQL = `INSERT INTO requests (
             price_input_per_million, price_output_per_million, price_cache_read_per_million,
             price_cache_write_per_million, price_cache_write_1h_per_million, price_reasoning_per_million,
             route_pool_id, route_reason, upstream_response_id
-		) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+		) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
 
 func requestRecordArgs(rec *gateway.RequestRecord) []any {
 	return []any{rec.Timestamp, rec.RequestID, rec.TraceID, rec.Label, rec.SessionID, rec.SessionCorrelationBasis, rec.AgentBuildSHA256, rec.EfficiencyPlanSHA256,
 		rec.ContextBill, rec.TransformTrace, rec.TransformLocation, rec.CacheEpoch, rec.CachePrefixSHA256,
 		// The component list goes to request_cache_components (insertRequest);
 		// the legacy requests column stays NULL (issue #1371).
-		rec.ProviderCachePrefixSHA256, nil, rec.CacheBoundaryKnown, rec.CacheBust, rec.CacheBustCause, rec.CompressionEligible,
+		rec.ProviderCachePrefixSHA256, nil, rec.CacheBoundaryKnown, rec.CacheBust, rec.CacheBustCause, rec.CompressionEligible, rec.CompressionSkipReason,
 		rec.AgentSlug, rec.Provider, rec.Model, rec.RouteFrom, rec.RouteTo, rec.Endpoint, rec.Stream,
 		rec.StatusCode, rec.ErrorCode, rec.LatencyMS, rec.TTFBMS, rec.RequestBytes, rec.ResponseBytes,
 		rec.InputTokens, rec.OutputTokens, rec.CachedInputTokens, rec.CacheCreationInputTokens,
@@ -811,8 +813,12 @@ type ObserveSummary struct {
 	CavemanCacheBustRequests int64 `json:"caveman_cache_bust_requests"`
 	// RequestsEligibleForCompression counts requests that reached the compression
 	// path as candidates, regardless of whether any bytes were saved (issue #133).
-	RequestsEligibleForCompression int64  `json:"requests_eligible_for_compression"`
-	Basis                          string `json:"basis"`
+	RequestsEligibleForCompression int64 `json:"requests_eligible_for_compression"`
+	// CompressionSkipReasons counts eligible requests that booked 0 new
+	// compression tokens, keyed by the skip reason recorded on the row
+	// (issue #1626). Omitted when the window has none.
+	CompressionSkipReasons map[string]int64 `json:"compression_skip_reasons,omitempty"`
+	Basis                  string           `json:"basis"`
 }
 
 // RecentRequest is the pipe-safe row shape emitted by `caveman-proxy stats
@@ -1126,6 +1132,30 @@ func (s *Store) ObserveSummarySince(since string) (ObserveSummary, error) {
 		out.WouldSaveUSD = &v
 	}
 	if err := s.countRequestProvenanceWhere("token_usage_basis", out.TokenAccounting, where, args...); err != nil {
+		return out, err
+	}
+	skipRows, err := s.db.Query(`SELECT compression_skip_reason, COUNT(*) FROM requests`+where+`
+		AND compression_eligible <> 0 AND IFNULL(compression_skip_reason, '') != ''
+		GROUP BY compression_skip_reason`, args...)
+	if err != nil {
+		return out, err
+	}
+	defer skipRows.Close()
+	for skipRows.Next() {
+		var reason string
+		var n int64
+		if err := skipRows.Scan(&reason, &n); err != nil {
+			return out, err
+		}
+		if reason == "" || n == 0 {
+			continue
+		}
+		if out.CompressionSkipReasons == nil {
+			out.CompressionSkipReasons = map[string]int64{}
+		}
+		out.CompressionSkipReasons[reason] += n
+	}
+	if err := skipRows.Err(); err != nil {
 		return out, err
 	}
 	return out, nil

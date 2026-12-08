@@ -217,6 +217,34 @@ func isOpenCodeReadFooterLine(line []byte) bool {
 		bytes.HasPrefix(line, []byte("(Showing lines "))
 }
 
+// isOMPPagedFooter matches OMP's read pagination footer, e.g.
+// `[Showing lines 1-300 of 700. Use :301- to continue]`.
+func isOMPPagedFooter(line []byte) bool {
+	return bytes.HasPrefix(line, []byte("[Showing lines ")) && bytes.Contains(line, []byte(" of "))
+}
+
+// IsPagedToolView reports that a tool result is already a partial/paged view.
+// Compressing one would compound an elision onto an incomplete read (issue #1626).
+// Complete-file footers such as "(End of file - total N lines)" are not paged.
+func IsPagedToolView(content []byte) bool {
+	lines := bytes.Split(content, []byte("\n"))
+	seen := 0
+	for i := len(lines) - 1; i >= 0 && seen < 5; i-- {
+		line := bytes.TrimSpace(lines[i])
+		if len(line) == 0 {
+			continue
+		}
+		seen++
+		if bytes.HasPrefix(line, []byte("(Showing lines ")) ||
+			bytes.HasPrefix(line, []byte("(File has more lines")) ||
+			bytes.HasPrefix(line, []byte("(Output capped")) ||
+			isOMPPagedFooter(line) {
+			return true
+		}
+	}
+	return false
+}
+
 // DedupComponents describes the semantically-safe identity of a tool result for
 // live-zone duplicate-read collapsing:
 //   - Key: canonical bytes to hash (preserving Codex exit codes and OpenCode

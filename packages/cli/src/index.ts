@@ -752,6 +752,7 @@ setModuleHost({
     const store = readRecoveryStore(true);
     return store?.writes_refused && store.reason ? `${store.reason} — new input passes through uncompressed${store.fix ? ` · fix: ${store.fix}` : ""}` : undefined;
   },
+  compressionSkipNote: () => formatCompressionSkips(readProxyObserveSummary(localMidnightRFC3339())?.compression_skip_reasons),
   runtimeDown: async () => {
     const wired = (["claude", "codex", "hermes", "gemini", "opencode", "pi", "aider"] as NativeAgent[]).filter((agent) => readNativeJournal(agent));
     return wired.length && await agentRuntimeState() === "down" ? agentRuntimeLine("down", wired) : undefined;
@@ -5629,6 +5630,10 @@ type ProxyObserveSummary = {
   cache_bust_requests?: number;
   // The subset of cache_bust_requests caveman caused. Older proxies omit it.
   caveman_cache_bust_requests?: number;
+  // Eligible requests that booked 0 new compression tokens, keyed by skip
+  // reason (recovery_tool_absent, paged_view, duplicate_result, below_floor).
+  // Older proxies omit it.
+  compression_skip_reasons?: Record<string, number>;
 };
 
 type EngineSessionMeasurementMode = "observe" | "compress";
@@ -5744,6 +5749,13 @@ function engineSessionEvent(
 // readProxyObserveSummary asks the proxy for the compact stats object filtered to
 // the session start. Any problem (binary missing, db busy, non-JSON) returns null:
 // the caller then prints NOTHING rather than a wrong number.
+function formatCompressionSkips(reasons?: Record<string, number>): string | undefined {
+  if (!reasons) return undefined;
+  const parts = Object.entries(reasons).filter(([, n]) => Number(n) > 0).map(([key, n]) => `${key}: ${n}`);
+  if (!parts.length) return undefined;
+  return `eligible requests booked 0 new compression tokens (${parts.join(", ")})`;
+}
+
 function readProxyObserveSummary(sinceISO: string): ProxyObserveSummary | null {
   const bin = cavemanBin("caveman-proxy", "CAVEMAN_PROXY_BIN");
   try {
@@ -22620,6 +22632,7 @@ async function status(argv: string[]) {
   const notes = {
     ...(saved > 0 ? { input: `today: ~${humanTokens(saved)} tokens kept out of context (inferred)` } : {}),
     ...(routing.note ? { routing: routing.note } : {}),
+    ...(formatCompressionSkips(today?.compression_skip_reasons) ? { compression: formatCompressionSkips(today?.compression_skip_reasons)! } : {}),
   };
   const degraded = native.filter((integration) => integration.state === "degraded").map((integration) => integration.agent);
   if (runtimeState === "down" || runtimeState === "other") degraded.push(...wired.filter((agent) => !degraded.includes(agent)));

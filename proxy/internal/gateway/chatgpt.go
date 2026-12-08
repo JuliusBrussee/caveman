@@ -231,7 +231,12 @@ func (s *Server) chatgpt(w http.ResponseWriter, r *http.Request) {
 				allowNew := s.cacheEpochAllows(r, adapter, meta, logicalBody, evidence.SessionID)
 				compressEligible = allowNew
 				transform.Body = logicalBody
-				comp = s.rewriteRequest(adapter, logicalBody, meta, &transform, requestID, lockedRoutes, allowNew, evidence.SessionID)
+				var rewriteSkip string
+				comp, rewriteSkip = s.rewriteRequest(adapter, logicalBody, meta, &transform, requestID, lockedRoutes, allowNew, evidence.SessionID)
+				if rewriteSkip != "" {
+					skipReason = rewriteSkip
+					evidence.compressionSkipReason = rewriteSkip
+				}
 				applyZoneHeadCanonicalTools(&transform, meta, rc.Optimizers[providers.CanonicalToolOrderOptimizerID], lockedRoutes)
 				effortRewritten := false
 				if len(lockedRoutes) == 0 && rc.Optimizers[providers.TurnEffortOptimizerID] && suffix == "/responses" {
@@ -255,7 +260,9 @@ func (s *Server) chatgpt(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 				if comp == nil && len(transform.OptimizerIDs) == 0 && !effortRewritten {
-					skipReason = "nothing_compressible"
+					if skipReason == "" {
+						skipReason = "nothing_compressible"
+					}
 					if !allowNew {
 						skipReason = "cache_epoch_diverged"
 					}
