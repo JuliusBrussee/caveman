@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -838,6 +839,13 @@ func (r *Runtime) repositoryEvidenceContext(request Request) (string, string, er
 		// time left the BM25-proximity guesses stored in the bundle and one
 		// retrieval away from the model.
 		bundle = bundle.DirectOnly()
+		// A cached repository map can outlive files deleted or renamed mid-session;
+		// re-verify each direct hit as a regular file on disk under the session CWD
+		// before persisting the bundle or handing paths to the model.
+		bundle.Items = existingDirectItems(request.Session.CWD, bundle.Items)
+		if len(bundle.Items) == 0 {
+			return "", "", nil
+		}
 		data, err := json.Marshal(bundle)
 		if err != nil {
 			return "", "", err
@@ -862,7 +870,7 @@ func renderRepositoryEvidence(bundle repointel.Bundle, ref string) string {
 		return ""
 	}
 	var out strings.Builder
-	out.WriteString("Likely implementation path (observed local metadata):")
+	out.WriteString("Unverified path hints (existence-checked on disk; not confirmed, not file content):")
 	shown := 0
 	for _, item := range bundle.Items {
 		if !item.Direct || shown == 5 {
@@ -880,8 +888,43 @@ func renderRepositoryEvidence(bundle repointel.Bundle, ref string) string {
 			fmt.Fprintf(&out, " — %s", item.Reasons[0])
 		}
 	}
-	fmt.Fprintf(&out, "\nEvidence: %s. Scout: %s.", ref, bundle.Scout.Status)
+	fmt.Fprintf(&out, "\nReference: %s. Scout: %s.", ref, bundle.Scout.Status)
 	return out.String()
+}
+
+// existingDirectItems keeps only direct evidence items whose relative path
+// still resolves to a regular file under cwd. Paths that are empty, absolute,
+// escape cwd via "..", no longer exist, or point at directories/symlinks are
+// dropped without rewriting any surviving item.
+func existingDirectItems(cwd string, items []repointel.EvidenceItem) []repointel.EvidenceItem {
+	cwd = strings.TrimSpace(cwd)
+	if cwd == "" || len(items) == 0 {
+		return nil
+	}
+	existing := make([]repointel.EvidenceItem, 0, len(items))
+	for _, item := range items {
+		if !item.Direct {
+			continue
+		}
+		raw := strings.TrimSpace(item.Path)
+		if raw == "" {
+			continue
+		}
+		fromSlash := filepath.FromSlash(raw)
+		if filepath.IsAbs(raw) || filepath.IsAbs(fromSlash) || filepath.VolumeName(fromSlash) != "" {
+			continue
+		}
+		clean := filepath.ToSlash(filepath.Clean(fromSlash))
+		if clean == "" || clean == "." || clean == ".." || strings.HasPrefix(clean, "../") || strings.HasPrefix(clean, "/") {
+			continue
+		}
+		info, err := os.Lstat(filepath.Join(cwd, filepath.FromSlash(clean)))
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		existing = append(existing, item)
+	}
+	return existing
 }
 
 func repositoryKey(session Session) string {
