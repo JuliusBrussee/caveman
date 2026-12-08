@@ -50,6 +50,18 @@ jobs:
               # The same change must update static price and provenance expectations.
               shared/platform/catalog/catalog_test.go)
                 ;;
+              # Stored-row goldens pin the catalog date; only those date literals may move.
+              proxy/internal/standalone/golden_rows_test.go)
+                python - <<'PYTHON'
+          import os, re, subprocess
+          path = "proxy/internal/standalone/golden_rows_test.go"
+          def normalized(ref):
+              text = subprocess.check_output(["git", "show", f"{ref}:{path}"], text=True)
+              return re.sub(r'("pricing_catalog_version": ")[0-9]{4}-[0-9]{2}-[0-9]{2}(")', r'\1<catalog-date>\2', text)
+          if normalized(os.environ["BASE_SHA"]) != normalized(os.environ["HEAD_SHA"]):
+              raise SystemExit("catalog lane allows only pricing_catalog_version date updates in stored-row goldens")
+          PYTHON
+                ;;
               # The lane definition and its contributor instructions describe this scope.
               .github/workflows/provider-catalog.yml|shared/provider-catalog/AGENTS.md|shared/provider-catalog/CONTRIBUTING.md)
                 ;;

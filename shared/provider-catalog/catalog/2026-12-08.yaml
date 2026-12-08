@@ -1,0 +1,58 @@
+# Sonnet 4.5 historical prices rechecked against Anthropic pricing on 2026-12-08.
+# https://platform.claude.com/docs/en/about-claude/pricing
+- provider: anthropic
+  model: claude-sonnet-4-5
+  region: global
+  currency: USD
+  pricing:
+    input_per_million: 3.00
+    output_per_million: 15.00
+    cache_read_input_per_million: 0.30
+    cache_write_input_per_million: 3.75
+    cache_write_1h_input_per_million: 6.00
+    reasoning_output_per_million: null
+    batch_discount_fraction: 0.50
+  capabilities:
+    messages_api: true
+    count_tokens: true
+    prompt_cache: true
+    streaming: true
+    message_batches: true
+    context_window_tokens: 200000
+    tools: true
+    vision: true
+    json_mode: true
+  sources:
+    - https://platform.claude.com/docs/en/about-claude/pricing
+    - https://platform.claude.com/docs/en/about-claude/models/overview
+    - https://platform.claude.com/docs/en/build-with-claude/context-windows
+  verified_at: 2026-12-08T00:00:00Z
+  capabilities_verified_at: 2026-07-30T00:00:00Z
+- provider: anthropic
+  model: claude-sonnet-4-5-20250929
+  region: global
+  currency: USD
+  pricing:
+    input_per_million: 3.00
+    output_per_million: 15.00
+    cache_read_input_per_million: 0.30
+    cache_write_input_per_million: 3.75
+    cache_write_1h_input_per_million: 6.00
+    reasoning_output_per_million: null
+    batch_discount_fraction: 0.50
+  capabilities:
+    messages_api: true
+    count_tokens: true
+    prompt_cache: true
+    streaming: true
+    message_batches: true
+    context_window_tokens: 200000
+    tools: true
+    vision: true
+    json_mode: true
+  sources:
+    - https://platform.claude.com/docs/en/about-claude/pricing
+    - https://platform.claude.com/docs/en/about-claude/models/model-ids-and-versions
+    - https://platform.claude.com/docs/en/about-claude/model-deprecations
+  verified_at: 2026-12-08T00:00:00Z
+  capabilities_verified_at: 2026-08-10T00:00:00Z
