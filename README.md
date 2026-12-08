@@ -323,14 +323,14 @@ In your agent:
 
 **Everything above is for the coding agent you use. Caveman Cloud is for the agents you build.**
 
-You ship an agent. Every run costs money. Is it good? Is it cheap? Which change made it worse? Cloud answers.
+Caveman Cloud runs your AI agents for less per finished task, and shows you the receipt.
 
 | Cloud does | What you get |
 |---|---|
-| **Observability** | Every run traced to the work and what it cost. Sets itself up from your repo, your keys, and the logs or OpenTelemetry you already have |
-| **Evals** | Grades how good the answers are, on your own tasks, from your real traffic |
-| **Autopilot** | Proposes a cheaper change, tests it on your recorded work, ships only when the evals say answers are still as good. You approve the pull request |
-| **Proof** | Every number says if it is measured, inferred, or verified. A saving counts only after real traffic shows it |
+| **Gateway** *(live)* | One endpoint for your models. Keep your own provider keys (BYOK) with compression, caching, and routing |
+| **Observability** *(live)* | Every run traced to the task and what it cost. Connects via the gateway, SDK, or OpenTelemetry |
+| **Evals** *(live)* | Grade quality on your own tasks and real traffic, and gate pull requests before regressions ship |
+| **Deploy & Proof** *(invite-only preview)* | Run agents on Caveman's credential-free harness. Every number says if it is measured, inferred, observed, or verified |
 
 <p align="center">
 <a href="https://app.caveman.so/signup"><b>Sign up free</b></a> &nbsp;·&nbsp; <a href="https://caveman.so/demo">Try the demo</a> &nbsp;·&nbsp; <a href="https://cal.com/caveman/chat">Book a call</a> &nbsp;·&nbsp; <a href="https://docs.caveman.so">Docs</a>
