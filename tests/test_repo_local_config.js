@@ -78,6 +78,26 @@ test('.caveman/config.json wins over .caveman.json at same level', (tmp) => {
   assert.strictEqual(getDefaultMode(), 'caveman');
 });
 
+test('uses the repo setting it read even if the file disappears during resolution', (tmp) => {
+  const config = path.join(tmp, '.caveman', 'config.json');
+  fs.mkdirSync(path.dirname(config));
+  fs.writeFileSync(config, '{"defaultMode":"off"}');
+  fs.writeFileSync(path.join(tmp, '.caveman.json'), '{"defaultMode":"review"}');
+
+  const readFileSync = fs.readFileSync;
+  fs.readFileSync = (file, ...args) => {
+    const contents = readFileSync(file, ...args);
+    if (file === config) fs.unlinkSync(config);
+    return contents;
+  };
+  try {
+    assert.strictEqual(getDefaultMode(tmp), 'off');
+  } finally {
+    fs.readFileSync = readFileSync;
+  }
+  assert.strictEqual(getDefaultMode(tmp), 'review');
+});
+
 test('walks up from nested cwd to find repo config', (tmp) => {
   fs.mkdirSync(path.join(tmp, '.caveman'));
   fs.writeFileSync(path.join(tmp, '.caveman', 'config.json'),
