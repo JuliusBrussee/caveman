@@ -62,13 +62,20 @@ const (
 	cacheWarmOverloadPause = 5 * time.Minute
 )
 
-// cacheWarmDelay is Pi's refresh point: 90% of the lifetime, keeping at least
-// ten seconds of margin. Zero means no warm.
+// cacheWarmMaxMargin caps how early a warm fires on long lifetimes: 10% of 1h
+// is 6 minutes early, wasting warm pings when the stream returns between 54m
+// and 60m while its 1h entry is still alive. Keeping 90s of margin fires 1h
+// warms at 58m30s while keeping 5m warms at 4m30s (90%).
+const cacheWarmMaxMargin = 90 * time.Second
+
+// cacheWarmDelay is the refresh point: 90% of the lifetime, keeping at least
+// ten seconds and at most 90 seconds of margin before expiry. Zero means no warm.
 func cacheWarmDelay(ttl time.Duration) time.Duration {
 	if ttl <= 10*time.Second {
 		return 0
 	}
-	return min(ttl*9/10, ttl-10*time.Second)
+	margin := min(max(ttl/10, 10*time.Second), cacheWarmMaxMargin)
+	return ttl - margin
 }
 
 type warmClock interface {

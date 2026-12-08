@@ -333,15 +333,15 @@ func TestCacheWarmOneHourLifetime(t *testing.T) {
 	f.srv.warmer.table = returnsAt(100 * time.Minute)
 	body := strings.ReplaceAll(reqBody(""), `{"type":"ephemeral"}`, `{"type":"ephemeral","ttl":"1h"}`)
 	f.serve(t, body, warmHeaders)
-	f.clock.advance(53 * time.Minute)
+	f.clock.advance(58 * time.Minute)
 	if rt.count() != 1 {
-		t.Fatalf("1h entry warmed on the 5m schedule: %d", rt.count())
+		t.Fatalf("1h entry warmed too early before 58m30s: %d", rt.count())
 	}
-	f.clock.advance(time.Minute)
+	f.clock.advance(30 * time.Second)
 	if rt.count() != 2 {
-		t.Fatalf("1h entry not warmed at 54m: %d", rt.count())
+		t.Fatalf("1h entry not warmed at 58m30s: %d", rt.count())
 	}
-	// The next would be due at 108m, past the 60-minute horizon.
+	// The next would be due at 117m, past the 60-minute horizon.
 	f.clock.advance(3 * time.Hour)
 	if rt.count() != 2 {
 		t.Fatalf("warmed past the horizon: %d", rt.count())
