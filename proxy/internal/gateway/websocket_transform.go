@@ -34,8 +34,9 @@ type wsClientFrameRewriter struct {
 	canonical  bool
 	maxPayload int
 
-	mu  sync.Mutex
-	buf []byte
+	mu                 sync.Mutex
+	buf                []byte
+	oversizedRemaining int64
 }
 
 func newWSClientFrameRewriter(
@@ -67,19 +68,34 @@ func (w *wsClientFrameRewriter) Write(p []byte) (int, error) {
 	defer w.mu.Unlock()
 
 	w.buf = append(w.buf, p...)
-	for len(w.buf) >= 2 {
+	for len(w.buf) > 0 {
+		if w.oversizedRemaining > 0 {
+			n := min(int64(len(w.buf)), w.oversizedRemaining)
+			if err := writeAll(w.ReadWriteCloser, w.buf[:n]); err != nil {
+				w.oversizedRemaining = 0
+				w.buf = w.buf[:0]
+				return 0, err
+			}
+			w.oversizedRemaining -= n
+			copy(w.buf, w.buf[n:])
+			w.buf = w.buf[:len(w.buf)-int(n)]
+			continue
+		}
 		frameLen, headerLen, fin, rsv, opcode, masked, maskKey, payloadLen, needMore := parseWSFrameHeader(w.buf)
 		if needMore {
 			break
 		}
 		if payloadLen > int64(w.maxPayload) {
-			// Oversized frame: flush buffered bytes straight through without parsing.
-			if err := writeAll(w.ReadWriteCloser, w.buf); err != nil {
+			// Forward exactly this frame, retaining its boundary across writes.
+			n := min(int64(len(w.buf)), frameLen)
+			if err := writeAll(w.ReadWriteCloser, w.buf[:n]); err != nil {
 				w.buf = w.buf[:0]
 				return 0, err
 			}
-			w.buf = w.buf[:0]
-			return len(p), nil
+			w.oversizedRemaining = frameLen - n
+			copy(w.buf, w.buf[n:])
+			w.buf = w.buf[:len(w.buf)-int(n)]
+			continue
 		}
 		if int64(len(w.buf)) < frameLen {
 			break

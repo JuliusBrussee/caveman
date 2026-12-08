@@ -118,3 +118,43 @@ func TestWebSocketResponsesFrameCompressionAndPassthrough(t *testing.T) {
 		t.Fatalf("control frame should pass through byte-identically")
 	}
 }
+
+func TestWebSocketOversizedFramePassthroughPreservesFrameSync(t *testing.T) {
+	for _, split := range []bool{true, false} {
+		t.Run(fmt.Sprintf("split=%v", split), func(t *testing.T) {
+			sink := &memReadWriteCloser{}
+			rw := newWSClientFrameRewriter(sink, nil, "/v1/responses", "", false).(*wsClientFrameRewriter)
+			rw.maxPayload = 32
+			oversized := encodeMaskedWSTextFrame(bytes.Repeat([]byte{0xff}, 256))
+			next := maskedWebSocketFrame(1, `{"type":"done"}`)
+			write := func(p []byte) {
+				t.Helper()
+				if n, err := rw.Write(p); err != nil || n != len(p) {
+					t.Fatalf("Write returned (%d, %v), want (%d, nil)", n, err, len(p))
+				}
+			}
+			start := 0
+			if split {
+				start = len(oversized) / 2
+				write(oversized[:start])
+				if !bytes.Equal(sink.written.Bytes(), oversized[:start]) {
+					t.Fatal("partial oversized frame was not forwarded verbatim")
+				}
+			}
+			// An incomplete following header must remain buffered at the frame boundary.
+			write(append(append(append([]byte{}, oversized[start:]...), next...), next[:1]...))
+			complete := append(append([]byte{}, oversized...), next...)
+			if !bytes.Equal(sink.written.Bytes(), complete) {
+				t.Fatal("oversized frame must pass through verbatim without flushing the following header")
+			}
+			write(next[1:])
+			want := append(append([]byte{}, complete...), next...)
+			if !bytes.Equal(sink.written.Bytes(), want) {
+				t.Fatal("following frame was not parsed and forwarded intact")
+			}
+			if len(rw.buf) != 0 {
+				t.Fatalf("following frame left %d buffered bytes", len(rw.buf))
+			}
+		})
+	}
+}
