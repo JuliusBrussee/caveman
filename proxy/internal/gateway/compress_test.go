@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -470,6 +471,111 @@ func TestCompressModeRetrieveRoundTrip(t *testing.T) {
 const responsesRetrieveCallResp = `{"id":"resp_retrieve","object":"response","status":"completed","model":"gpt-5.5","output":[{"type":"reasoning","id":"rs_1","summary":[]},{"type":"function_call","id":"fc_1","call_id":"call_responses","name":"caveman_retrieve","arguments":"{\"handle\":\"ccr_test123\",\"query\":\"lazy dog\"}","status":"completed"}],"usage":{"input_tokens":500,"output_tokens":10,"total_tokens":510}}`
 
 const responsesFinalResp = `{"id":"resp_final","object":"response","status":"completed","model":"gpt-5.5","output":[{"type":"message","id":"msg_1","role":"assistant","status":"completed","content":[{"type":"output_text","text":"done"}]}],"usage":{"input_tokens":1000,"output_tokens":20,"total_tokens":1020}}`
+
+func TestCompressModeResponsesRetrieveUnsupportedRequestsPassThrough(t *testing.T) {
+	const callerTool = `{"type":"function","name":"lookup","parameters":{"type":"object"}}`
+	const callerResponse = `{"id":"resp_caller","status":"completed","output":[{"type":"function_call","call_id":"call_lookup","name":"lookup","arguments":"{}"}]}`
+	for _, tc := range []struct {
+		name, fields, response string
+	}{
+		{"caller tools", `,"tools":[` + callerTool + `]`, callerResponse},
+		{"tool choice none", `,"tool_choice":"none"`, responsesFinalResp},
+		{"background", `,"background":true`, `{"id":"resp_background","status":"queued","output":[]}`},
+		{"provider conversation", `,"conversation":"conv_existing"`, responsesFinalResp},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := `{"model":"gpt-5.5","input":` + strconv.Quote(strings.Repeat("original context ", 50)) + tc.fields + `}`
+			rt := &captureTransport{responses: []string{tc.response}}
+			srv := New(Config{
+				Adapters:   []providers.Adapter{openai.New("https://upstream.test")},
+				Auth:       stubAuth{rc: RequestContext{Label: "local", RuntimeMode: "compress"}},
+				Creds:      stubCreds{key: "sk-byok"},
+				Compressor: &stubCompressor{out: []byte("X"), before: 200, after: 4, handle: "ccr_test123"},
+				HTTPClient: &http.Client{Transport: rt},
+			})
+			rec := httptest.NewRecorder()
+			srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(body)))
+
+			if rec.Code != http.StatusOK || rec.Body.String() != tc.response {
+				t.Fatalf("client got %d %s, want original upstream response", rec.Code, rec.Body.String())
+			}
+			if len(rt.bodies) != 1 || string(rt.bodies[0]) != body {
+				t.Fatalf("upstream got %d requests, internal tool injected = %v, want one byte-exact request", len(rt.bodies),
+					len(rt.bodies) > 0 && bytes.Contains(rt.bodies[0], []byte(retrieveToolName)))
+			}
+		})
+	}
+}
+
+func TestCompressModeResponsesRetrieveFailuresDoNotReplay(t *testing.T) {
+	const unresolved = "cave_retrieve_incomplete"
+	const tooLarge = "cave_retrieve_response_too_large"
+	mixed := strings.Replace(responsesRetrieveCallResp, `"output":[`,
+		`"output":[{"type":"function_call","call_id":"call_lookup","name":"lookup","arguments":"{}"},`, 1)
+	missingCallID := strings.Replace(responsesRetrieveCallResp, `"call_id":"call_responses",`, "", 1)
+	invalidHandle := strings.Replace(responsesRetrieveCallResp, "ccr_test123", "ccr_wrong", 1)
+	largeResponse := strings.Replace(responsesFinalResp, "done", strings.Repeat("x", 512), 1)
+	body := `{"model":"gpt-5.5","input":` + strconv.Quote(strings.Repeat("original context ", 50)) + `}`
+	for _, tc := range []struct {
+		name       string
+		responses  []string
+		statuses   []int
+		wantCalls  int
+		wantError  string
+		limit      string
+		missingCCR bool
+	}{
+		{name: "mixed calls", responses: []string{mixed}, wantCalls: 1, wantError: unresolved},
+		{name: "missing call ID", responses: []string{missingCallID}, wantCalls: 1, wantError: unresolved},
+		{name: "foreign handle", responses: []string{invalidHandle}, wantCalls: 1, wantError: unresolved},
+		{name: "missing recovery", responses: []string{responsesRetrieveCallResp}, wantCalls: 1, wantError: unresolved, missingCCR: true},
+		{name: "loop limit", responses: slices.Repeat([]string{responsesRetrieveCallResp}, 4), wantCalls: 4, wantError: unresolved},
+		{name: "rejected continuation", responses: []string{responsesRetrieveCallResp, `{"error":{"message":"bad input"}}`},
+			statuses: []int{http.StatusOK, http.StatusBadRequest}, wantCalls: 2, wantError: unresolved},
+		{name: "oversized", responses: []string{responsesRetrieveCallResp, responsesFinalResp}, wantCalls: 1, wantError: tooLarge, limit: "64"},
+		{name: "oversized continuation", responses: []string{responsesRetrieveCallResp, largeResponse, responsesFinalResp},
+			wantCalls: 2, wantError: tooLarge, limit: "512"},
+		{name: "malformed JSON", responses: []string{`{"output":[`}, wantCalls: 1, wantError: "cave_retrieve_response_read_failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.limit != "" {
+				t.Setenv("CAVE_MAX_RETRIEVE_RESPONSE_BYTES", tc.limit)
+			}
+			comp := &stubCompressor{out: []byte("X"), before: 200, after: 4, handle: "ccr_test123"}
+			if !tc.missingCCR {
+				comp.recovered = []byte("recovered context")
+			}
+			rt := &captureTransport{responses: tc.responses, statuses: tc.statuses}
+			srv := New(Config{
+				Adapters:   []providers.Adapter{openai.New("https://upstream.test")},
+				Auth:       stubAuth{rc: RequestContext{Label: "local", RuntimeMode: "compress"}},
+				Creds:      stubCreds{key: "sk-byok"},
+				Compressor: comp,
+				HTTPClient: &http.Client{Transport: rt},
+			})
+			rec := httptest.NewRecorder()
+			srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(body)))
+
+			if rec.Code != http.StatusBadGateway || !strings.Contains(rec.Body.String(), `"type":"`+tc.wantError+`"`) {
+				t.Errorf("client got %d %s, want 502 with %s", rec.Code, rec.Body.String(), tc.wantError)
+			}
+			if len(rt.bodies) != tc.wantCalls {
+				t.Fatalf("upstream got %d requests, want %d", len(rt.bodies), tc.wantCalls)
+			}
+			if !bytes.Contains(rt.bodies[0], []byte(retrieveToolName)) || !bytes.Contains(rt.bodies[0], []byte("<<ccr:ccr_test123>>")) {
+				t.Fatal("first upstream request did not exercise injected recovery on compressed context")
+			}
+			for _, continuation := range rt.bodies[1:] {
+				if !bytes.Contains(continuation, []byte(`"type":"function_call_output"`)) {
+					t.Fatal("upstream request replayed the original instead of continuing recovery")
+				}
+			}
+			if strings.Contains(rec.Body.String(), "call_responses") || strings.Contains(rec.Body.String(), "call_lookup") {
+				t.Errorf("proxy error exposed the upstream tool calls: %s", rec.Body.String())
+			}
+		})
+	}
+}
 
 func TestCompressModeResponsesRetrieveRoundTrip(t *testing.T) {
 	var mu sync.Mutex
