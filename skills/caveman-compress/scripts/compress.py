@@ -1276,6 +1276,17 @@ def _compress_file_locked(filepath: Path, run: dict) -> bool:
             # shown (#1350): a big bullet-count drop is worth a second look.
             for warning in result.warnings:
                 print(f"   ⚠️ {warning}")
+            # An editor can save or remove the source while the provider runs.
+            try:
+                with filepath.open(mode="rb") as source:
+                    current_raw = source.read(len(original_raw) + 1)
+            except FileNotFoundError:
+                current_raw = None
+            if current_raw != original_raw:
+                raise ValueError(
+                    f"Source file changed during compression: {filepath}. "
+                    "Check the current file before retrying."
+                )
             run["live_write_started"] = True
             _write_target(filepath, compressed, backup_path, newline)
             staging_path.unlink(missing_ok=True)
