@@ -22,7 +22,7 @@ python shared/provider-catalog/validate_catalog.py
 python -m unittest discover -s shared/provider-catalog/tests -p 'test_*.py'
 ```
 
-`provider-catalog.yml` runs the Python checks on any PR touching `catalog/`. That lane requires the PR to change `current.yaml`, add one new dated snapshot, and touch nothing else, so price review stays separate from code review.
+`provider-catalog.yml` runs the Python checks on any PR touching `catalog/`. That lane requires the PR to change `current.yaml` and add one dated snapshot. It allows the pinned catalog tests, the lane definition, and its contributor instructions, so price review stays separate from runtime changes.
 
 ## Invariants
 

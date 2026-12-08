@@ -33,9 +33,9 @@ jobs:
             exit 0
           fi
           current_touched=false
-          new_snapshot=false
-          git diff --name-only "$BASE_SHA" "$HEAD_SHA" > /tmp/changed-files
-          while IFS= read -r file; do
+          new_snapshot_count=0
+          git diff --no-renames --name-only -z "$BASE_SHA" "$HEAD_SHA" > "$RUNNER_TEMP/catalog-changed-files"
+          while IFS= read -r -d '' file; do
             case "$file" in
               shared/provider-catalog/catalog/current.yaml)
                 current_touched=true
@@ -45,15 +45,21 @@ jobs:
                   echo "dated catalog snapshots are immutable: $file"
                   exit 1
                 fi
-                new_snapshot=true
+                new_snapshot_count=$((new_snapshot_count + 1))
+                ;;
+              # The same change must update static price and provenance expectations.
+              shared/platform/catalog/catalog_test.go)
+                ;;
+              # The lane definition and its contributor instructions describe this scope.
+              .github/workflows/provider-catalog.yml|shared/provider-catalog/AGENTS.md|shared/provider-catalog/CONTRIBUTING.md)
                 ;;
               *)
                 echo "catalog lane rejects out-of-scope path: $file"
                 exit 1
                 ;;
             esac
-          done < /tmp/changed-files
-          if [[ "$current_touched" != "true" || "$new_snapshot" != "true" ]]; then
+          done < "$RUNNER_TEMP/catalog-changed-files"
+          if [[ "$current_touched" != "true" || "$new_snapshot_count" -ne 1 ]]; then
             echo "catalog PR requires current.yaml plus one new dated snapshot"
             exit 1
           fi

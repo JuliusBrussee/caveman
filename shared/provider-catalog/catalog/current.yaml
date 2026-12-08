@@ -185,7 +185,7 @@
     cache_write_input_per_million: 6.25
     cache_write_1h_input_per_million: null
     reasoning_output_per_million: null
-    batch_discount_fraction: null
+    batch_discount_fraction: 0.50
     long_context_threshold_tokens: 272000
     long_context_input_multiplier: 2.0
     long_context_output_multiplier: 1.5
@@ -203,7 +203,8 @@
   sources:
     - https://developers.openai.com/api/docs/guides/prompt-caching
     - https://developers.openai.com/api/docs/models/gpt-5.6-sol
-  verified_at: 2026-08-10T00:00:00Z
+    - https://developers.openai.com/api/docs/pricing
+  verified_at: 2026-12-05T00:00:00Z
   capabilities_verified_at: 2026-08-10T00:00:00Z
 - provider: openai
   model: gpt-5.6-sol
@@ -216,7 +217,7 @@
     cache_write_input_per_million: 6.25
     cache_write_1h_input_per_million: null
     reasoning_output_per_million: null
-    batch_discount_fraction: null
+    batch_discount_fraction: 0.50
     long_context_threshold_tokens: 272000
     long_context_input_multiplier: 2.0
     long_context_output_multiplier: 1.5
@@ -234,7 +235,8 @@
   sources:
     - https://developers.openai.com/api/docs/guides/prompt-caching
     - https://developers.openai.com/api/docs/models/gpt-5.6-sol
-  verified_at: 2026-08-10T00:00:00Z
+    - https://developers.openai.com/api/docs/pricing
+  verified_at: 2026-12-05T00:00:00Z
   capabilities_verified_at: 2026-08-10T00:00:00Z
 - provider: openai
   model: gpt-5.5
@@ -330,7 +332,8 @@
     - https://openai.com/api/pricing/
     - https://developers.openai.com/api/docs/guides/prompt-caching
     - https://developers.openai.com/api/docs/models/gpt-5.5
-  verified_at: 2026-08-10T00:00:00Z
+    - https://developers.openai.com/api/docs/pricing
+  verified_at: 2026-12-05T00:00:00Z
   capabilities_verified_at: 2026-08-10T00:00:00Z
 - provider: openai
   model: gpt-5.4-mini-2026-03-17
@@ -356,7 +359,8 @@
     json_mode: true
   sources:
     - https://developers.openai.com/api/docs/models/gpt-5.4-mini
-  verified_at: 2026-08-10T00:00:00Z
+    - https://developers.openai.com/api/docs/pricing
+  verified_at: 2026-12-05T00:00:00Z
   capabilities_verified_at: 2026-08-10T00:00:00Z
 - provider: openai
   model: gpt-5.4-nano
@@ -408,7 +412,8 @@
     json_mode: true
   sources:
     - https://developers.openai.com/api/docs/models/gpt-5.4-nano
-  verified_at: 2026-08-10T00:00:00Z
+    - https://developers.openai.com/api/docs/pricing
+  verified_at: 2026-12-05T00:00:00Z
   capabilities_verified_at: 2026-08-10T00:00:00Z
 - provider: openai
   model: text-embedding-3-large
@@ -649,7 +654,7 @@
     - https://platform.claude.com/docs/en/about-claude/pricing
     - https://platform.claude.com/docs/en/about-claude/models/overview
     - https://platform.claude.com/docs/en/build-with-claude/effort
-  verified_at: 2026-08-05T00:00:00Z
+  verified_at: 2026-12-05T00:00:00Z
   capabilities_verified_at: 2026-08-09T00:00:00Z
 - provider: anthropic
   model: claude-opus-4-8
@@ -680,7 +685,7 @@
     - https://platform.claude.com/docs/en/about-claude/pricing
     - https://platform.claude.com/docs/en/about-claude/models/overview
     - https://platform.claude.com/docs/en/build-with-claude/effort
-  verified_at: 2026-08-10T00:00:00Z
+  verified_at: 2026-12-05T00:00:00Z
   capabilities_verified_at: 2026-08-10T00:00:00Z
 - provider: anthropic
   model: claude-sonnet-4-6
@@ -798,7 +803,7 @@
     - https://platform.claude.com/docs/en/about-claude/pricing
     - https://platform.claude.com/docs/en/about-claude/models/overview
     - https://platform.claude.com/docs/en/build-with-claude/effort
-  verified_at: 2026-08-07T00:00:00Z
+  verified_at: 2026-12-05T00:00:00Z
   capabilities_verified_at: 2026-08-09T00:00:00Z
 - provider: anthropic
   model: claude-haiku-4-5
@@ -853,7 +858,7 @@
     - https://platform.claude.com/docs/en/about-claude/pricing
     - https://platform.claude.com/docs/en/about-claude/models/model-ids-and-versions
     - https://platform.claude.com/docs/en/about-claude/model-deprecations
-  verified_at: 2026-08-10T00:00:00Z
+  verified_at: 2026-12-05T00:00:00Z
   capabilities_verified_at: 2026-08-10T00:00:00Z
 - provider: gemini
   model: gemini-2.5-pro
