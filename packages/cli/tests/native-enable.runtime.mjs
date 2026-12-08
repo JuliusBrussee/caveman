@@ -1976,6 +1976,65 @@ test("enable hermes treats an indented comment as no continuation", async () => 
   assert.equal(readFileSync(configPath, "utf8"), original);
 });
 
+// An empty inline `enabled: []` is what Hermes itself writes for "no plugins",
+// and it is safe to turn into block form: there is no user entry to preserve.
+// Anything non-empty stays refused, because keeping arbitrary flow-sequence
+// items byte-exact needs a YAML parser.
+test("enable/disable hermes accepts an empty inline plugins.enabled list", async () => {
+  for (const comment of ["", " # none yet"]) {
+    const fx = fixture();
+    const hermesHome = join(fx.home, ".hermes");
+    mkdirSync(hermesHome, { recursive: true });
+    const configPath = join(hermesHome, "config.yaml");
+    const original = [
+      "model:",
+      "  provider: openai",
+      "  base_url: https://api.openai.com/v1",
+      "plugins:",
+      `  enabled: []${comment}`,
+      "  disabled:",
+      "    - other_plugin",
+      "mcp_servers:",
+      "  keep:",
+      "    command: keep-mcp",
+      "",
+    ].join("\n");
+    writeFileSync(configPath, original);
+    const env = { ...fx.env, HERMES_HOME: hermesHome };
+
+    const enabled = await run(["enable", "hermes"], env);
+    assert.equal(enabled.code, 0, enabled.stderr);
+    const installed = readFileSync(configPath, "utf8");
+    assert.doesNotMatch(installed, /enabled:\s*\[/, installed);
+    assert.equal(installed.match(/^\s*- caveman_native$/gm)?.length, 1, installed);
+    assert.match(installed, /^ {2}disabled:\n {4}- other_plugin$/m, installed);
+    assert.match(installed, /^ {2}keep:\n {4}command: keep-mcp$/m, installed);
+    if (comment) assert.match(installed, /^ {2}enabled:\s*# none yet$/m, installed);
+
+    // A second enable must not stack a second entry or rewrite the file.
+    const again = await run(["enable", "hermes"], env);
+    assert.equal(again.code, 0, again.stderr);
+    assert.equal(readFileSync(configPath, "utf8"), installed);
+
+    assert.equal((await run(["disable", "hermes"], env)).code, 0);
+    assert.equal(readFileSync(configPath, "utf8"), original, "disable must put the empty inline list back");
+  }
+});
+
+test("enable hermes still refuses a non-empty inline plugins.enabled list", async () => {
+  const fx = fixture();
+  const hermesHome = join(fx.home, ".hermes");
+  mkdirSync(hermesHome, { recursive: true });
+  const configPath = join(hermesHome, "config.yaml");
+  const original = ["plugins:", "  enabled: [keep_plugin]", ""].join("\n");
+  writeFileSync(configPath, original);
+
+  const enabled = await run(["enable", "hermes"], { ...fx.env, HERMES_HOME: hermesHome });
+  assert.notEqual(enabled.code, 0);
+  assert.match(enabled.stderr, /inline YAML/);
+  assert.equal(readFileSync(configPath, "utf8"), original);
+});
+
 // #1529 review, the one that mattered most: hermesNativeMutations keyed its
 // map with a hardcoded `^  ([^:]+):`, which on a four-space line captures
 // "  provider". previous.provider was therefore undefined, refuseOwnEndpoint
