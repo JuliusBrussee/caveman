@@ -119,7 +119,7 @@ On Claude Code and Codex, the first `caveman <agent>` run (or
 `/caveman` is available. An existing `SKILL.md` is never overwritten, and
 `caveman disable <agent>` leaves the skills in place.
 
-The npm CLI requires Node.js 22.13 or newer. Caveman exposes ten native agent
+The CLI runs on Node.js 22.13 or newer, or on Bun. Caveman exposes ten native agent
 shortcuts: `aider`, `claude`, `codex`, `gemini`, `hermes`, `kilo` (`kilocode`
 alias), `openclaw`, `opencode`, `pi`, and `qwen`.
 

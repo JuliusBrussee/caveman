@@ -278,7 +278,7 @@ function referencesManagedScript(command) {
   return false;
 }
 
-// `[&] <node> <managed script> [--flags]` is every shape this installer has
+// `[&] <node|bun> <managed script> [--flags]` is every shape this installer has
 // written; returns `<script path> <flags>` for it, null for anything else (an
 // env prefix or a wrapper means the user edited it). The path is compared with
 // `/` separators and case folded, so the old `C:\…` form matches the new
@@ -286,7 +286,7 @@ function referencesManagedScript(command) {
 function installerHookShape(command) {
   const t = tokenizeCommand(command);
   if (t[0] === '&') t.shift();
-  if (t.length < 2 || !/^node(\.exe)?$/i.test(path.win32.basename(t[0]))) return null;
+  if (t.length < 2 || !/^(?:node|bun)(?:\.exe)?$/i.test(path.win32.basename(t[0]))) return null;
   if (!MANAGED_HOOK_BASENAMES.has(path.win32.basename(t[1])) || !t.slice(2).every((a) => a.startsWith('--'))) return null;
   return [t[1].replace(/\\/g, '/').toLowerCase(), ...t.slice(2)].join(' ');
 }
@@ -321,16 +321,16 @@ function removeCavemanHooks(settings) {
 }
 
 // ── rewriteLegacyManagedHookCommands ──────────────────────────────────────
-// Walk every hook command. If it's a bare `node /path/to/<managed>.js` (no
-// absolute node path) and the basename is one of ours, rewrite to use
-// `absoluteNode` so GUI launchers with minimal PATH still find Node. Only
-// touches commands matching the exact bare-node shape (plus trailing `--flag`
-// args, e.g. the SessionEnd `--record`) — won't false-positive on
-// user-authored hooks that just happen to mention "caveman".
+// Walk every hook command. If it's a bare `node|bun /path/to/<managed>.js` (no
+// absolute runtime path) and the basename is one of ours, rewrite to use
+// `absoluteNode` — the installer's runtime, Node or Bun — so GUI launchers with
+// minimal PATH still find it. Only touches commands matching the exact bare
+// runtime shape (plus trailing `--flag` args, e.g. the SessionEnd `--record`) —
+// won't false-positive on user-authored hooks that just mention "caveman".
 function rewriteLegacyManagedHookCommands(settings, absoluteNode, platform = process.platform) {
   if (!settings || !settings.hooks || !absoluteNode) return 0;
   let rewritten = 0;
-  const reBare = /^node\s+("([^"]+)"|'([^']+)'|(\S+))((?:\s+--[a-z-]+)*)\s*$/;
+  const reBare = /^(?:node|bun)\s+("([^"]+)"|'([^']+)'|(\S+))((?:\s+--[a-z-]+)*)\s*$/;
   for (const ev of Object.keys(settings.hooks)) {
     if (!Array.isArray(settings.hooks[ev])) continue;
     for (const entry of settings.hooks[ev]) {
