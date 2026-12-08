@@ -745,7 +745,7 @@
     - https://platform.claude.com/docs/en/about-claude/pricing
     - https://platform.claude.com/docs/en/about-claude/models/overview
     - https://platform.claude.com/docs/en/build-with-claude/context-windows
-  verified_at: 2026-08-10T00:00:00Z
+  verified_at: 2026-12-08T00:00:00Z
   capabilities_verified_at: 2026-07-30T00:00:00Z
 - provider: anthropic
   model: claude-sonnet-4-5-20250929
@@ -773,7 +773,7 @@
     - https://platform.claude.com/docs/en/about-claude/pricing
     - https://platform.claude.com/docs/en/about-claude/models/model-ids-and-versions
     - https://platform.claude.com/docs/en/about-claude/model-deprecations
-  verified_at: 2026-08-10T00:00:00Z
+  verified_at: 2026-12-08T00:00:00Z
   capabilities_verified_at: 2026-08-10T00:00:00Z
 - provider: anthropic
   model: claude-opus-5
