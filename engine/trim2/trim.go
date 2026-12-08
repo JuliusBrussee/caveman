@@ -609,6 +609,7 @@ var criticalErrPinRe = regexp.MustCompile(
 		`|\b(?:assertionerror|typeerror|syntaxerror|referenceerror|keyerror|valueerror|runtimeerror|attributeerror|importerror|modulenotfounderror|nullpointerexception)\b` +
 		`|\b(?:oomkilled|econnrefused|etimedout|sigsegv|segfault)\b` +
 		`|\bstatus[=:]\s*5\d\d\b` +
+		`|"status"\s*:\s*(?:5\d\d|"5\d\d")\s*(?:[,}]|$)` +
 		`|---\s+fail:|^\s*fail\t|^\s*failed\s+\S|(?-i:^\s*FAIL\s+\S)` +
 		`)`,
 )
