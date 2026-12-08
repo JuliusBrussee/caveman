@@ -452,7 +452,7 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 			// thread:create (so server-side retrieve turns break client continuation).
 			// MCP recovery still compresses both create and continue via markers.
 			anthropicThread, _ := anthropicThreadType(body)
-			serverRetrieve := authMode == AuthModePAYG && !s.recoveryViaMCP && !hasRetrieveTool(body) && serverRetrieveSupported(meta.Provider, meta.Endpoint) && !(meta.Provider == "anthropic" && anthropicThread)
+			serverRetrieve := authMode == AuthModePAYG && !s.recoveryViaMCP && !hasRetrieveTool(body) && serverRetrieveSupported(meta.Provider, meta.Endpoint) && !isBackgroundResponsesRequest(meta.Endpoint, body) && !(meta.Provider == "anthropic" && anthropicThread)
 			if serverRetrieve {
 				if _, canRetrieve := s.compressor.(Retriever); !canRetrieve {
 					serverRetrieve = false
