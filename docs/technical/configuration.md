@@ -245,11 +245,52 @@ but is an upstream routing gap. If the gateway host resolves to a private
 address, also set `CAVE_SSRF_ALLOWLIST=<gateway host>`, and pass the gateway
 key to `caveman wrap` as `OPENAI_API_KEY`.
 
-`caveman enable hermes` (native mode) is separate: it refuses while Hermes has
-its own `model.base_url`, so use `caveman wrap hermes` for a custom gateway.
+`caveman enable hermes` (native mode) is separate. It refuses when Hermes has a
+`model.base_url` of its own — a `model.provider` of `custom`, `auto`, or none —
+and says so. A named vendor provider (`deepseek`, `openrouter`, …) is rewritten
+to the loopback route, so the `providers.openai` override above has to be in
+place first or the vendor's key and model name are sent to `api.openai.com`.
 
 The `providers.openai` override covers Codex in API-key mode only. Codex with
 ChatGPT sign-in (`openai-codex`) is a separate upstream and does not use it.
+
+### Hermes Agent on DeepSeek
+
+DeepSeek answers the OpenAI Chat Completions wire shape, so Hermes reaches it
+through `providers.openai`. Write that upstream without `/v1`: the proxy appends
+the request's own path, so an inbound `/v1/chat/completions` becomes
+`https://api.deepseek.com/v1/chat/completions`, and a base URL already ending in
+`/v1` is sent to `/v1/v1/chat/completions`.
+
+```yaml
+mode: compress
+providers:
+  openai:
+    base_url: https://api.deepseek.com
+```
+
+The proxy's own environment needs the DeepSeek key as `OPENAI_API_KEY`, the
+[fallback credential](provider-authentication.md) for the `openai` route.
+Native mode points Hermes at the loopback route, and Hermes then sends the
+literal `no-key-required` placeholder; without the fallback that placeholder
+travels upstream and DeepSeek answers `HTTP 401` with
+`"code":"authentication_error"`. `caveman wrap hermes` needs no key in the
+proxy, because the wrapped agent's own credential passes through untouched.
+
+Then either door works:
+
+```bash
+caveman enable hermes                 # persistent route, plugin and MCP
+caveman wrap hermes                   # session-only, writes nothing to ~/.hermes
+hermes config get model.base_url      # the local proxy route, .../w/hermes/v1
+```
+
+A Hermes config that carries its own endpoint (`model.provider: custom` plus
+`model.base_url`, or a `base_url` with no provider) is left as is on purpose:
+Caveman would send that key to the provider's public API instead of your
+endpoint. Add the `providers.openai` entry above, remove `model.base_url`, then
+run `caveman enable hermes` again. `caveman disable hermes` removes the route
+and plugin it wrote and puts back any routing key it displaced.
 
 ### Corporate networks: proxies and TLS inspection
 
