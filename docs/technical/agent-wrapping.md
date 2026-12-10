@@ -77,6 +77,13 @@ merge; the source system settings and `~/.qwen/settings.json` are not rewritten.
 The pinned real-CLI route smoke covers Qwen Code 0.28.3 in both local and
 managed modes.
 
+Hermes Agent reads its route from `~/.hermes/config.yaml`: `caveman enable
+hermes` owns `model.provider` and `model.base_url` under a marker block and
+serves it the local proxy. A Hermes that already names a vendor provider is
+rewritten; one carrying an endpoint of its own is left as is. On DeepSeek the
+upstream and the proxy's key are two more steps: see
+[Hermes Agent on DeepSeek](configuration.md#hermes-agent-on-deepseek).
+
 ### OpenCode 2.x, Pi 1.6.0, and Codex WebSockets
 
 - **OpenCode 2.x** connects to a persistent background service unless
@@ -176,6 +183,10 @@ caveman setup --agent-native claude --remove
 Native setup installs only files needed by that agent. Caveman hooks and plugins
 keep local state under Caveman directories or agent-owned configuration paths.
 Review changes before committing dotfiles or project configuration.
+
+On DeepSeek, point the proxy's `providers.anthropic` at DeepSeek's Anthropic
+endpoint and remove any `ANTHROPIC_BASE_URL` of your own before enabling: see
+[Claude Code on DeepSeek](configuration.md#claude-code-on-deepseek).
 
 ## Recovery during an agent run
 
