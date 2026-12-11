@@ -144,7 +144,7 @@ func applySemanticAndDecoyAdjustments(lines []string, scores []float64, blank []
 				continue
 			}
 			low := strings.ToLower(ln)
-			if echoDecoyRe.MatchString(ln) && tmplCnt[tmplOf[i]] >= 3 && !criticalErrPinRe.MatchString(ln) && !strings.Contains(low, " warn") && !strings.Contains(low, "level=warn") && !strings.Contains(low, "[warn]") {
+			if strings.IndexByte(ln, '=') >= 0 && echoDecoyRe.MatchString(ln) && tmplCnt[tmplOf[i]] >= 3 && !isCriticalErrPin(ln) && !strings.Contains(low, " warn") && !strings.Contains(low, "level=warn") && !strings.Contains(low, "[warn]") {
 				isEchoDecoy[i] = true
 				echoDecoyCount++
 			}

@@ -77,7 +77,7 @@ func summarizeOmittedLog(run []string) string {
 		}
 		nonBlank++
 		cleaned := annZeroErrRe.ReplaceAllString(ln, "")
-		isErr := criticalErrPinRe.MatchString(cleaned) || annErrWordRe.MatchString(cleaned)
+		isErr := isCriticalErrPin(cleaned) || annErrWordRe.MatchString(cleaned)
 		isWarn := !isErr && annWarnWordRe.MatchString(cleaned)
 		if isErr {
 			errCnt++
