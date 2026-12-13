@@ -48,6 +48,7 @@ func learnSessionSources() []sessionSource {
 		opencodeSessionSource{root: opencodeRoot()},
 		newPiSessionSource(),
 		aiderSessionSource{root: aiderRoot()},
+		qwenSessionSource{root: qwenRoot()},
 	}
 }
 
