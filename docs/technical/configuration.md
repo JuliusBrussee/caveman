@@ -219,6 +219,15 @@ Use a value from 0 (free reads) through 1 (no discount). Unlisted models
 default to 1. This setting only guides hot epoch compaction. It leaves the
 cache TTL, upstream headers and reported billing rates unchanged.
 
+For changing prices, set `cache_read_multipliers_file` on the same mount to
+an absolute path to a local JSON object such as `{"example-fast":0.2}`.
+Have your catalog sync replace the file atomically. The proxy checks it on
+use at most once per minute. A missing, empty, malformed or oversized file
+(over 1 MiB) keeps the last valid snapshot in memory. An exact model in
+the file takes precedence over the inline map. Inline values cover missing
+models and cold starts without a valid file. Keep the last good file on disk
+across restarts.
+
 A named compat mount can forward additional provider headers explicitly:
 
 ```yaml

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -187,7 +188,8 @@ type ProviderConfig struct {
 type CompatConfig struct {
 	// CacheReadMultipliers maps exact model IDs to cached / regular input prices.
 	// These ratios affect hot epoch decisions only, never billing or telemetry.
-	CacheReadMultipliers map[string]float64 `yaml:"cache_read_multipliers"`
+	CacheReadMultipliers     map[string]float64 `yaml:"cache_read_multipliers"`
+	CacheReadMultipliersFile string             `yaml:"cache_read_multipliers_file"`
 
 	BaseURL        string   `yaml:"base_url"`
 	APIKeyEnv      string   `yaml:"api_key_env"`
@@ -656,6 +658,9 @@ func (c Config) validateCompat() error {
 		}
 		if err := openaicompat.ValidateForwardHeaders(upstream.ForwardHeaders); err != nil {
 			return fmt.Errorf("compat upstream %q: forward_headers: %w", name, err)
+		}
+		if file := upstream.CacheReadMultipliersFile; file != "" && !filepath.IsAbs(file) {
+			return fmt.Errorf("compat upstream %q: cache_read_multipliers_file must be an absolute path", name)
 		}
 		for model, ratio := range upstream.CacheReadMultipliers {
 			if strings.TrimSpace(model) == "" || strings.TrimSpace(model) != model || !(ratio >= 0 && ratio <= 1) {
