@@ -281,6 +281,13 @@ func (c Creds) authFallbackEnv(provider string, r *http.Request) string {
 	return c.cfg.Credential(provider).AuthFallbackEnv
 }
 
+func compatCacheReadMultiplier(mounts map[string]config.CompatConfig) func(string, string) (float64, bool) {
+	return func(path, model string) (float64, bool) {
+		ratio, ok := mounts[compatNameFromPath(path)].CacheReadMultipliers[model]
+		return ratio, ok
+	}
+}
+
 func compatNameFromPath(path string) string {
 	const prefix = "/compat/"
 	if !strings.HasPrefix(path, prefix) {
@@ -388,6 +395,8 @@ func New(cfg config.Config, sink gateway.TelemetrySink, opts Options) *gateway.S
 		AsyncRecord:          opts.AsyncRecord,
 		CacheWarm:            opts.CacheWarm,
 		CacheWarmState:       opts.CacheWarmState,
+
+		CompatCacheReadMultiplier: compatCacheReadMultiplier(cfg.Compat),
 	})
 }
 

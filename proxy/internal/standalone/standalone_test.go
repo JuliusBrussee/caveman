@@ -1885,3 +1885,26 @@ func TestStandaloneCustomAnthropicDualAuthPreservesBearer(t *testing.T) {
 		})
 	}
 }
+
+func TestCompatCacheReadMultiplierByMountAndModel(t *testing.T) {
+	lookup := compatCacheReadMultiplier(map[string]config.CompatConfig{
+		"first":  {CacheReadMultipliers: map[string]float64{"org/fast": 0.2}},
+		"second": {CacheReadMultipliers: map[string]float64{"org/fast": 0}},
+	})
+	for _, tc := range []struct {
+		path, model string
+		want        float64
+		found       bool
+	}{
+		{"/compat/first/v1/chat/completions", "org/fast", 0.2, true},
+		{"/compat/second/v1/chat/completions", "org/fast", 0, true},
+		{"/compat/first/v1/chat/completions", "org/FAST", 0, false},
+		{"/compat/other/v1/chat/completions", "org/fast", 0, false},
+		{"/v1/chat/completions", "org/fast", 0, false},
+	} {
+		got, ok := lookup(tc.path, tc.model)
+		if got != tc.want || ok != tc.found {
+			t.Errorf("%s %s: got (%g, %t), want (%g, %t)", tc.path, tc.model, got, ok, tc.want, tc.found)
+		}
+	}
+}

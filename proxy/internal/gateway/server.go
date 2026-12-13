@@ -427,7 +427,8 @@ type Server struct {
 	breakpointPlan string
 	// epoch manages per-conversation TTL-aware aged tool_result epoch compaction.
 	// Nil when epoch_compact is "off" or unspecified.
-	epoch *epochManager
+	epoch                     *epochManager
+	compatCacheReadMultiplier func(path, model string) (float64, bool)
 	// ledger is the per-session token account the harm tripwire reasons over, and
 	// the freeze registry every lever consults through LeverAllowed. Sessions are
 	// identified by the caller's x-cave-session value; a request without one gets
@@ -576,9 +577,12 @@ type Config struct {
 	// EpochCompact enables aged tool_result epoch compaction when set to
 	// "ttl_aware" or "ttl_only". Empty, "off", and unknown values keep it off.
 	EpochCompact string
+	// CompatCacheReadMultiplier looks up the cached input price ratio for a
+	// named compat route and exact model. A miss keeps the uncached default.
+	CompatCacheReadMultiplier func(path, model string) (float64, bool)
 	// EpochClock overrides time.Now for epoch TTL checks (tests only).
 	EpochClock func() time.Time
-	HTTPClient     *http.Client
+	HTTPClient *http.Client
 	// SessionMarkerKey validates local native-hook correlation markers. Valid
 	// markers are stripped before provider inspection and forwarding.
 	SessionMarkerKey []byte
@@ -710,6 +714,8 @@ func New(cfg Config) *Server {
 		capture:              newBodyCapture(os.Getenv("CAVE_CAPTURE_DIR"), cfg.Logger),
 		cloud:                cfg.Cloud,
 		warmOrigin:           statsPricingOriginKnown,
+
+		compatCacheReadMultiplier: cfg.CompatCacheReadMultiplier,
 	}
 	if cfg.AsyncRecord && cfg.Sink != nil {
 		s.recorder = newRecorder(s.writeRecords, cfg.Logger)

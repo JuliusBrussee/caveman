@@ -185,6 +185,10 @@ type ProviderConfig struct {
 
 // CompatConfig is one named OpenAI-compatible upstream in caveman.yaml.
 type CompatConfig struct {
+	// CacheReadMultipliers maps exact model IDs to cached / regular input prices.
+	// These ratios affect hot epoch decisions only, never billing or telemetry.
+	CacheReadMultipliers map[string]float64 `yaml:"cache_read_multipliers"`
+
 	BaseURL        string   `yaml:"base_url"`
 	APIKeyEnv      string   `yaml:"api_key_env"`
 	ForwardHeaders []string `yaml:"forward_headers"`
@@ -652,6 +656,11 @@ func (c Config) validateCompat() error {
 		}
 		if err := openaicompat.ValidateForwardHeaders(upstream.ForwardHeaders); err != nil {
 			return fmt.Errorf("compat upstream %q: forward_headers: %w", name, err)
+		}
+		for model, ratio := range upstream.CacheReadMultipliers {
+			if strings.TrimSpace(model) == "" || strings.TrimSpace(model) != model || !(ratio >= 0 && ratio <= 1) {
+				return fmt.Errorf("compat upstream %q: cache_read_multipliers requires model IDs and ratios in [0, 1], got %q: %v", name, model, ratio)
+			}
 		}
 		if err := openaicompat.ValidateWireDialect(upstream.WireDialect); err != nil {
 			return fmt.Errorf("compat upstream %q: %w", name, err)

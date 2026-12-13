@@ -1006,3 +1006,40 @@ func TestLoad_SavingsProfileMaxAndOverrides(t *testing.T) {
 		}
 	})
 }
+
+func TestCompatCacheReadMultipliers(t *testing.T) {
+	for _, tc := range []struct {
+		values string
+		valid  bool
+	}{
+		{"{fast: 0.2, free: 0, regular: 1}", true},
+		{"{fast: -0.1}", false},
+		{"{fast: 1.1}", false},
+		{"{fast: .nan}", false},
+		{"{fast: .inf}", false},
+		{"{' ': 0.2}", false},
+		{"{' fast': 0.2}", false},
+	} {
+		t.Run(tc.values, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "caveman.yaml")
+			data := "compat:\n  relay:\n    base_url: https://relay.example\n    cache_read_multipliers: " + tc.values + "\n"
+			if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := Load(path)
+			if !tc.valid {
+				if err == nil || !strings.Contains(err.Error(), "cache_read_multipliers") {
+					t.Fatalf("expected cache_read_multipliers error, got %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := map[string]float64{"fast": 0.2, "free": 0, "regular": 1}
+			if got := cfg.Compat["relay"].CacheReadMultipliers; !reflect.DeepEqual(got, want) {
+				t.Fatalf("got %v, want %v", got, want)
+			}
+		})
+	}
+}

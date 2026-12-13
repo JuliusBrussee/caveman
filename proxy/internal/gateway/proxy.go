@@ -1826,8 +1826,7 @@ func (s *Server) rewriteRequest(
 		epochPending     map[[32]byte]compactedEpochEntry
 	)
 	if s.epoch != nil && len(lockedRoutes) == 0 && s.prefixCache != nil {
-		epochConvKey = epochConversationKey(sessionID, meta.Provider, meta.Model, blocks)
-		epochEcon = epochEconomicsFor(meta.Provider, meta.Model, body)
+		epochConvKey, epochEcon = s.epochPolicy(sessionID, meta, body, blocks)
 		epochTTLExpired, epochTurnCount, epochLastCompact, _, epochFrozen = s.epoch.beginTurn(epochConvKey, epochEcon)
 	}
 

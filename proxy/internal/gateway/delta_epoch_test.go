@@ -506,3 +506,44 @@ func TestEpochCompactionPreservesBodyAfterEmbeddedCCRMarkerExample(t *testing.T)
 		t.Fatalf("embedded \\n<<ccr: truncated post-example content:\n%s", string(out))
 	}
 }
+
+func TestCompatEpochDiscountAndIsolation(t *testing.T) {
+	s := New(Config{
+		EpochCompact: epochModeTTLAware,
+		CompatCacheReadMultiplier: func(path, model string) (float64, bool) {
+			return 0.2, path == "/compat/discount/v1/chat/completions" && model == "fast"
+		},
+	})
+	meta := providers.RequestMetadata{Provider: "openai_compatible", Model: "fast", Endpoint: "/compat/discount/v1/chat/completions"}
+	key, discounted := s.epochPolicy("same-session", meta, nil, nil)
+	meta.Endpoint = "/compat/regular/v1/chat/completions"
+	other, regular := s.epochPolicy("same-session", meta, nil, nil)
+	if key == other || discounted.readMult != 0.2 || regular.readMult != 1 {
+		t.Fatalf("mount isolation failed: %s (%g), %s (%g)", key, discounted.readMult, other, regular.readMult)
+	}
+	// Four older results can save 3,760 tokens. The four active results
+	// initially cost more to rewrite than those savings justify.
+	blocks := make([]epochToolCandidate, 8)
+	for i := range blocks {
+		blocks[i].currentTok = 1000
+		if i >= 4 {
+			blocks[i].currentTok = 3000
+		}
+	}
+	check := func(econ providerEpochEconomics, expired, want bool) {
+		t.Helper()
+		got, _ := s.epoch.shouldTriggerEpoch(econ, expired, 10, 0, blocks)
+		if got != want {
+			t.Errorf("read %g expired %t: got %t, want %t", econ.readMult, expired, got, want)
+		}
+	}
+	check(regular, false, true)
+	check(discounted, false, false)
+	check(discounted, true, true)
+	for i := 4; i < len(blocks); i++ {
+		blocks[i].currentTok = 300
+	}
+	check(discounted, false, true)
+	discounted.readMult = 0
+	check(discounted, false, false)
+}

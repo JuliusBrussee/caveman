@@ -201,6 +201,24 @@ Routing, headers, and pricing keep the mount's OpenAI-compatible identity in
 every dialect, and OpenAI-protocol paths on the same mount keep the OpenAI
 grammar.
 
+For a named compat mount that discounts cached input, set the cached price
+divided by the regular input price for each exact model ID:
+
+```yaml
+compat:
+  relay:
+    base_url: https://relay.example
+    cache_read_multipliers:
+      example-fast: 0.2
+      example-large: 0.5
+```
+
+With `epoch_compact: ttl_aware`, a ratio of `0.2` means cached reads cost 20%
+of fresh input. A hot history rewrite must recover the lost cache discount.
+Use a value from 0 (free reads) through 1 (no discount). Unlisted models
+default to 1. This setting only guides hot epoch compaction. It leaves the
+cache TTL, upstream headers and reported billing rates unchanged.
+
 A named compat mount can forward additional provider headers explicitly:
 
 ```yaml
