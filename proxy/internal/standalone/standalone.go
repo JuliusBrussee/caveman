@@ -388,6 +388,8 @@ func New(cfg config.Config, sink gateway.TelemetrySink, opts Options) *gateway.S
 		AsyncRecord:          opts.AsyncRecord,
 		CacheWarm:            opts.CacheWarm,
 		CacheWarmState:       opts.CacheWarmState,
+
+		CompatCacheReadMultiplier: compatCacheReadMultiplier(cfg.Compat),
 	})
 }
 
