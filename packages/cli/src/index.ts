@@ -21488,7 +21488,7 @@ export function renderLearnReconcile(raw: Record<string, any>): string {
 }
 
 function learnUsage(): void {
-  console.log(`${invokedAs()} learn [--all|--plain|--json|--md] [--since 30d] [--sources claude,codex,gemini,opencode,aider,pi]
+  console.log(`${invokedAs()} learn [--all|--plain|--json|--md] [--since 30d] [--sources claude,codex,gemini,opencode,aider,pi,qwen]
   shows where your agent's tokens go, and what to fix first
   default       interactive Setup Score + top findings
   --plain       short text; no animation or keyboard menu
