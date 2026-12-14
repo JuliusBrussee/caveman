@@ -15,6 +15,11 @@
   "bin": {
     "caveman-install": "./installer/install.js"
   },
+  "omp": {
+    "extensions": [
+      "./src/plugins/omp/index.cjs"
+    ]
+  },
   "engines": {
     "node": ">=18"
   },
