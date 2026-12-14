@@ -379,3 +379,42 @@ test('omp extension keeps caveman active beyond the first prompt', async () => {
     fs.rmSync(home, { recursive: true, force: true });
   }
 });
+
+// Marketplace installs (`omp plugin install caveman@caveman`) load the plugin
+// root's package.json `omp.extensions` instead of the installer's generated
+// package. Both must inject the same entry, so a host that loads both appends
+// the ruleset once.
+async function loadExtension(entryPath) {
+  const { createRequire } = await import('node:module');
+  const handlers = {};
+  createRequire(import.meta.url)(entryPath)({ on: (event, fn) => { handlers[event] = fn; } });
+  return handlers;
+}
+
+test('marketplace package declares an OMP extension that matches the installer one', async () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
+  assert.deepEqual(pkg.omp?.extensions, ['./src/plugins/omp/index.cjs']);
+  const marketplaceEntry = path.join(REPO_ROOT, pkg.omp.extensions[0]);
+
+  const marketplace = await loadExtension(marketplaceEntry);
+  let status;
+  await marketplace.session_start({}, { ui: { setStatus: (k, v) => { status = [k, v]; } } });
+  assert.deepEqual(status, ['caveman', 'CAVEMAN']);
+  const first = await marketplace.before_agent_start({ systemPrompt: ['base'] });
+  assert.match(first.systemPrompt.join('\n'), /Respond terse like smart caveman/, 'marketplace extension lost ruleset');
+  const second = await marketplace.before_agent_start({ systemPrompt: ['base'] });
+  assert.deepEqual(second, first, 'marketplace extension stopped injecting after the first prompt');
+  assert.equal(await marketplace.before_agent_start({ systemPrompt: first.systemPrompt }), undefined, 'marketplace extension re-appended a duplicate ruleset');
+
+  const home = freshHome();
+  try {
+    const r = runInstaller(['--only', 'omp'], home);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const installer = await loadExtension(path.join(home, OMP_PLUGIN_DIR, 'index.cjs'));
+    const fromInstaller = await installer.before_agent_start({ systemPrompt: ['base'] });
+    assert.deepEqual(fromInstaller, first, 'installer and marketplace extensions inject different rulesets');
+    assert.equal(await installer.before_agent_start({ systemPrompt: first.systemPrompt }), undefined, 'loading both extensions would append the ruleset twice');
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});

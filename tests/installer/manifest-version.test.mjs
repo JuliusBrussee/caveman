@@ -65,6 +65,15 @@ for (const rel of HOST_MANIFESTS) {
   });
 }
 
+// The marketplace catalog entry is what `omp plugin upgrade` and
+// `claude plugin update` compare against; without a version neither can tell
+// a new release from the installed one.
+test('.claude-plugin/marketplace.json caveman entry declares the release version', () => {
+  const entry = readJson('.claude-plugin/marketplace.json').plugins.find(plugin => plugin.name === 'caveman');
+  assert.ok(entry, 'marketplace.json must declare caveman');
+  assert.equal(entry.version, releaseVersion(), 'marketplace.json caveman version drifted from package.json');
+});
+
 // PINNED_REF is what a detached (curl|bash) install downloads from, and
 // installer/lib/openclaw.js stamps the workspace skill with the same number. If the
 // tag and the package version disagree, the manifests above are pinned to a
