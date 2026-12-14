@@ -65,9 +65,8 @@ for (const rel of HOST_MANIFESTS) {
   });
 }
 
-// The marketplace catalog entry is what `omp plugin upgrade` and
-// `claude plugin update` compare against; without a version neither can tell
-// a new release from the installed one.
+// The marketplace catalog entry is what `omp plugin upgrade` compares against;
+// without a version OMP cannot tell a new release from the installed one.
 test('.claude-plugin/marketplace.json caveman entry declares the release version', () => {
   const entry = readJson('.claude-plugin/marketplace.json').plugins.find(plugin => plugin.name === 'caveman');
   assert.ok(entry, 'marketplace.json must declare caveman');
