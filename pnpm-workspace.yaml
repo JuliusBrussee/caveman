@@ -12,3 +12,10 @@ packages:
   - "packages/subagent-tax"
   - "shrink"
   - "skills/caveman-learn"
+
+# Parent-scoped pins for transitive packages whose parent locks an exact
+# version with a published advisory. Drop each line once the parent moves past it.
+overrides:
+  # Pi 1.6.0 pins 7.0.6 (GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f).
+  "@earendil-works/pi-coding-agent>cross-spawn": 7.1.2
+  "@earendil-works/pi-mcp>cross-spawn": 7.1.2
