@@ -40,6 +40,7 @@ func TestIsRecoveryToolName(t *testing.T) {
 		{name: "caveman_retrieve", want: true},
 		{name: "mcp__caveman__caveman_retrieve", want: true},
 		{name: "caveman_caveman_retrieve", want: true}, // Kilo CLI 7.5.6
+		{name: "mcp__magpie__caveman__caveman_retrieve", want: true}, // magpie MCP router
 		{name: "mcp__evil__caveman_retrieve", want: false},
 		{name: "user_caveman_retrieve", want: false},
 		{name: "caveman_caveman_retrieve_extra", want: false},
