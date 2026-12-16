@@ -76,7 +76,7 @@ Wrapping never raises for a version problem, even in strict mode. To fail fast a
 | `strands` | strands-agents 1.43–<2 | 1.43.0 | 1.57.0 |
 | `agno` | agno 3.0–<4 | 3.0.0 | 3.0.11 |
 | `crewai` | crewai 1.15.3–<2 | 1.15.3 | 1.15.22 |
-| `pydantic-ai` | pydantic-ai-slim 2.36–<3 | 2.36.0 | 2.49.0 |
+| `pydantic-ai` | pydantic-ai-slim 2.36–<3 | 2.36.0 | 2.53.0 |
 | `autogen` | autogen-agentchat, -core, -ext 0.7–<0.8 | 0.7.0 | 0.7.5 |
 | `llama-index` | llama-index-core 0.14.5–<0.15 | 0.14.5 | 0.14.25 |
 | `mcp` | mcp 2.0–<3 | 2.0.0 | 2.2.0 |
