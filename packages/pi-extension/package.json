@@ -47,6 +47,9 @@
     "typescript": "5.9.3"
   },
   "overrides": {
-    "undici": "8.12.4"
+    "undici": "8.12.4",
+    "@earendil-works/pi-coding-agent": {
+      "minimatch": "11.0.13"
+    }
   }
 }
