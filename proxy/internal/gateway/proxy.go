@@ -253,6 +253,12 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	meta.BillingTier = rc.ProviderBillingTiers[meta.Provider]
+	if meta.Provider == "openai_compatible" && evidence.SessionID == "" {
+		if id := openCodeSessionID(r.Header); id != "" {
+			evidence.SessionID = id
+			evidence.SessionCorrelationBasis = "explicit_header"
+		}
+	}
 	if evidence.SessionID == "" && s.sessionFallback != nil {
 		if sessionID, basis := s.sessionFallback(time.Now(), meta.Provider, meta.Model); sessionID != "" && (basis == "unique_recent_session" || basis == "unique_recent_time_model") {
 			evidence.SessionID = sessionID
