@@ -20,7 +20,12 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "skills" / "caveman-compress"))
 
-from scripts.validate import extract_numbers, spelled_numbers, validate  # noqa: E402
+from scripts.validate import (  # noqa: E402
+    extract_numbers,
+    spelled_number_counts,
+    spelled_numbers,
+    validate,
+)
 
 
 class TestExtractNumbers(unittest.TestCase):
@@ -86,6 +91,10 @@ class TestExtractNumbers(unittest.TestCase):
         orig = "Allow twenty-five retries across forty two workers on the twenty-first run.\n"
         self.assertTrue({"25", "42", "21"} <= spelled_numbers(orig))
 
+    def test_spelled_number_counts_keep_multiplicity(self):
+        # Two written "two"s permit two written "2"s; a set loses the second.
+        self.assertEqual(spelled_number_counts("two workers and two runs"), {"2": 2})
+
 
 class TestValidateNumbers(unittest.TestCase):
     def _validate(self, orig, comp):
@@ -143,6 +152,35 @@ class TestValidateNumbers(unittest.TestCase):
     def test_compound_spelled_number_to_digits_passes(self):
         orig = "# Limits\n\nRetry at most twenty-five times before failing the job.\n"
         comp = "# Limits\n\nRetry max 25 times before fail.\n"
+        result = self._validate(orig, comp)
+        self.assertTrue(result.is_valid, result.errors)
+
+    def test_swapped_number_fails(self):
+        """A changed value that already occurs elsewhere is still a change.
+
+        Comparing the SET of values passed `3` -> `5` whenever the original
+        had another `5`, so the file could state a different limit with no
+        error and no warning.
+        """
+        orig = "# Retry\n\nRetry 3 times, timeout 5s.\n"
+        comp = "# Retry\n\nRetry 5 times, timeout 5s.\n"
+        result = self._validate(orig, comp)
+        self.assertFalse(result.is_valid)
+        self.assertTrue(any("5" in e for e in result.errors), result.errors)
+
+    def test_repeated_number_fails(self):
+        orig = "# Retry\n\nRetry 3 times.\n"
+        comp = "# Retry\n\nRetry 3 times, max 3.\n"
+        self.assertFalse(self._validate(orig, comp).is_valid)
+
+    def test_repeated_spelled_number_still_passes(self):
+        """Multiplicity comes from the original too.
+
+        Two spelled "two"s permit two written "2"s; counting only the set
+        would have rejected the second as invented.
+        """
+        orig = "# Wait\n\nWait two minutes, then two more.\n"
+        comp = "# Wait\n\nWait 2 min, then 2 more.\n"
         result = self._validate(orig, comp)
         self.assertTrue(result.is_valid, result.errors)
 
