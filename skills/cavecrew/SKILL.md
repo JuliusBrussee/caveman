@@ -36,7 +36,7 @@ What main thread can rely on per agent:
 - path:line — `symbol` — short note
 totals: <counts>.
 ```
-Or `No match.` Always file-path-first, line-number-attached, backticked symbols. Safe to grep with `path:\d+`.
+Header only with 3+ rows; single hit is one row, no header; totals omitted for 0 or 1. Or `No match.` Always file-path-first, line-number-attached, backticked symbols. Safe to grep with `path:\d+`.
 
 **`cavecrew-builder`**
 ```
