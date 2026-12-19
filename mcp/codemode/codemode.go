@@ -1036,7 +1036,7 @@ func (g *Gateway) handleRetrieve(raw json.RawMessage) mcp.ToolResult {
 	if err := json.Unmarshal(raw, &args); err != nil || strings.TrimSpace(args.Handle) == "" {
 		return mcp.ToolError("cave_invalid_params", "recovery_handle is required")
 	}
-	handle := normalizeCCRHandle(args.Handle)
+	handle := ccr.NormalizeHandle(args.Handle)
 	var data []byte
 	var err error
 	if strings.TrimSpace(args.Query) != "" {
@@ -1048,20 +1048,6 @@ func (g *Gateway) handleRetrieve(raw json.RawMessage) mcp.ToolResult {
 		return mcp.ToolError("cave_recovery_not_found", err.Error())
 	}
 	return mcp.ToolRawText(string(data))
-}
-
-func normalizeCCRHandle(handle string) string {
-	handle = strings.TrimSpace(handle)
-	if strings.HasPrefix(handle, "<<") && strings.HasSuffix(handle, ">>") {
-		handle = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(handle, "<<"), ">>"))
-	}
-	if rest, ok := strings.CutPrefix(handle, "ccr://"); ok {
-		return strings.Trim(strings.TrimSpace(rest), "/")
-	}
-	if rest, ok := strings.CutPrefix(handle, "ccr:"); ok {
-		return strings.TrimSpace(rest)
-	}
-	return handle
 }
 
 // --- expression & transform helpers -----------------------------------------

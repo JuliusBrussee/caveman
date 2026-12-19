@@ -77,8 +77,8 @@ export function outputReplacementOf(response: HookResponse | undefined): string 
   return replacement ? replacement : undefined;
 }
 
-// Match mcp.normalizeRecoveryHandle's historical wrappers, then require one
-// complete CCR id. Never salvage a valid prefix from a malformed reference.
+// Match ccr.NormalizeHandle's historical wrappers, then require one complete
+// CCR id. Never salvage a valid prefix from a malformed reference.
 export function normalizeRecoveryHandle(value: unknown): string | undefined {
   if (!fits(value, MAX_RECOVERY_REF_BYTES)) return undefined;
   let handle = value.trim();
