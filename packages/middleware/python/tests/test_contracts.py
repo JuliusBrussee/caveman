@@ -404,8 +404,18 @@ def test_anthropic_cloud_clients_keep_the_callers_credentials(monkeypatch):
     signed, auth = [], types.ModuleType("anthropic.lib.bedrock._auth")
     auth.get_auth_headers = lambda **request: signed.append(request["profile"]) or {}
     monkeypatch.setitem(sys.modules, "anthropic.lib.bedrock._auth", auth)  # SigV4 signing without boto3
-    # anthropic 2.7 moved the signer to anthropic.lib.aws._auth and binds it in the client module at import.
-    monkeypatch.setattr("anthropic.lib.bedrock._client.get_auth_headers", auth.get_auth_headers, raising=False)
+    # The signer keeps moving: lib.bedrock._auth in 1.x, lib.aws._auth in 2.7, then
+    # _cloud_clients.aws._auth, and a client binds it at import or inside _prepare_request.
+    # Stub every module generation this SDK exposes, so the test checks the client's
+    # credentials rather than one private layout.
+    for name in ("anthropic.lib.bedrock._client", "anthropic.lib.aws._client",
+                 "anthropic._cloud_clients.bedrock._client", "anthropic._cloud_clients.aws._client",
+                 "anthropic.lib.aws._auth", "anthropic._cloud_clients.aws._auth"):
+        try:
+            signer = importlib.import_module(name)
+        except ImportError:
+            continue
+        monkeypatch.setattr(signer, "get_auth_headers", auth.get_auth_headers, raising=False)
     http = importlib.import_module(sdk_flavour(DefaultHttpxClient))
     provider = lambda _: http.Response(200, json={"id": "m", "type": "message", "role": "assistant", "model": "m", "stop_reason": "end_turn",
                                                   "stop_sequence": None, "content": [{"type": "text", "text": "ok"}], "usage": {"input_tokens": 1, "output_tokens": 1}})
