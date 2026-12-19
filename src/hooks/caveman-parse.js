@@ -116,7 +116,7 @@ const ACTIVATION_TALK_LIKE = /\btalk\s+like\s+(?:a\s+|an\s+|the\s+)?caveman\b/;
 // "don't stop caveman", per the committed behavior in #838: a dropped
 // deactivation is silent and leaves the user unable to escape the mode, while
 // a spurious one costs a single "/caveman" to undo.
-const NEGATOR = /\b(?:don['’]?t|do not|doesn['’]?t|does not|won['’]?t|will not|never|no need to|rather not)\b/;
+const NEGATOR = /\b(?:don['’]?t|do not|doesn['’]?t|does not|won['’]?t|will not|never|no need to|rather not|no longer)\b|\bstop\s+$/;
 
 // The negator does not reliably sit next to the verb it negates. In "don't
 // want you to use caveman" it attaches to `want`, while the trigger that
@@ -169,6 +169,20 @@ function wantsActivation(text) {
   }
   return false;
 }
+
+// Requests such as "stop using caveman" or "don't use caveman anymore". They
+// must fill a whole clause, so questions, reported speech and requests scoped
+// to one task ("stop using caveman for the commit message") do not match.
+const OFF_START = '(?:^|[.;!?,—–] )(?:(?:ok|okay|please|now|just|you can|can you|could you) )*';
+const OFF_OBJECT = '(?:a |the )?caveman(?: mode)?';
+const OFF_END = '(?: (?:now|please))*(?=$|[.;!?,](?: |$)| (?:[-—–]|and|then|but) )';
+const ANYMORE = ' any ?(?:more|longer)';
+const OFF_REQUESTS = [
+  'stop (?:using|use|talking like|talk like) ' + OFF_OBJECT + '(?:' + ANYMORE + ')?',
+  '(?:don[\'’]?t|do not) (?:use|talk like) ' + OFF_OBJECT + ANYMORE,
+  'i (?:don[\'’]?t|do not) want (?:(?:you )?to (?:use|talk like) )?' + OFF_OBJECT + ANYMORE,
+  'i no longer want (?:(?:you )?to (?:use|talk like) )?' + OFF_OBJECT,
+].map(request => new RegExp(OFF_START + request + OFF_END));
 
 function normalizeModeArg(arg) {
   return (arg || '').replace(/^[^a-z0-9]+/, '').replace(/[^a-z0-9-]+$/, '');
@@ -249,6 +263,7 @@ function parseModeChange(promptRaw, options) {
     /\b(stop|disable|deactivate|quit|exit|kill)\s+(the\s+)?caveman\b/.test(nlPrompt) ||
     /\bcaveman(\s+mode)?\s+(off|stop|disabled?)\b/.test(nlPrompt) ||
     /\bturn\s+off\s+(the\s+)?caveman\b/.test(nlPrompt) ||
+    OFF_REQUESTS.some(re => re.test(nlPrompt)) ||
     // "normal mode" only as a command (prompt-initial, optionally led by a
     // switch-back verb) or with caveman context — never mid-sentence for
     // e.g. vim's normal mode ("how do I exit vim normal mode").
