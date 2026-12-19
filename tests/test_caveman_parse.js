@@ -295,6 +295,54 @@ test('natural-language deactivation', () => {
   assert.deepStrictEqual(parseModeChange('normal mode', defaultCaveman), { action: 'clear' });
 });
 
+test('requests to stop using caveman deactivate', () => {
+  for (const prompt of [
+    'stop using caveman',
+    'please stop using caveman mode',
+    'stop talking like a caveman',
+    'you can stop talk like caveman',
+    'can you stop talking like a caveman?',
+    'this is hard to read, stop using caveman and explain the diff',
+    "don't use caveman anymore",
+    "please don't talk like a caveman any more.",
+    'I no longer want caveman',
+    'I no longer want you to talk like a caveman',
+    "I don't want caveman mode anymore",
+  ]) {
+    assert.deepStrictEqual(parseModeChange(prompt, defaultCaveman), { action: 'clear' }, prompt);
+  }
+});
+
+test('questions, scoped requests and prose about stopping caveman change nothing', () => {
+  for (const prompt of [
+    'how do I stop using caveman?',
+    'should we stop using caveman?',
+    'the user asked how to stop using caveman',
+    'why does it say "stop using caveman" here?',
+    "the docs say 'stop using caveman'",
+    'fix(hooks): stop using caveman',
+    'stop using caveman-themed names in the game',
+    'stop using caveman.js in the build',
+    'stop using caveman for the commit message',
+    'you can stop talk like caveman for the commit message',
+    "don't use caveman for the commit message",
+    "don't use caveman anymore for commits",
+    "don't stop using caveman",
+    'we no longer use caveman in that repo',
+    "we don't use caveman anymore",
+    'I no longer want caveman installed on the server',
+  ]) {
+    assert.strictEqual(parseModeChange(prompt, defaultCaveman), null, prompt);
+  }
+});
+
+test('"stop" in an earlier request does not block activation', () => {
+  assert.deepStrictEqual(
+    parseModeChange('stop being verbose and talk like caveman', defaultCaveman),
+    { action: 'set', mode: 'caveman' }
+  );
+});
+
 // "go back to normal mode" and "go to normal mode" are ordinary switch-back
 // phrasings, but the verb alternation listed "go" and "back to" as separate,
 // mutually exclusive prefixes, so "go back to" matched nothing and "go to" had
