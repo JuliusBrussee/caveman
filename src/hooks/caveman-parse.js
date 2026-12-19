@@ -116,7 +116,7 @@ const ACTIVATION_TALK_LIKE = /\btalk\s+like\s+(?:a\s+|an\s+|the\s+)?caveman\b/;
 // "don't stop caveman", per the committed behavior in #838: a dropped
 // deactivation is silent and leaves the user unable to escape the mode, while
 // a spurious one costs a single "/caveman" to undo.
-const NEGATOR = /\b(?:don['’]?t|do not|doesn['’]?t|does not|won['’]?t|will not|never|no need to|rather not)\b/;
+const NEGATOR = /\b(?:don['’]?t|do not|doesn['’]?t|does not|won['’]?t|will not|never|no longer|no need to|rather not)\b/;
 
 // The negator does not reliably sit next to the verb it negates. In "don't
 // want you to use caveman" it attaches to `want`, while the trigger that
@@ -245,8 +245,14 @@ function parseModeChange(promptRaw, options) {
   const naturalLanguage = !options.skipNaturalLanguage && !prompt.startsWith('/');
   const nlPrompt = naturalLanguage ? prompt.replace(QUOTED_SPAN_REGEX, ' ') : '';
 
+  const isQuestion = naturalLanguage &&
+    /^(what|whats|what's|how|why|when|where|who|does|do|did|is|are|can|could|would|should|tell me|explain)\b/.test(nlPrompt);
+
   const wantsOff = naturalLanguage && (
     /\b(stop|disable|deactivate|quit|exit|kill)\s+(the\s+)?caveman\b/.test(nlPrompt) ||
+    (!isQuestion && /\b(stop|quit|end|drop)\s+(using|talking\s+like|talk\s+like|speaking\s+like|writing\s+like)\s+(a\s+|an\s+|the\s+)?caveman\b/.test(nlPrompt)) ||
+    (!isQuestion && /\bno\s+longer\s+(want|use|need)\s+(the\s+)?caveman\b/.test(nlPrompt)) ||
+    (!isQuestion && /\b(don['’]?t|do\s+not)\s+(use|want|talk\s+like|speak\s+like)\s+(a\s+|an\s+|the\s+)?caveman\s+(anymore|any\s+more)\b/.test(nlPrompt)) ||
     /\bcaveman(\s+mode)?\s+(off|stop|disabled?)\b/.test(nlPrompt) ||
     /\bturn\s+off\s+(the\s+)?caveman\b/.test(nlPrompt) ||
     // "normal mode" only as a command (prompt-initial, optionally led by a
