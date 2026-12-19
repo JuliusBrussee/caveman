@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strings"
 	"sync"
 
 	"github.com/JuliusBrussee/caveman/engine"
@@ -182,7 +181,7 @@ func retrieveTool(eng Engine, args json.RawMessage) ToolResult {
 	if err := json.Unmarshal(args, &a); err != nil || a.RecoveryHandle == "" {
 		return ToolError("cave_invalid_arguments", "retrieve: missing recovery_handle")
 	}
-	a.RecoveryHandle = normalizeRecoveryHandle(a.RecoveryHandle)
+	a.RecoveryHandle = ccr.NormalizeHandle(a.RecoveryHandle)
 	if a.RecoveryHandle == "" {
 		return ToolError("cave_invalid_arguments", "retrieve: missing recovery_handle")
 	}
@@ -218,33 +217,6 @@ func retrieveError(err error) ToolResult {
 		return ToolError("cave_expired_recovery", "this object expired under the recovery store's retention policy and cannot be recovered; do not retry it")
 	}
 	return ToolError("cave_unknown_handle", "no original found for handle")
-}
-
-// normalizeRecoveryHandle accepts every form of a recovery reference this stack
-// has ever shown an agent, because an agent copies what it sees and a form that
-// does not resolve turns one recovery into a storm.
-//
-//   - `ccr_…` — the bare handle Compress returns.
-//   - `<<ccr:ccr_…>>` — the marker embedded in compressed content.
-//   - `ccr:ccr_…` — the same, half-stripped.
-//   - `ccr://…` — the native runtime's tool-output mask (`full: ccr://<id>`),
-//     whose id is a typed OBJECT id rather than a blob handle. Engine.Retrieve
-//     resolves both id spaces; this only has to hand it the id. Missing this form
-//     is what made inventory-mismatch and webhook-delivery-gaps unanswerable on
-//     2026-08-08 — the agent was shown a reference the recovery tool rejected.
-func normalizeRecoveryHandle(handle string) string {
-	handle = strings.TrimSpace(handle)
-	if strings.HasPrefix(handle, "<<") && strings.HasSuffix(handle, ">>") {
-		handle = strings.TrimSuffix(strings.TrimPrefix(handle, "<<"), ">>")
-		handle = strings.TrimSpace(handle)
-	}
-	if rest, ok := strings.CutPrefix(handle, "ccr://"); ok {
-		return strings.Trim(strings.TrimSpace(rest), "/")
-	}
-	if rest, ok := strings.CutPrefix(handle, "ccr:"); ok {
-		return strings.TrimSpace(rest)
-	}
-	return handle
 }
 
 type toonEncodePayload struct {
