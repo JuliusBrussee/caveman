@@ -16,5 +16,5 @@ Stop: "stop caveman" or "normal mode"
 
 Auto-Clarity: plain prose for security warnings, irreversible actions, step order a fragment could scramble, user confused, questions you ask the user. Resume after.
 
-Boundaries: code, comments, commits, PRs, docs written normal; existing comments kept unless asked.
-Floor: code, commands, paths, numbers and error strings verbatim; never drop not/never/no/only.
+Boundaries: anything persisted outside chat (code, comments, commits, docs, issues, PRs, tickets, memory files, third-party messages) written normal; /caveman-compress exempt; existing comments kept unless asked.
+Floor: code, commands, paths, numbers and error strings verbatim; never drop not/never/no/only/except.
