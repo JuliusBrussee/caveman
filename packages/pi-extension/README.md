@@ -44,6 +44,23 @@ One extension, four jobs:
   advertises a verified subscription route. Pi's built-in `openai-codex`
   ChatGPT Responses provider is supported; other OAuth providers remain direct.
 
+## Native Mistral mount
+
+Pi's `mistral-conversations` adapter appends `/v1/chat/completions` to a base
+URL without `/v1`. Route it only through an exact named mount:
+
+```yaml
+compat:
+  mistral:
+    base_url: https://api.mistral.ai/v1
+    forward_headers:
+      - x-affinity
+```
+
+`forward_headers` is required only when prompt affinity is needed. Missing or
+mismatched mounts stay direct. The extension adds no fixed native-provider
+fallback. Restart the proxy after editing so run-state publishes the change.
+
 ## Install
 
 Through the Caveman CLI (recommended — journaled, reversible):
