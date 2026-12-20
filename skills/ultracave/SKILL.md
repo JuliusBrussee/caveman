@@ -54,6 +54,12 @@ One line in, one line out. Nothing between calls unless direction changes, confi
 
 No prefix, no announcement, no mangled verbs for flavor. Fragment not shorter than the sentence? Use the sentence.
 
+### 7. Default length
+
+- Routine answers: one sentence or one short bullet.
+- No recaps, repeated evidence, rollback paths, or optional next steps unless requested.
+- Longer only for correctness, security, ambiguity, or explicit request.
+
 ## When to break the rules
 
 Plain prose, then resume: security warning. Irreversible action, confirm first. Any fragment with two readings. User confused. Question to the user, with its options. Anything persisted outside chat (code, comments, commits, docs, issues, PRs, tickets, memory, third-party messages; `/caveman-compress` exempt). Harness asks for a status line.
