@@ -78,11 +78,13 @@ export function verifiedProviderRoute(
   if (!original || !endpoint(gateway)) return undefined;
   const family = api === 'anthropic-messages' ? 'anthropic'
     : api === 'openai-completions' || api === 'openai-responses' ? 'openai'
-      : api === 'google-generative-ai' ? 'gemini' : undefined;
+      : api === 'mistral-conversations' ? 'mistral'
+        : api === 'google-generative-ai' ? 'gemini' : undefined;
   if (!family) return undefined;
   const operation = api === 'anthropic-messages' ? '/v1/messages'
-    : api === 'openai-completions' ? '/chat/completions'
-      : api === 'openai-responses' ? '/responses' : '/models/caveman-route-proof:streamGenerateContent';
+    : api === 'mistral-conversations' ? '/v1/chat/completions'
+      : api === 'openai-completions' ? '/chat/completions'
+        : api === 'openai-responses' ? '/responses' : '/models/caveman-route-proof:streamGenerateContent';
   const expected = append(original, operation);
   const mount = COMPAT_NAME_RE.test(provider) && published?.compat_upstreams
     && Object.hasOwn(published.compat_upstreams, provider) ? published.compat_upstreams[provider] : undefined;
@@ -100,6 +102,9 @@ export function verifiedProviderRoute(
     }
     return undefined;
   }
+  // Pi's native Mistral adapter has no fixed provider route. Only an exact
+  // named compat mount can prove its /v1/chat/completions destination.
+  if (family === 'mistral') return undefined;
   const upstream = endpoint(published?.provider_upstreams?.[family]);
   if (!upstream) return undefined;
   const versions = family === 'gemini' ? ['/v1beta', '/v1'] : [family === 'openai' ? '/v1' : ''];
@@ -111,8 +116,8 @@ export function verifiedProviderRoute(
   return undefined;
 }
 
-// This is the gateway's ordinary end-to-end header contract for these three
-// wire protocols. Additional mount headers require explicit operator config;
+// This is the gateway's ordinary end-to-end header contract for each supported
+// wire protocol. Additional mount headers require explicit operator config;
 // preserving them in an overlay alone does not make the proxy forward them.
 const COPIED_HEADERS = ["content-type", "content-encoding", "accept", "accept-encoding", "idempotency-key", "openai-organization", "openai-project", "session_id", "x-session-id", "x-client-request-id", "x-session-affinity", "anthropic-version", "anthropic-beta", "api-version", "user-agent"];
 const COMPAT_HEADERS: Readonly<Record<string, readonly string[]>> = {
@@ -135,7 +140,7 @@ export function unforwardedProviderHeaders(api: string | undefined, provider: st
   if (headers == null) return [];
   if (typeof headers !== "object" || Array.isArray(headers)) return ["invalid header configuration"];
   const allowed = new Set(COPIED_HEADERS);
-  if (api === "openai-completions" || api === "openai-responses") allowed.add("authorization");
+  if (api === "openai-completions" || api === "openai-responses" || api === "mistral-conversations") allowed.add("authorization");
   if (api === "anthropic-messages") { allowed.add("authorization"); allowed.add("x-api-key"); }
   if (api === "google-generative-ai") { allowed.add("authorization"); allowed.add("x-goog-api-key"); allowed.add("x-goog-user-project"); }
   if (published?.compat_upstreams && Object.hasOwn(published.compat_upstreams, provider)) {

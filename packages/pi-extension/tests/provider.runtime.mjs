@@ -342,6 +342,36 @@ test("declared headers on the exact compat mount route and restore the complete 
   assert.equal(h.ctx.model.compat, original.compat);
 });
 
+test("Mistral native routing verifies Bearer, affinity, mount, and restore", async () => {
+  const original = {
+    provider: "mistral", id: "mistral-5-flash", api: "mistral-conversations",
+    baseUrl: "https://api.mistral.ai", reasoning: true,
+    compat: { supportsStrictMode: false, supportsMidConvoSystemMessages: true },
+  };
+  const mounts = { mistral: "https://api.mistral.ai/v1" };
+  const authBehavior = () => ({
+    ok: true,
+    apiKey: "fake-local-test-key",
+    headers: { Authorization: "Bearer fake-local-test-key", "X-Affinity": "fixture-session" },
+  });
+
+  const routed = harness([original]);
+  routed.setAuthBehavior(authBehavior);
+  await routed.router.openGate(GATEWAY, routed.ctx, mounts, NATIVE, { mistral: ["x-affinity"] });
+  assert.equal(routed.router.routing(), true, routed.notices.join("\n"));
+  assert.equal(routed.ctx.model.baseUrl, `${GATEWAY}/w/pi/compat/mistral`);
+  assert.deepEqual(routed.ctx.model.compat, original.compat);
+  assert.equal(await routed.router.closeGate(routed.ctx), true);
+  assert.deepEqual(routed.ctx.model, original);
+
+  const direct = harness([original]);
+  direct.setAuthBehavior(authBehavior);
+  await direct.router.openGate(GATEWAY, direct.ctx, mounts, NATIVE, { mistral: [] });
+  assert.equal(direct.router.routing(), false);
+  assert.deepEqual(direct.ctx.model, original);
+  assert.match(direct.notices.at(-1), /X-Affinity.*not forwarded.*compat\.mistral\.forward_headers/);
+});
+
 test("another mount's declaration and incomplete declarations cannot permit custom headers", async () => {
   for (const allowlists of [
     { other: ["x-api-tenant", "cf-aig-authorization"] },

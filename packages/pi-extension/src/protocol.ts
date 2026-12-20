@@ -89,9 +89,10 @@ export function normalizeRecoveryHandle(value: unknown): string | undefined {
 }
 
 // This route table maps each Pi model API to a path under the local gateway.
-// An API that is not in this table is unsupported, for example azure, bedrock,
-// vertex, and mistral. ChatGPT/Codex subscription routing is handled separately
-// and requires proof from the running proxy's published upstream map.
+// An API outside these tables is unsupported, for example azure, bedrock, and
+// vertex. Mistral native routing uses its named compat mount below.
+// ChatGPT/Codex subscription routing is handled separately and requires proof
+// from the running proxy's published upstream map.
 export const ROUTES_BY_API: Readonly<Record<string, string>> = {
   "anthropic-messages": "/w/pi",
   "openai-completions": "/w/pi/openai/v1",
@@ -99,12 +100,17 @@ export const ROUTES_BY_API: Readonly<Record<string, string>> = {
   "google-generative-ai": "/w/pi/v1beta",
 };
 
-// OpenCode Go uses the OpenAI and Anthropic wire protocols, but its upstream is
-// not api.openai.com. This provider mount gives the proxy the correct upstream.
 const ROUTES_BY_PROVIDER_API: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  // Pi's native Mistral adapter appends /v1/chat/completions to a base with no
+  // /v1. Its verified route ends at the mount, without another /v1 suffix.
+  mistral: {
+    "mistral-conversations": "/w/pi/compat/mistral",
+  },
   "openai-codex": {
     "openai-codex-responses": "/w/pi",
   },
+  // OpenCode Go uses the OpenAI and Anthropic wire protocols, but its upstream is
+  // not api.openai.com. This provider mount gives the proxy the correct upstream.
   "opencode-go": {
     "anthropic-messages": "/w/pi/compat/opencode-go",
     "openai-completions": "/w/pi/compat/opencode-go/v1",
@@ -123,6 +129,7 @@ export const UPSTREAM_HOSTS_BY_PROVIDER: Readonly<Record<string, string>> = {
   openai: "api.openai.com",
   google: "generativelanguage.googleapis.com",
   "openai-codex": "chatgpt.com",
+  mistral: "api.mistral.ai",
   "opencode-go": "opencode.ai",
 };
 

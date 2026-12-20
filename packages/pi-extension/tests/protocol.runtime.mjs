@@ -35,13 +35,16 @@ test("route table maps supported APIs and refuses everything else", () => {
   assert.equal(routeForApi(gw, "openai-responses", "opencode-go"), `${gw}/w/pi/compat/opencode-go/v1`);
   assert.equal(routeForApi(gw, "openai-completions", "opencode-go"), `${gw}/w/pi/compat/opencode-go/v1`);
   assert.equal(routeForApi(gw, "anthropic-messages", "opencode-go"), `${gw}/w/pi/compat/opencode-go`);
+  assert.equal(routeForApi(gw, "mistral-conversations", "mistral"), `${gw}/w/pi/compat/mistral`);
+  assert.equal(routeForApi(gw, "mistral-conversations", "other"), undefined);
+  assert.equal(routeForApi(gw, "mistral-conversations"), undefined, "Mistral native routing requires its named mount");
   assert.equal(routeForApi(gw, "openai-responses", "openrouter"), undefined, "unknown provider must not inherit OpenAI upstream");
   assert.equal(routeForApi(gw, "anthropic-messages", "anthropic"), `${gw}/w/pi`);
   assert.equal(routeForApi(gw, "openai-completions", "openai"), `${gw}/w/pi/openai/v1`);
   assert.equal(routeForApi(gw, "openai-responses", "openai"), `${gw}/w/pi/openai/v1`);
   assert.equal(routeForApi(gw, "google-generative-ai", "google"), `${gw}/w/pi/v1beta`);
   assert.equal(routeForApi(gw, "openai-completions", "stubprov"), undefined, "provider outside allowlist must not route");
-  for (const api of ["azure-openai-responses", "mistral-conversations", "google-vertex", "bedrock-converse-stream", "made-up", undefined]) {
+  for (const api of ["azure-openai-responses", "google-vertex", "bedrock-converse-stream", "made-up", undefined]) {
     assert.equal(routeForApi(gw, api), undefined, `api ${api} must not route`);
   }
   assert.equal(Object.keys(ROUTES_BY_API).length, 4);
@@ -71,6 +74,18 @@ test("route gate compares the original provider endpoint with the running proxy"
   assert.equal(upstreamHostFor("openrouter"), undefined);
   assert.equal(hostOf("https://API.OpenAI.com/v1"), "api.openai.com");
   assert.equal(hostOf("not a url"), undefined);
+});
+
+test("Mistral native route requires the exact mount and native /v1 path", () => {
+  const gw = "http://127.0.0.1:8787";
+  const mounts = { mistral: "https://api.mistral.ai/v1" };
+  assert.equal(routeForApi(gw, "mistral-conversations", "mistral", "https://api.mistral.ai", mounts), `${gw}/w/pi/compat/mistral`);
+  assert.equal(routeForApi(gw, "mistral-conversations", "mistral", "https://api.mistral.ai", { mistral: "https://api.mistral.ai" }), `${gw}/w/pi/compat/mistral`);
+  assert.equal(routeForApi(gw, "mistral-conversations", "mistral", "https://api.mistral.ai/v1", mounts), undefined, "the native adapter would append a second /v1");
+  assert.equal(routeForApi(gw, "mistral-conversations", "mistral", "https://other.example", mounts), undefined);
+  assert.equal(routeForApi(gw, "mistral-conversations", "mistral", "https://api.mistral.ai", {}), undefined);
+  assert.equal(routeForApi(gw, "mistral-conversations", "mistral-oai", "https://api.mistral.ai", mounts), undefined);
+  assert.equal(upstreamHostFor("mistral"), "api.mistral.ai");
 });
 
 test("a published compat mount routes a custom provider and gates it on the mount host", () => {
