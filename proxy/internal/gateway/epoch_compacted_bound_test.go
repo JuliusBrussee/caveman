@@ -394,3 +394,143 @@ func TestEpochEvictedFrozenReplayWithoutRowStaysStable(t *testing.T) {
 		}
 	}
 }
+
+// TestEpochDurableWriteFailureRevertsBeforeSend pins the durable-first order the
+// GH review rejected: a frozen replacement whose row cannot be written must not go
+// out on the wire. The block keeps the bytes it carried before the epoch attempt
+// (raw here), and the next turn sends exactly those same bytes instead of a
+// different shape the durable store never recorded.
+func TestEpochDurableWriteFailureRevertsBeforeSend(t *testing.T) {
+	h := newEpochEvictionHarness(t, "sess-epoch-store-fail")
+
+	var failed []string
+	for turn := 1; turn <= 11; turn++ {
+		if turn == 11 {
+			h.pc.mu.Lock()
+			h.pc.failWrites = true
+			h.pc.mu.Unlock()
+		}
+		failed = h.sendTurn()
+	}
+
+	h.srv.epoch.mu.Lock()
+	for elem := h.srv.epoch.lru.Front(); elem != nil; elem = elem.Next() {
+		if st := elem.Value.(*epochConvState); len(st.compacted) != 0 {
+			h.srv.epoch.mu.Unlock()
+			t.Fatalf("an unpersisted epoch entry was committed: %d entries in the frozen map", len(st.compacted))
+		}
+	}
+	h.srv.epoch.mu.Unlock()
+
+	for i := 0; i < 7; i++ {
+		if failed[i] != h.original[i] {
+			t.Fatalf("block %d was sent with bytes the durable store never recorded\ngot:\n%s\nwant the pre-epoch bytes:\n%s",
+				i, failed[i], h.original[i])
+		}
+		if strings.Contains(failed[i], "aged tool output compacted") {
+			t.Fatalf("block %d carried an epoch compaction whose row write failed", i)
+		}
+	}
+
+	h.pc.mu.Lock()
+	h.pc.failWrites = false
+	h.pc.mu.Unlock()
+
+	next := h.sendTurn()
+	for i := 0; i < 7; i++ {
+		if next[i] != failed[i] {
+			t.Fatalf("block %d drifted on the turn after the failed write; the wire must follow the durable decision\nturn n:\n%s\nturn n+1:\n%s",
+				i, failed[i], next[i])
+		}
+	}
+}
+
+// TestEpochFirstWriteWinsConflictUsesStoredBytes covers the second rejection: when
+// another request wins the first write for the same block, the stored bytes — not
+// this request's own p.out — are what goes on the wire this turn and every turn
+// after, so the frozen prefix stays byte-identical.
+func TestEpochFirstWriteWinsConflictUsesStoredBytes(t *testing.T) {
+	h := newEpochEvictionHarness(t, "sess-epoch-first-write")
+	winner := []byte("[caveman: aged tool output compacted (winner) — use caveman_retrieve for verbatim bytes]\n<<ccr:ccr_winner>>")
+	injected := false
+	h.pc.mu.Lock()
+	h.pc.beforeRemember = func(c *memPrefixCache, scope string, original []byte) {
+		if injected || !strings.HasSuffix(scope, epochFrozenScopeSuffix) || string(original) != h.original[0] {
+			return
+		}
+		injected = true
+		c.rows[scope+"\x00"+string(original)] = struct {
+			rep    []byte
+			handle string
+		}{rep: append([]byte(nil), winner...), handle: "ccr_winner"}
+	}
+	h.pc.mu.Unlock()
+
+	var atRollover []string
+	for turn := 1; turn <= 11; turn++ {
+		atRollover = h.sendTurn()
+	}
+	if !injected {
+		t.Fatal("the first-write conflict was never injected; the epoch never wrote a row")
+	}
+	if atRollover[0] != string(winner) {
+		t.Fatalf("block 0 was sent as this request's own p.out instead of the stored bytes\ngot:\n%s\nwant:\n%s",
+			atRollover[0], string(winner))
+	}
+
+	next := h.sendTurn()
+	if next[0] != atRollover[0] {
+		t.Fatalf("block 0 drifted on the next turn; the stored bytes must be replayed\nturn n:\n%s\nturn n+1:\n%s",
+			atRollover[0], next[0])
+	}
+
+	digest := sha256.Sum256([]byte(h.original[0]))
+	h.srv.epoch.mu.Lock()
+	defer h.srv.epoch.mu.Unlock()
+	recorded := false
+	for elem := h.srv.epoch.lru.Front(); elem != nil; elem = elem.Next() {
+		st := elem.Value.(*epochConvState)
+		entry, ok := st.compacted[digest]
+		if !ok {
+			continue
+		}
+		recorded = true
+		if string(entry.replacement) != string(winner) || entry.handle != "ccr_winner" {
+			t.Fatalf("the frozen map kept this request's own bytes instead of the stored ones: %q/%q",
+				entry.replacement, entry.handle)
+		}
+	}
+	if !recorded {
+		t.Fatal("the winning bytes were never frozen into the conversation map")
+	}
+}
+
+// TestEpochFrozenScopeIsItsOwnNamespace pins that the durable frozen copy is
+// written under epochFrozenScopeSuffix and cannot collide with the ordinary
+// compression scopes: the same original block must not resolve to the frozen
+// replacement from a non-frozen scope.
+func TestEpochFrozenScopeIsItsOwnNamespace(t *testing.T) {
+	h := newEpochEvictionHarness(t, "sess-epoch-scope")
+	h.compactSeven()
+
+	h.pc.mu.Lock()
+	defer h.pc.mu.Unlock()
+	frozenRows := 0
+	for k, row := range h.pc.rows {
+		scope, original, ok := strings.Cut(k, "\x00")
+		if !ok || !strings.HasSuffix(scope, epochFrozenScopeSuffix) {
+			continue
+		}
+		frozenRows++
+		if row.handle == RawDecisionHandle {
+			t.Fatalf("a frozen-scope row holds a raw decision for block bytes: %q", original)
+		}
+		base := strings.TrimSuffix(scope, epochFrozenScopeSuffix)
+		if other, hit := h.pc.rows[base+"\x00"+original]; hit && string(other.rep) == string(row.rep) {
+			t.Fatalf("the frozen namespace collides with the ordinary scope %q: the same replacement is reachable from both", base)
+		}
+	}
+	if frozenRows < 7 {
+		t.Fatalf("only %d durable rows carry the frozen namespace suffix; the frozen sub-namespace is not applied", frozenRows)
+	}
+}
