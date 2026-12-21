@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"runtime/pprof"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -441,6 +442,8 @@ type Server struct {
 	sessionFallback  func(time.Time, string, string) (string, string)
 	middleware       http.Handler
 	metricsToken     string
+	// heapProfileOn serves GET /debug/heap (see Config.HeapProfile).
+	heapProfileOn bool
 	logger           *slog.Logger
 	inflight         atomic.Int64
 	// unauthorized counts inbound requests the authenticator rejected. A token
@@ -591,6 +594,13 @@ type Config struct {
 	// <token>`. Empty falls back to CAVEMAN_METRICS_TOKEN; unset keeps /metrics
 	// open like the health probes.
 	MetricsToken string
+	// HeapProfile serves a Go heap profile at GET /debug/heap when true. It is
+	// off unless CAVEMAN_HEAP_PROFILE=1, because a profile carries the shape of
+	// live request data. It also requires a configured MetricsToken and refuses
+	// to serve without one: a heap profile answers "what is this process
+	// holding" for an operator diagnosing a report like #1724, and nothing else
+	// in the proxy could answer it.
+	HeapProfile bool
 	// Cloud is the signed-in Cloud link (route stage + runtime/v1 sender). Nil
 	// keeps the proxy local-only.
 	Cloud CloudLink
@@ -706,6 +716,7 @@ func New(cfg Config) *Server {
 		sessionFallback:      cfg.SessionFallback,
 		middleware:           cfg.Middleware,
 		metricsToken:         strings.TrimSpace(cmp.Or(cfg.MetricsToken, env.String("CAVEMAN_METRICS_TOKEN", ""))),
+		heapProfileOn:        cfg.HeapProfile,
 		logger:               cfg.Logger,
 		capture:              newBodyCapture(os.Getenv("CAVE_CAPTURE_DIR"), cfg.Logger),
 		cloud:                cfg.Cloud,
@@ -737,6 +748,9 @@ func serveMux(s *Server) *http.ServeMux {
 	mux.HandleFunc("GET /health/live", s.health)
 	mux.HandleFunc("GET /health/ready", s.ready)
 	mux.HandleFunc("GET /metrics", s.metrics)
+	if s.heapProfileOn {
+		mux.HandleFunc("GET /debug/heap", s.heapProfile)
+	}
 	mux.Handle("/caveman/v1/middleware/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if s.middleware == nil {
 			w.Header().Set("Retry-After", "1")
@@ -802,12 +816,8 @@ func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
-	if s.metricsToken != "" {
-		presented, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if !ok || subtle.ConstantTimeCompare([]byte(strings.TrimSpace(presented)), []byte(s.metricsToken)) != 1 {
-			s.rejectUnauthorized(w, r)
-			return
-		}
+	if !s.metricsAuthorized(w, r) {
+		return
 	}
 	w.Header().Set("content-type", "text/plain; version=0.0.4")
 	_, _ = io.WriteString(w, "# HELP cave_proxy_inflight_requests Proxied requests currently in flight.\n"+
@@ -817,6 +827,43 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 	identity.WriteMetrics(w) // token map and TLS reloads
 	if m, ok := s.middleware.(interface{ WriteMetrics(io.Writer) }); ok {
 		m.WriteMetrics(w)
+	}
+}
+
+// metricsAuthorized applies the shared gate of the operator endpoints
+// (/metrics and /debug/heap): when a token is configured the request must carry
+// it, and a rejection is counted like any other unauthorized request. It
+// reports whether the caller may continue; a false return has already written
+// the rejection.
+func (s *Server) metricsAuthorized(w http.ResponseWriter, r *http.Request) bool {
+	if s.metricsToken == "" {
+		return true
+	}
+	presented, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok || subtle.ConstantTimeCompare([]byte(strings.TrimSpace(presented)), []byte(s.metricsToken)) != 1 {
+		s.rejectUnauthorized(w, r)
+		return false
+	}
+	return true
+}
+
+// heapProfile serves a Go heap profile. It is reachable only when the operator
+// set CAVEMAN_HEAP_PROFILE=1, and unlike /metrics it refuses to serve without a
+// configured token: an open profile endpoint would hand the process's memory
+// shape to anything that can reach the listener.
+func (s *Server) heapProfile(w http.ResponseWriter, r *http.Request) {
+	if s.metricsToken == "" {
+		httpx.Error(w, r, http.StatusForbidden, "cave_heap_profile_requires_token",
+			"Set CAVEMAN_METRICS_TOKEN to serve a heap profile; it is never open like /metrics.")
+		return
+	}
+	if !s.metricsAuthorized(w, r) {
+		return
+	}
+	w.Header().Set("content-type", "application/octet-stream")
+	w.Header().Set("content-disposition", `attachment; filename="caveman-heap.pprof"`)
+	if err := pprof.Lookup("heap").WriteTo(w, 0); err != nil && s.logger != nil {
+		s.logger.Warn("heap profile write failed", "error", err)
 	}
 }
 

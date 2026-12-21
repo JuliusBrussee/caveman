@@ -355,6 +355,8 @@ type Options struct {
 	CacheWarm func() bool
 	// CacheWarmState is the warm table's learned-gap file. Empty: memory only.
 	CacheWarmState string
+	// HeapProfile serves GET /debug/heap (see gateway.Config.HeapProfile).
+	HeapProfile bool
 }
 
 // New assembles a standalone gateway server from a config and a telemetry sink.
@@ -388,6 +390,7 @@ func New(cfg config.Config, sink gateway.TelemetrySink, opts Options) *gateway.S
 		AsyncRecord:          opts.AsyncRecord,
 		CacheWarm:            opts.CacheWarm,
 		CacheWarmState:       opts.CacheWarmState,
+		HeapProfile:          opts.HeapProfile,
 	})
 }
 
