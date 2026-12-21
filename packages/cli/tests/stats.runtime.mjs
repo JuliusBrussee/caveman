@@ -81,6 +81,23 @@ test("stats terminal shows the proxy's cache warms on one line", () => {
   assert.match(renderStatsSummary(usageReport({ cache_warm_requests: 3 })), /^Cache warms\s+3 sent by Caveman \(tokens and spend included above\)$/m);
 });
 
+test("stats terminal reports cache-warm usage and spend without routed requests", () => {
+  const metrics = {
+    requests: 0, successful_requests: 0, partial_usage_requests: 0, unmeasured_requests: 0,
+    cache_warm_requests: 1, input_tokens: 1200, cache_write_tokens: 1200,
+  };
+  const text = renderStatsSummary(usageReport({ ...metrics, api_spend_usd: 0.0412 }));
+  assert.match(text, /No routed requests in this window/);
+  assert.match(text, /Cache warms\s+1 sent by Caveman/);
+  assert.match(text, /Cache usage\s+0 read \/ 1,200 written/);
+  assert.match(text, /API spend estimate\s+\$0\.0412 \(cache warms only\)/);
+  assert.doesNotMatch(text, /Run an agent|priced requests/);
+  assert.match(renderStatsSummary(usageReport(metrics)), /API spend estimate\s+unavailable/);
+  const empty = renderStatsSummary(usageReport({ requests: 0 }));
+  assert.match(empty, /Run an agent through Caveman/);
+  assert.doesNotMatch(empty, /Cache warms|API spend estimate/);
+});
+
 test("stats validates filters and incompatible modes before touching the store", () => {
   assert.deepEqual(parseStatsOptions(["--days", "7", "--provider", "openai", "--json"]).filters,
     ["--days", "7", "--provider", "openai"]);
@@ -119,6 +136,28 @@ console.log(JSON.stringify({schema:'caveman.stats.v1',basis:'inferred',totals:{r
     assert.equal(JSON.parse(out.stdout).schema, "caveman.stats.v1");
     assert.deepEqual(JSON.parse(readFileSync(log, "utf8")), ["stats", "--report", "--provider", "openai", "--days", "7"]);
     assert.doesNotMatch(out.stderr, /Opening|dashboard/);
+  } finally { isolated.cleanup(); }
+});
+
+test("stats --plain shows cache-warm spend while JSON preserves the report", async () => {
+  const isolated = statsEnv();
+  try {
+    const report = usageReport({
+      requests: 0, successful_requests: 0, partial_usage_requests: 0, unmeasured_requests: 0,
+      cache_warm_requests: 1, input_tokens: 1200, cache_write_tokens: 1200, api_spend_usd: 0.0412,
+    });
+    isolated.env.CAVEMAN_PROXY_BIN = nativeStub(join(isolated.home, "bin"), "stats-warm-only", `
+console.log(${JSON.stringify(JSON.stringify(report))});
+`);
+    const options = { env: isolated.env, cwd: isolated.home, prefix: "" };
+    const plain = await runCli(["stats", "--plain"], options);
+    assert.equal(plain.code, 0, plain.stderr);
+    assert.match(plain.stdout, /No routed requests in this window/);
+    assert.match(plain.stdout, /Cache warms\s+1 sent by Caveman/);
+    assert.match(plain.stdout, /API spend estimate\s+\$0\.0412/);
+    const json = await runCli(["stats", "--json"], options);
+    assert.equal(json.code, 0, json.stderr);
+    assert.deepEqual(JSON.parse(json.stdout), report);
   } finally { isolated.cleanup(); }
 });
 
