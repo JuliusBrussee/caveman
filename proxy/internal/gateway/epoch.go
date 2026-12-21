@@ -27,6 +27,40 @@ const (
 	epochDefaultTTL       = 5 * time.Minute
 	epochExtendedTTL      = time.Hour
 	epochOpenAI24hTTL     = 24 * time.Hour
+	// The frozen compacted replacements one conversation keeps are bounded three
+	// ways, and bytes — not entries — are the primary bound. Every compaction
+	// adds one entry holding its replacement bytes, and a long conversation
+	// compacts a new aged tool_result turn after turn, so without a bound the map
+	// grew with conversation length (#1724). An entry-count bound alone does not
+	// close it: real compacted replacements run from a few hundred bytes to tens
+	// of KB, so 1024 conversations × 256 entries × 8KB was still ≈2GB.
+	//
+	// epochMaxCompactedBytesPerConv is the primary per-conversation bound. A
+	// single 200KB log dump compacts to roughly 12-20KB, so 4MiB holds ~200 of
+	// those — more than the 256-entry ceiling allows at that size — while a
+	// conversation of ordinary tool output keeps far more entries under the same
+	// budget. That makes the per-conversation worst case 4MiB, not "hundreds of
+	// turns × whatever they weighed".
+	epochMaxCompactedBytesPerConv = 4 << 20
+	// epochMaxCompactedBytesGlobal is the process-wide budget across all
+	// conversations, so 1024 live conversations cannot each hold their own
+	// 4MiB (4GiB). It is a second line of defence: the oldest conversations in
+	// the LRU give their entries up before a newer conversation is refused.
+	epochMaxCompactedBytesGlobal = 64 << 20
+	// epochMaxCompactedPerConv stays as the secondary ceiling: it catches a
+	// conversation that holds very many tiny replacements, where the byte
+	// budget alone would allow a very long map of short entries.
+	epochMaxCompactedPerConv = 256
+	// epochCompactedEntryOverhead estimates what one map entry costs beyond the
+	// replacement bytes themselves (map slot, digest key, handle string, slice
+	// headers), so the byte budgets describe the real heap rather than only the
+	// payload.
+	epochCompactedEntryOverhead = 96
+	// epochFrozenScopeSuffix scopes the durable copy of a frozen replacement to
+	// one conversation: a row written here can only be replayed by the
+	// conversation that emitted it, so two conversations that happen to share a
+	// block never flip each other's prefix.
+	epochFrozenScopeSuffix = "|epoch-frozen"
 
 	// Active working-set protection: keep the 4 most recent tool_result blocks
 	// and all compact blocks (<=220 tokens) verbatim untouched.
@@ -140,6 +174,12 @@ type compactedEpochEntry struct {
 	handle      string
 }
 
+// compactedEntryCost is the heap cost this entry is charged against the byte
+// budgets: the replacement payload plus the handle and the map slot overhead.
+func compactedEntryCost(e compactedEpochEntry) int {
+	return len(e.replacement) + len(e.handle) + epochCompactedEntryOverhead
+}
+
 type epochConvState struct {
 	key               string
 	lastSeenAt        time.Time
@@ -147,6 +187,12 @@ type epochConvState struct {
 	lastCompactedTurn int
 	epochNum          int
 	compacted         map[[32]byte]compactedEpochEntry
+	// compactedOrder is the insertion order of compacted's keys, so the bound
+	// below evicts the oldest replacement rather than an arbitrary one.
+	compactedOrder [][32]byte
+	// compactedBytes is what this conversation's compacted map costs, the value
+	// the byte bound is enforced on.
+	compactedBytes int
 }
 
 // epochManager tracks per-conversation prompt-cache TTL and frozen aged-epoch
@@ -158,6 +204,9 @@ type epochManager struct {
 	now     func() time.Time
 	lru     *list.List
 	entries map[string]*list.Element
+	// compactedBytes is the process-wide cost of every conversation's compacted
+	// map, the value epochMaxCompactedBytesGlobal is enforced on.
+	compactedBytes int
 }
 
 func newEpochManager(mode string, now func() time.Time) *epochManager {
@@ -250,6 +299,10 @@ func (m *epochManager) beginTurn(convKey string, econ providerEpochEconomics) (t
 			}
 			old := m.lru.Remove(back).(*epochConvState)
 			delete(m.entries, old.key)
+			m.compactedBytes -= old.compactedBytes
+			if m.compactedBytes < 0 {
+				m.compactedBytes = 0
+			}
 		}
 	}
 
@@ -269,7 +322,10 @@ func (m *epochManager) beginTurn(convKey string, econ providerEpochEconomics) (t
 }
 
 // commitEpoch records newly compacted aged tool_result replacements once the
-// spliced request body is proven valid JSON.
+// spliced request body is proven valid JSON, then enforces the frozen-state
+// bounds. Every entry passed here has already had its durable prefix-cache row
+// written, so evicting it cannot change the bytes a later turn sends: the next
+// turn replays the same replacement from that row.
 func (m *epochManager) commitEpoch(convKey string, turnCount int, added map[[32]byte]compactedEpochEntry) int {
 	if m == nil || len(added) == 0 {
 		return 0
@@ -285,12 +341,75 @@ func (m *epochManager) commitEpoch(convKey string, turnCount int, added map[[32]
 	st.epochNum++
 	st.lastCompactedTurn = turnCount
 	for k, v := range added {
-		st.compacted[k] = compactedEpochEntry{
+		entry := compactedEpochEntry{
 			replacement: slices.Clone(v.replacement),
 			handle:      v.handle,
 		}
+		if old, exists := st.compacted[k]; exists {
+			m.dropCompacted(st, k, old)
+		} else {
+			st.compactedOrder = append(st.compactedOrder, k)
+		}
+		st.compacted[k] = entry
+		st.compactedBytes += compactedEntryCost(entry)
+		m.compactedBytes += compactedEntryCost(entry)
 	}
+	m.trimCompacted(st)
+	m.trimGlobalCompacted(st)
 	return st.epochNum
+}
+
+// dropCompacted removes one entry and keeps both byte counters honest.
+func (m *epochManager) dropCompacted(st *epochConvState, key [32]byte, entry compactedEpochEntry) {
+	cost := compactedEntryCost(entry)
+	delete(st.compacted, key)
+	st.compactedBytes -= cost
+	m.compactedBytes -= cost
+	if st.compactedBytes < 0 {
+		st.compactedBytes = 0
+	}
+	if m.compactedBytes < 0 {
+		m.compactedBytes = 0
+	}
+}
+
+// trimCompacted drops this conversation's oldest entries until it is inside the
+// entry ceiling and the byte budget. The newest entries are kept because those
+// are the blocks still near the live zone.
+func (m *epochManager) trimCompacted(st *epochConvState) {
+	for len(st.compactedOrder) > 0 {
+		if len(st.compacted) <= epochMaxCompactedPerConv && st.compactedBytes <= epochMaxCompactedBytesPerConv {
+			return
+		}
+		oldest := st.compactedOrder[0]
+		st.compactedOrder = st.compactedOrder[1:]
+		if entry, ok := st.compacted[oldest]; ok {
+			m.dropCompacted(st, oldest, entry)
+		}
+	}
+}
+
+// trimGlobalCompacted holds the process-wide budget: while it is exceeded, the
+// least-recently-used conversations give up their oldest frozen replacements.
+// This drops entries below a conversation's own per-conversation budget too;
+// st (just trimmed, at the LRU front) is the last to give anything up.
+func (m *epochManager) trimGlobalCompacted(st *epochConvState) {
+	if m.compactedBytes <= epochMaxCompactedBytesGlobal {
+		return
+	}
+	for elem := m.lru.Back(); elem != nil && m.compactedBytes > epochMaxCompactedBytesGlobal; elem = elem.Prev() {
+		other := elem.Value.(*epochConvState)
+		if other == st {
+			continue
+		}
+		for len(other.compactedOrder) > 0 && m.compactedBytes > epochMaxCompactedBytesGlobal {
+			oldest := other.compactedOrder[0]
+			other.compactedOrder = other.compactedOrder[1:]
+			if entry, ok := other.compacted[oldest]; ok {
+				m.dropCompacted(other, oldest, entry)
+			}
+		}
+	}
 }
 
 type epochToolCandidate struct {
@@ -303,6 +422,17 @@ type epochToolCandidate struct {
 	currentWire  []byte
 	currentTok   int
 	alreadyEpoch bool
+}
+
+// epochPlan is one aged tool_result block this turn replaces: the digest of the
+// original, the replacement that goes on the wire, and the tokens it moves.
+type epochPlan struct {
+	blockIdx  int
+	digest    [32]byte
+	out       []byte
+	handle    string
+	beforeTok int
+	afterTok  int
 }
 
 // shouldTriggerEpoch evaluates the provider-aware TTL-aware / TTL-only gate.
