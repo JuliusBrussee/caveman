@@ -43,4 +43,4 @@ Tests fail post-edit, can't fix in scope → `regressed. revert path:line. cause
 
 ## Auto-clarity
 
-Security or destructive paths → write normal English warning, then resume caveman.
+Security or destructive paths → write normal English warning, then resume caveman. Fragments that could be misread → write them as full sentences.
