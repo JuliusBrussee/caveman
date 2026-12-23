@@ -3,6 +3,7 @@ package mcp
 import (
 	"bytes"
 	"encoding/json"
+	"strings"
 )
 
 // JSON-RPC 2.0 error codes used by the server.
@@ -34,11 +35,48 @@ func isNotification(id json.RawMessage) bool {
 	return bytes.Equal(bytes.TrimSpace(id), []byte("null"))
 }
 
+// validateRequest checks the structural JSON-RPC 2.0 requirements a decoded
+// request object must satisfy before dispatch. A missing or mismatched version,
+// a missing/empty method, or an id that is not a string, number, or null makes
+// the message an Invalid Request (-32600). Decode failures for syntactically
+// valid JSON objects (for example a non-string method) are reported the same
+// way by the caller.
+func validateRequest(req rpcRequest) *rpcError {
+	if req.JSONRPC != "2.0" {
+		return &rpcError{Code: codeInvalidRequest, Message: `invalid request: jsonrpc must be "2.0"`}
+	}
+	if strings.TrimSpace(req.Method) == "" {
+		return &rpcError{Code: codeInvalidRequest, Message: "invalid request: method must be a non-empty string"}
+	}
+	if len(req.ID) > 0 && !validRequestID(req.ID) {
+		return &rpcError{Code: codeInvalidRequest, Message: "invalid request: id must be a string, number, or null"}
+	}
+	return nil
+}
+
+// validRequestID reports whether a raw JSON id is one JSON-RPC 2.0 permits on
+// a request: a string, a number, or null. Booleans, arrays and objects are
+// invalid. An absent id is handled by the caller (it is a notification).
+func validRequestID(raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return false
+	}
+	if bytes.Equal(trimmed, []byte("null")) {
+		return true
+	}
+	c := trimmed[0]
+	return c == '"' || c == '-' || (c >= '0' && c <= '9')
+}
+
 type rpcResponse struct {
-	JSONRPC string          `json:"jsonrpc"`
-	ID      json.RawMessage `json:"id,omitempty"`
-	Result  any             `json:"result,omitempty"`
-	Error   *rpcError       `json:"error,omitempty"`
+	JSONRPC string `json:"jsonrpc"`
+	// ID is required on every response. It is null only on errors where the
+	// request's id could not be determined (Parse error / Invalid Request), as
+	// JSON-RPC 2.0 requires; a nil RawMessage marshals as JSON null.
+	ID     json.RawMessage `json:"id"`
+	Result any             `json:"result,omitempty"`
+	Error  *rpcError       `json:"error,omitempty"`
 }
 
 type rpcError struct {
