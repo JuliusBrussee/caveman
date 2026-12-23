@@ -83,12 +83,11 @@ func commitLiveMutation(
 }
 
 // buildAcceptance constructs a uniform prefix-monitor acceptance record across
-// proxy.go and chatgpt.go so deliberate epoch rollovers, raw retries, stream
-// switches, and lever freezes are always classified consistently.
+// proxy.go and chatgpt.go so deliberate epoch rollovers, raw retries, and stream
+// switches are always classified consistently.
 func buildAcceptance(
 	rawRetried bool,
 	streamRaw bool,
-	stripFrozen bool,
 	comp *compressionOutcome,
 	sentSeq uint64,
 	sessionID string,
@@ -97,7 +96,6 @@ func buildAcceptance(
 	return acceptance{
 		rawRetry:       rawRetried,
 		streamRaw:      streamRaw && !rawRetried,
-		stripFrozen:    stripFrozen,
 		epochCompacted: comp != nil && comp.epochCompacted && !rawRetried,
 		sent:           sentSeq,
 		session:        sessionID,

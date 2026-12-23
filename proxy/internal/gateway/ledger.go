@@ -11,14 +11,20 @@ import (
 // A lever is anything that rewrites bytes (or provider-native metadata) in a way
 // that could move the provider cache prefix — the class of change whose harm
 // shows up as cache-creation growth rather than as an error.
+//
+// The tool-catalog rewrite (toolschema_strip.go) is deliberately not a lever. Its
+// first decision per catalog is memoised and re-sent on every later request, so
+// it cannot be what moved a later prefix, and taking it away would itself change
+// the head of the cached prefix and force a full cache miss.
 type lever string
 
-const (
-	// leverToolSchemaStrip is the tool-schema annotation strip (toolschema_strip.go).
-	leverToolSchemaStrip lever = toolSchemaStripOptimizerID
-	// leverBreakpointPlan is the cache-breakpoint planner (breakpoint_plan.go).
-	leverBreakpointPlan lever = breakpointPlanOptimizerID
-)
+// leverBreakpointPlan is the cache-breakpoint planner (breakpoint_plan.go).
+const leverBreakpointPlan lever = breakpointPlanOptimizerID
+
+// trackedLevers is every lever the tripwire may strike and freeze, in the stable
+// order the x-caveman-tripwire header lists them. A lever outside it never
+// strikes, whatever a caller reports as active.
+var trackedLevers = [...]lever{leverBreakpointPlan}
 
 // ledgerMaxSessions bounds the ledger. A wrap session is a long-lived agent run,
 // so a few thousand entries is far more than one operator produces; the cap
@@ -133,7 +139,7 @@ func (l *sessionLedger) FrozenLevers(sessionID string) []lever {
 	entry := element.Value.(*ledgerEntry)
 	var out []lever
 	// Iterate the declared lever order, not the map, so the header is stable.
-	for _, lv := range []lever{leverToolSchemaStrip, leverBreakpointPlan} {
+	for _, lv := range trackedLevers {
 		if entry.frozen[lv] {
 			out = append(out, lv)
 		}
@@ -169,7 +175,7 @@ func (l *sessionLedger) Observe(sessionID string, active []lever, usage provider
 
 	var froze []lever
 	if anomalous {
-		for _, lv := range []lever{leverToolSchemaStrip, leverBreakpointPlan} {
+		for _, lv := range trackedLevers {
 			if !entry.activePrev[lv] || entry.frozen[lv] {
 				continue
 			}

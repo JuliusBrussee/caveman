@@ -308,10 +308,8 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 	var comp *compressionOutcome
 	var lockedRoutes []compiledRoute
 	// toolSchemaHandle is the CCR handle of the original tool catalog, set only
-	// when the tool-schema annotation strip actually rewrote it. stripFrozen
-	// says the session's harm tripwire froze a strip that would have run.
+	// when the tool-schema annotation strip actually rewrote it.
 	toolSchemaHandle := ""
-	stripFrozen := false
 	// streamRaw: a PAYG stream that the server-side retrieve path forwarded raw.
 	streamRaw := false
 	// breakpointPlanned records that the cache-breakpoint planner placed provider
@@ -527,11 +525,10 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 			// rewrite admissible here. It runs last so its byte offsets are computed on
 			// the bytes actually going upstream, and it is skipped under a compiled
 			// Cave Build, whose transform set is locked to what evals approved. No
-			// epoch gate: a pure function of the catalog must not flip per request.
+			// epoch gate and no harm-tripwire gate: a pure function of the catalog
+			// must not flip per request.
 			if len(lockedRoutes) == 0 && s.toolSchemaStripApplies(adapter, body) {
-				if !s.ledger.LeverAllowed(evidence.SessionID, leverToolSchemaStrip) {
-					stripFrozen = true // the harm tripwire's deliberate rollover (see stripToolSchema)
-				} else if stripped, handle, ok := s.stripToolSchema(transform.Body, meta, requestID); ok {
+				if stripped, handle, ok := s.stripToolSchema(transform.Body, meta, requestID); ok {
 					transform.Body = stripped
 					transform.OptimizerIDs = append(transform.OptimizerIDs, s.toolSchemaOptimizerID())
 					toolSchemaHandle = handle
@@ -1039,7 +1036,7 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 		go func(meta providers.RequestMetadata, accepted []byte, rawRetried bool, comp *compressionOutcome, sessionID string) {
 			defer estimateWG.Done()
 			cacheBustCause = s.observeCachedPrefix(adapter, meta, body, accepted, buildAcceptance(
-				rawRetried, streamRaw, stripFrozen, comp, sentSeq, sessionID, requestID,
+				rawRetried, streamRaw, comp, sentSeq, sessionID, requestID,
 			))
 		}(meta, transform.Body, rawRetried, comp, evidence.SessionID)
 	}
@@ -1192,11 +1189,8 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 	// The session ledger sees the provider's own numbers for the upstream call the
 	// levers actually shaped — not the retrieve-loop total below, whose extra calls
 	// carry their own prefixes and would blur the cache-creation signal the harm
-	// tripwire reads.
+	// tripwire reads. The tool-catalog rewrite is not a lever (see ledger.go).
 	var activeLevers []lever
-	if toolSchemaHandle != "" {
-		activeLevers = append(activeLevers, leverToolSchemaStrip)
-	}
 	if breakpointPlanned {
 		activeLevers = append(activeLevers, leverBreakpointPlan)
 	}

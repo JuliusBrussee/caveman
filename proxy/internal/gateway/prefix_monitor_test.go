@@ -412,11 +412,10 @@ func TestTripwireFollowsThePinAcrossSessions(t *testing.T) {
 	h.assert()
 }
 
-// TestTripwireLeverFreezeIsNotCavemansBust: the harm tripwire freezing the
-// tool-schema strip for a session is a deliberate one-time rollover of the
-// catalog (see stripToolSchema). The cache tripwire must not count it as a
-// caveman bug: it is not one, and status would raise it as one.
-func TestTripwireLeverFreezeIsNotCavemansBust(t *testing.T) {
+// TestUnrelatedCacheWritesKeepTheCatalogPrefix: large cache writes the catalog
+// rewrite did not cause leave it in place, so every request repeats the cached
+// prefix byte for byte and the cache tripwire records no bust of any kind.
+func TestUnrelatedCacheWritesKeepTheCatalogPrefix(t *testing.T) {
 	marked := func(live string) string {
 		return `{"model":"claude-sonnet-4-6","max_tokens":1024,` +
 			`"system":[{"type":"text","text":"You are Claude Code.","cache_control":{"type":"ephemeral"}}],` +
@@ -433,19 +432,19 @@ func TestTripwireLeverFreezeIsNotCavemansBust(t *testing.T) {
 	rt := &captureTransport{responses: responses}
 	srv, sink := newToolSchemaStripServer(t, &toolSchemaStripCompressor{}, rt, Config{RecoveryViaMCP: true, ToolSchemaStrip: toolSchemaStripMode})
 	headers := withHeaders(subscriptionAgentHeaders, "x-cave-session", "sess-harm")
-	var last string
-	for range responses {
-		last = serveBody(t, srv, "/v1/messages", marked("same turn"), headers).Header().Get("x-caveman-tripwire")
+	for i := range responses {
+		rec := serveBody(t, srv, "/v1/messages", marked("same turn"), headers)
+		if got := rec.Header().Get("x-caveman-tripwire"); got != "" {
+			t.Fatalf("request %d: x-caveman-tripwire = %q, want no frozen lever", i+1, got)
+		}
+		if !strings.Contains(string(rt.bodies[i]), strippedToolCatalog(t)) {
+			t.Fatalf("request %d left the stripped catalog: %s", i+1, rt.bodies[i])
+		}
 	}
-	if last != toolSchemaStripOptimizerID+"=frozen" || strings.Contains(string(rt.bodies[len(rt.bodies)-1]), strippedToolCatalog(t)) {
-		t.Fatalf("test setup: want the strip frozen and the last request on the original catalog (tripwire %q)", last)
-	}
-	row := sink.last(t)
-	if row.CacheBustCause == bustCauseCaveman {
-		t.Fatal("the harm tripwire's deliberate rollover was counted as caveman's bust")
-	}
-	if row.CacheBustCause != bustCauseLeverFreeze {
-		t.Fatalf("the rollover must be recorded as %q, got %q", bustCauseLeverFreeze, row.CacheBustCause)
+	for i, row := range sink.rows {
+		if row.CacheBust || row.CacheBustCause != "" {
+			t.Fatalf("request %d recorded a cache bust (%q)", i+1, row.CacheBustCause)
+		}
 	}
 }
 
