@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/JuliusBrussee/caveman/engine"
@@ -59,10 +61,17 @@ func (rt *dedupRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) 
 }
 
 type memPrefixCache struct {
+	mu   sync.Mutex
 	rows map[string]struct {
 		rep    []byte
 		handle string
 	}
+	// failWrites makes every durable write fail, the way a busy/locked store
+	// answers on the request path.
+	failWrites bool
+	// beforeRemember runs while the cache lock is held, just before a first-write
+	// attempt, so a test can plant the row a concurrent request won first.
+	beforeRemember func(c *memPrefixCache, scope string, original []byte)
 }
 
 func newMemPrefixCache() *memPrefixCache {
@@ -73,6 +82,8 @@ func newMemPrefixCache() *memPrefixCache {
 }
 
 func (c *memPrefixCache) LookupReplacement(scope string, original []byte) ([]byte, string, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	k := scope + "\x00" + string(original)
 	r, ok := c.rows[k]
 	if !ok {
@@ -82,6 +93,14 @@ func (c *memPrefixCache) LookupReplacement(scope string, original []byte) ([]byt
 }
 
 func (c *memPrefixCache) RememberReplacement(scope string, original, replacement []byte, handle string) ([]byte, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.beforeRemember != nil {
+		c.beforeRemember(c, scope, original)
+	}
+	if c.failWrites {
+		return nil, errors.New("injected prefix cache write failure")
+	}
 	k := scope + "\x00" + string(original)
 	if existing, ok := c.rows[k]; ok {
 		return existing.rep, nil

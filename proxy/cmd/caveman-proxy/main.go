@@ -315,6 +315,9 @@ func runServe(logger *slog.Logger) {
 	opts.AsyncRecord = true
 	opts.CacheWarm = cacheWarmSwitch(home, os.Getenv("CAVEMAN_CACHE_WARM"))
 	opts.CacheWarmState = filepath.Join(home, "cache-warm-gaps.json")
+	// An opt-in heap profile, for an operator diagnosing a memory report
+	// (#1724): nothing else in the proxy can say what the process is holding.
+	opts.HeapProfile = env.Bool("CAVEMAN_HEAP_PROFILE", false)
 	server := standalone.New(cfg, spend, opts)
 	flushRows = server.Flush
 

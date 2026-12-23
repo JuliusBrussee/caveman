@@ -1817,16 +1817,26 @@ func (s *Server) rewriteRequest(
 
 	var (
 		epochConvKey     string
+		epochScope       string
 		epochEcon        providerEpochEconomics
 		epochTTLExpired  bool
 		epochTurnCount   int
 		epochLastCompact int
 		epochFrozen      map[[32]byte]compactedEpochEntry
 		epochApplied     bool
-		epochPending     map[[32]byte]compactedEpochEntry
+		epochPlans       []epochPlan
 	)
 	if s.epoch != nil && len(lockedRoutes) == 0 && s.prefixCache != nil {
 		epochConvKey = epochConversationKey(sessionID, meta.Provider, meta.Model, blocks)
+		// The durable copy of a frozen replacement lives under this scope. It is
+		// per conversation and query-independent, so an entry evicted from the
+		// in-memory map is replayed from the row instead of being recompacted
+		// into different bytes. epochFrozenScopeSuffix keeps that namespace
+		// disjoint from every ordinary compression scope (`unlocked…`,
+		// `locked:…`, `|dup`, `|delta:…`): the frozen bytes of one conversation
+		// can never be replayed for a live block, and a live compression can
+		// never overwrite a frozen decision.
+		epochScope = "epoch:" + epochConvKey + s.toolSchemaCacheScope() + epochFrozenScopeSuffix
 		epochEcon = epochEconomicsFor(meta.Provider, meta.Model, body)
 		epochTTLExpired, epochTurnCount, epochLastCompact, _, epochFrozen = s.epoch.beginTurn(epochConvKey, epochEcon)
 	}
@@ -1874,6 +1884,18 @@ func (s *Server) rewriteRequest(
 				use(i, entry.replacement, entry.handle)
 				blockEpochFrozen[i] = true
 				continue
+			}
+			// The in-memory entry can have been dropped by the byte/entry bounds
+			// while the conversation is still live. The durable copy of exactly
+			// those bytes was written before the entry was ever committed, so a
+			// hit here replays the frozen prefix unchanged instead of recompacting
+			// the same block into different bytes.
+			if s.prefixCache != nil && epochScope != "" {
+				if stored, handle, hit := s.prefixCache.LookupReplacement(epochScope, block.content); hit && handle != RawDecisionHandle && len(stored) > 0 {
+					use(i, stored, handle)
+					blockEpochFrozen[i] = true
+					continue
+				}
 			}
 			// Aged Write/Edit tool_use.input blocks are never birth-compressed.
 			if block.kind == "tool_use_input" {
@@ -2123,15 +2145,8 @@ func (s *Server) rewriteRequest(
 			if epochQuery == "" {
 				epochQuery = query
 			}
-			type plannedEpoch struct {
-				blockIdx  int
-				digest    [32]byte
-				out       []byte
-				handle    string
-				beforeTok int
-				afterTok  int
-			}
-			var planned []plannedEpoch
+			type plannedEpoch = epochPlan
+			var planned []epochPlan
 			epochSavedTok := 0
 			for ci := 0; ci < drainEnd; ci++ {
 				c := candidates[ci]
@@ -2175,20 +2190,30 @@ func (s *Server) rewriteRequest(
 				minSave = epochEcon.minSaveTTL
 			}
 			if epochSavedTok >= minSave && len(planned) > 0 {
-				epochPending = make(map[[32]byte]compactedEpochEntry, len(planned))
-				for _, p := range planned {
-					use(p.blockIdx, p.out, p.handle)
-					before += p.beforeTok
-					after += p.afterTok
-					epochPending[p.digest] = compactedEpochEntry{replacement: p.out, handle: p.handle}
-				}
+				// The plan is recorded, not applied: the bytes this turn sends are
+				// chosen below from the durable row, never from p.out directly.
+				epochPlans = planned
 				epochApplied = true
 			}
 		}
 	}
 
-	if len(handles) == 0 && len(fresh) == 0 {
+	if len(handles) == 0 && len(fresh) == 0 && len(epochPlans) == 0 {
 		return nil // nothing rewritten — pass through, claim nothing.
+	}
+	// Durable-first order for the epoch rewrite (do not move these steps):
+	//   1. plan the frozen bytes (pass 2 above) without touching the wire,
+	//   2. write/lookup the durable row and take its authoritative bytes,
+	//   3. build newBody from those bytes,
+	//   4. send.
+	// The planned bytes are attached here only so splice() can prove the body is
+	// valid JSON with them; the durable step below replaces any byte sequence
+	// the store disagrees with, and reverts blocks whose row could not be
+	// written. Nothing is sent from this attachment before that step runs.
+	epochPrev := make(map[int][]byte, len(epochPlans))
+	for _, p := range epochPlans {
+		epochPrev[p.blockIdx] = replacements[p.blockIdx]
+		replacements[p.blockIdx] = p.out
 	}
 	splice := func() ([]byte, bool) {
 		out, err := reassemble(replacements)
@@ -2252,11 +2277,77 @@ func (s *Server) rewriteRequest(
 			return nil // ponytail: same ceiling, with this turn's rows already recorded
 		}
 	}
+	if epochApplied && len(epochPlans) > 0 {
+		// Durable write first, in-memory entry second, and the wire follows the
+		// durable row. A frozen replacement that is not in the row cannot be
+		// replayed by the next turn, so this turn must not send it either: a
+		// failed write reverts the block to the bytes it carried before this
+		// epoch (raw when it had none), and a first-write-wins disagreement
+		// sends exactly the stored bytes. Only then is the body re-spliced and
+		// sent, so this turn and every later turn are byte-identical. Do not
+		// send p.out without consulting the row.
+		type epochCommitted struct {
+			blockIdx  int
+			entry     compactedEpochEntry
+			beforeTok int
+			afterTok  int
+		}
+		epochPending := make(map[[32]byte]compactedEpochEntry, len(epochPlans))
+		committed := make([]epochCommitted, 0, len(epochPlans))
+		epochResplice := false
+		for _, p := range epochPlans {
+			stored, err := s.prefixCache.RememberReplacement(epochScope, blocks[p.blockIdx].content, p.out, p.handle)
+			if err != nil {
+				// Not durable: sending the new shape now would be re-issued as
+				// different bytes next turn. Keep the pre-epoch bytes instead.
+				if s.logger != nil {
+					s.logger.Warn("epoch replacement store failed; keeping the aged block at its prior bytes", "error", redact.Error(err), "request_id", requestID)
+				}
+				replacements[p.blockIdx] = epochPrev[p.blockIdx]
+				epochResplice = true
+				continue
+			}
+			entry := compactedEpochEntry{replacement: p.out, handle: p.handle}
+			switch {
+			case len(stored) == 0:
+				// The row records a raw decision for these bytes: raw is what
+				// every later turn will send, so send raw now and freeze nothing.
+				replacements[p.blockIdx] = nil
+				epochResplice = true
+				continue
+			case !bytes.Equal(stored, p.out):
+				// First write wins across turns and restarts; follow the stored bytes.
+				entry.replacement = stored
+				entry.handle = ccrHandleOf(stored)
+				replacements[p.blockIdx] = stored
+				epochResplice = true
+			}
+			epochPending[p.digest] = entry
+			committed = append(committed, epochCommitted{
+				blockIdx:  p.blockIdx,
+				entry:     entry,
+				beforeTok: p.beforeTok,
+				afterTok:  p.afterTok,
+			})
+		}
+		if epochResplice {
+			if newBody, ok = splice(); !ok {
+				return nil // ponytail: same ceiling, with this turn's rows already recorded
+			}
+		}
+		for _, c := range committed {
+			use(c.blockIdx, c.entry.replacement, c.entry.handle)
+			before += c.beforeTok
+			after += c.afterTok
+		}
+		if len(epochPending) > 0 {
+			s.epoch.commitEpoch(epochConvKey, epochTurnCount, epochPending)
+		} else {
+			epochApplied = false
+		}
+	}
 	if len(handles) == 0 || bytes.Equal(newBody, body) {
 		return nil
-	}
-	if epochApplied && len(epochPending) > 0 {
-		s.epoch.commitEpoch(epochConvKey, epochTurnCount, epochPending)
 	}
 	transform.Body = newBody
 	if len(lockedRoutes) > 0 {
