@@ -775,18 +775,8 @@ func (r *Runtime) transitionAfterCompaction(sessionID string) error {
 }
 
 func (r *Runtime) archiveSession(sessionID string) error {
-	objects, err := r.store.ListSessionObjects(sessionID, 10000)
-	if err != nil {
-		return err
-	}
-	for _, object := range objects {
-		if object.Lifecycle != ccr.LifecycleArchived {
-			if err := r.store.SetObjectLifecycle(object.ID, ccr.LifecycleArchived); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
+	_, err := r.store.ArchiveSessionObjects(sessionID)
+	return err
 }
 
 func (r *Runtime) repositoryEvidenceContext(request Request) (string, string, error) {

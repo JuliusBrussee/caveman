@@ -1179,6 +1179,24 @@ func (s *Store) setObjectCurrentness(id string, currentness Currentness) error {
 	return nil
 }
 
+func (s *Store) archiveSessionObjects(sessionID string) (int64, error) {
+	if err := s.refuseDamaged(); err != nil {
+		return 0, fmt.Errorf("ccr archive session: %w", err)
+	}
+	result, err := s.db.Exec(
+		`UPDATE typed_objects SET lifecycle = ? WHERE session_id = ? AND lifecycle != ?`,
+		LifecycleArchived, sessionID, LifecycleArchived,
+	)
+	if err != nil {
+		return 0, fmt.Errorf("ccr archive session: %w", err)
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("ccr archive session rows: %w", err)
+	}
+	return n, nil
+}
+
 func (s *Store) setObjectLifecycle(id string, lifecycle Lifecycle) error {
 	if err := validateLifecycle(lifecycle); err != nil {
 		return err
