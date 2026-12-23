@@ -248,10 +248,15 @@ func boolPtr(v bool) *bool {
 // cannot resolve invites repeated retrieval attempts, especially when the failed
 // retrieval result is itself eligible for masking. Resolve both blob and typed
 // object handles before failing so recovery never points to another dead pointer.
+//
+// The handle is normalized first (ccr.NormalizeHandle), so the display forms an
+// agent copies - a <<ccr:...>> marker, a half-stripped ccr: prefix, a ccr://
+// pointer - resolve here as well as the bare id.
 func (e *Engine) Retrieve(handle string) ([]byte, error) {
 	if e.store == nil {
 		return nil, ccr.ErrNotFound
 	}
+	handle = ccr.NormalizeHandle(handle)
 	original, err := e.store.Get(handle)
 	if err == nil {
 		return original, nil
