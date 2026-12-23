@@ -48,7 +48,7 @@ function Install-Caveman {
 caveman: Node.js (>=18) or Bun required. Install:
   - winget install OpenJS.NodeJS.LTS
   - or download from https://nodejs.org
-  - Bun (experimental skills-only fallback): https://bun.sh
+  - Bun: https://bun.sh
 "@
       $global:LASTEXITCODE = 1; return
     }
@@ -112,31 +112,30 @@ caveman: Node.js (>=18) or Bun required. Install:
   $skip = @($InstallerArgs | Where-Object { $_ -in @("-h", "--help", "--list", "-u", "--uninstall", "--dry-run") })
   if ($skip.Count -gt 0) { return }
   if ($Runtime -eq "bun") {
-    Write-Host ""
-    Write-Host "caveman: skills installer finished with Bun. The runtime (smaller inputs, Auto routing) needs Node 22.13+."
-    Write-Host "  Install Node (https://nodejs.org), then run: npx -y @caveman-ai/cli@$CliVersion"
-    $global:LASTEXITCODE = 0; return
-  }
-  # The skills above run on Node 18; the CLI (runtime, routing) needs 22.13.
-  # A prerelease Node ("25.0.0-nightly…") is not a [version] until its suffix goes.
-  $nodeVersion = [version](([string](& node -p "process.versions.node")) -replace '[-+].*$', '')
-  if ($nodeVersion -lt [version]"22.13.0") {
-    Write-Host ""
-    Write-Host "caveman: skills installed. The runtime (smaller inputs, Auto routing) needs Node 22.13+; this is v$nodeVersion."
-    Write-Host "  Upgrade Node (winget install OpenJS.NodeJS.LTS), then run: npx -y @caveman-ai/cli@$CliVersion"
-    return
+    # --bun overrides the package's Node shebang; no separate bunx is needed.
+    $setup = @("bun", "x", "--bun", "@caveman-ai/cli@$CliVersion", "setup")
+  } else {
+    # The skills above run on Node 18; the CLI (runtime, routing) needs 22.13.
+    # A prerelease Node ("25.0.0-nightly…") is not a [version] until its suffix goes.
+    $nodeVersion = [version](([string](& node -p "process.versions.node")) -replace '[-+].*$', '')
+    if ($nodeVersion -lt [version]"22.13.0") {
+      Write-Host ""
+      Write-Host "caveman: skills installed. The runtime (smaller inputs, Auto routing) needs Node 22.13+; this is v$nodeVersion."
+      Write-Host "  Upgrade Node (winget install OpenJS.NodeJS.LTS), then run: npx -y @caveman-ai/cli@$CliVersion"
+      return
+    }
+    $setup = @("npx", "-y", "@caveman-ai/cli@$CliVersion", "setup")
   }
   # The caveman on PATH when it is this release or newer: an older CLI has an
-  # older setup, so npx runs this one and its setup installs it for good, but
-  # over a newer CLI that would be a downgrade. A prerelease ranks below its
-  # own release, and two prereleases of one release rank as semver orders
-  # them; a version that cannot be read counts as older. The probe gives up
-  # after 10s. Same probe as install.sh, with no double quotes in it:
+  # older setup, so the runner executes this one and its setup installs it for
+  # good, but over a newer CLI that would be a downgrade. A prerelease ranks
+  # below its own release, and two prereleases of one release rank as semver
+  # orders them; a version that cannot be read counts as older. The probe gives
+  # up after 10s. Same probe as install.sh, with no double quotes in it:
   # Windows PowerShell drops those from a native command's arguments (#249).
-  $setup = @("npx", "-y", "@caveman-ai/cli@$CliVersion", "setup")
   if (Get-Command caveman -ErrorAction SilentlyContinue) {
     try {
-      & node -e 'const r=require(`child_process`).spawnSync(`caveman --version`,{shell:true,encoding:`utf8`,timeout:1e4,killSignal:`SIGKILL`,stdio:[`ignore`,`pipe`,`ignore`],windowsHide:true});const v=s=>(s=/^(\d+)\.(\d+)\.(\d+)(?:-([\w.-]+))?/.exec(s))&&[s[1],s[2],s[3],+!s[4],...s[4]?s[4].split(`.`):[]].map(x=>/^\d+$/.test(x)?+x:x);let h;try{h=v(JSON.parse(r.stdout).version)}catch{}const c=(a,b)=>a===b?0:a===undefined?-1:b===undefined?1:typeof a!=typeof b?(typeof a==`number`?-1:1):a<b?-1:1;const w=v(process.argv[1]),d=h&&w&&[...h,...w].map((_,i)=>c(h[i],w[i])).find(x=>x);process.exitCode=h&&w&&!(d<0)?0:1' $CliVersion 2>$null
+      & $Runtime -e 'const r=require(`child_process`).spawnSync(`caveman --version`,{shell:true,encoding:`utf8`,timeout:1e4,killSignal:`SIGKILL`,stdio:[`ignore`,`pipe`,`ignore`],windowsHide:true});const v=s=>(s=/^(\d+)\.(\d+)\.(\d+)(?:-([\w.-]+))?/.exec(s))&&[s[1],s[2],s[3],+!s[4],...s[4]?s[4].split(`.`):[]].map(x=>/^\d+$/.test(x)?+x:x);let h;try{h=v(JSON.parse(r.stdout).version)}catch{}const c=(a,b)=>a===b?0:a===undefined?-1:b===undefined?1:typeof a!=typeof b?(typeof a==`number`?-1:1):a<b?-1:1;const w=v(process.argv[1]),d=h&&w&&[...h,...w].map((_,i)=>c(h[i],w[i])).find(x=>x);process.exitCode=h&&w&&!(d<0)?0:1' $CliVersion 2>$null
       if ($LASTEXITCODE -eq 0) { $setup = @("caveman", "setup") }
     } catch { }
   }

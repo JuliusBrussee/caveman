@@ -24,12 +24,25 @@ case "$OSTYPE" in
     ;;
 esac
 
-# Require node — we use it to merge the hook config into settings.json
+# Prefer node (including tests built around it), fall back to Bun when Node is
+# absent. The runtime also names every hook command written below, so the hooks
+# keep working on a Bun-only machine.
+JS_RUNTIME=node
 if ! command -v node >/dev/null 2>&1; then
-  echo "ERROR: 'node' is required to install the caveman hooks (used to merge"
-  echo "       the hook config into ~/.claude/settings.json safely)."
-  echo "       Install Node.js from https://nodejs.org and re-run this script."
-  exit 1
+  if command -v bun >/dev/null 2>&1; then
+    JS_RUNTIME=bun
+  else
+    echo "ERROR: Node.js or Bun is required to install the caveman hooks (used"
+    echo "       to merge the hook config into ~/.claude/settings.json safely)."
+    echo "       Install Node.js from https://nodejs.org or Bun from https://bun.sh."
+    exit 1
+  fi
+fi
+if [ "$JS_RUNTIME" = bun ]; then
+  # Bun reads stdin with `-`; `--input-type=commonjs` is a Node flag.
+  JS_STDIN=(bun -)
+else
+  JS_STDIN=(node --input-type=commonjs)
 fi
 
 CLAUDE_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
@@ -51,7 +64,7 @@ SETTINGS_HELPER=""
 if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/../../installer/lib/settings.js" ]; then
   SETTINGS_HELPER="$SCRIPT_DIR/../../installer/lib/settings.js"
 fi
-CAVEMAN_SETTINGS="$SETTINGS" CAVEMAN_HOOKS_DIR="$HOOKS_DIR" CAVEMAN_SETTINGS_HELPER="$SETTINGS_HELPER" node --input-type=commonjs <<'NODE'
+CAVEMAN_SETTINGS="$SETTINGS" CAVEMAN_HOOKS_DIR="$HOOKS_DIR" CAVEMAN_SETTINGS_HELPER="$SETTINGS_HELPER" "${JS_STDIN[@]}" <<'NODE'
 const fs = require('fs');
 try {
   const manifest = process.env.CAVEMAN_HOOKS_DIR + '/package.json';
@@ -90,7 +103,7 @@ if [ "$FORCE" -eq 0 ]; then
   HOOKS_WIRED=0
   HAS_STATUSLINE=0
   if [ "$ALL_FILES_PRESENT" -eq 1 ] && [ -f "$SETTINGS" ]; then
-    if CAVEMAN_SETTINGS="$SETTINGS" CAVEMAN_SETTINGS_HELPER="$SETTINGS_HELPER" node -e "
+    if CAVEMAN_SETTINGS="$SETTINGS" CAVEMAN_SETTINGS_HELPER="$SETTINGS_HELPER" "$JS_RUNTIME" -e "
       const fs = require('fs');
       const helper = process.env.CAVEMAN_SETTINGS_HELPER;
       const settings = helper
@@ -173,10 +186,11 @@ if [ ! -f "$SETTINGS.bak" ]; then
 fi
 
 # Pass paths via env vars — avoids shell injection if $HOME contains single quotes
-CAVEMAN_SETTINGS="$SETTINGS" CAVEMAN_HOOKS_DIR="$HOOKS_DIR" CAVEMAN_SETTINGS_HELPER="$SETTINGS_HELPER" node -e "
+CAVEMAN_SETTINGS="$SETTINGS" CAVEMAN_HOOKS_DIR="$HOOKS_DIR" CAVEMAN_SETTINGS_HELPER="$SETTINGS_HELPER" CAVEMAN_HOOK_RUNTIME="$JS_RUNTIME" "$JS_RUNTIME" -e "
   const fs = require('fs');
   const settingsPath = process.env.CAVEMAN_SETTINGS;
   const hooksDir = process.env.CAVEMAN_HOOKS_DIR;
+  const runtime = process.env.CAVEMAN_HOOK_RUNTIME === 'bun' ? 'bun' : 'node';
   const managedStatusLinePath = hooksDir + '/caveman-statusline.sh';
   const shared = process.env.CAVEMAN_SETTINGS_HELPER ? require(process.env.CAVEMAN_SETTINGS_HELPER) : null;
   const meta = {};
@@ -195,7 +209,7 @@ CAVEMAN_SETTINGS="$SETTINGS" CAVEMAN_HOOKS_DIR="$HOOKS_DIR" CAVEMAN_SETTINGS_HEL
     settings.hooks.SessionStart.push({
       hooks: [{
         type: 'command',
-        command: 'node \"' + hooksDir + '/caveman-activate.js\"',
+        command: runtime + ' \"' + hooksDir + '/caveman-activate.js\"',
         timeout: 30,
         statusMessage: 'Loading caveman mode...'
       }]
@@ -211,7 +225,7 @@ CAVEMAN_SETTINGS="$SETTINGS" CAVEMAN_HOOKS_DIR="$HOOKS_DIR" CAVEMAN_SETTINGS_HEL
     settings.hooks.SubagentStart.push({
       hooks: [{
         type: 'command',
-        command: 'node \"' + hooksDir + '/caveman-activate.js\" --subagent',
+        command: runtime + ' \"' + hooksDir + '/caveman-activate.js\" --subagent',
         timeout: 30,
         statusMessage: 'Loading caveman mode for subagent...'
       }]
@@ -227,7 +241,7 @@ CAVEMAN_SETTINGS="$SETTINGS" CAVEMAN_HOOKS_DIR="$HOOKS_DIR" CAVEMAN_SETTINGS_HEL
     settings.hooks.UserPromptSubmit.push({
       hooks: [{
         type: 'command',
-        command: 'node \"' + hooksDir + '/caveman-mode-tracker.js\"',
+        command: runtime + ' \"' + hooksDir + '/caveman-mode-tracker.js\"',
         timeout: 30,
         statusMessage: 'Tracking caveman mode...'
       }]
@@ -243,7 +257,7 @@ CAVEMAN_SETTINGS="$SETTINGS" CAVEMAN_HOOKS_DIR="$HOOKS_DIR" CAVEMAN_SETTINGS_HEL
     settings.hooks.SessionEnd.push({
       hooks: [{
         type: 'command',
-        command: 'node \"' + hooksDir + '/caveman-stats.js\" --record',
+        command: runtime + ' \"' + hooksDir + '/caveman-stats.js\" --record',
         timeout: 5,
         statusMessage: 'Recording caveman stats...'
       }]

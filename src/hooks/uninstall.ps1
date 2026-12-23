@@ -6,6 +6,18 @@ param()
 
 $ErrorActionPreference = "Stop"
 
+# Prefer node; fall back to Bun on a machine that has no Node, matching
+# install.ps1. Every JSON edit below runs with the selected runtime.
+$JsRuntime = "node"
+if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
+    if (Get-Command bun -ErrorAction SilentlyContinue) {
+        $JsRuntime = "bun"
+    }
+}
+# Bun reads stdin with `-`; `--input-type=commonjs` is a Node flag.
+$JsStdinArgs = @("--input-type=commonjs")
+if ($JsRuntime -eq "bun") { $JsStdinArgs = @("-") }
+
 $ClaudeDir = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $env:USERPROFILE ".claude" }
 $HooksDir = Join-Path $ClaudeDir "hooks"
 $Settings = Join-Path $ClaudeDir "settings.json"
@@ -47,12 +59,12 @@ Write-Host "Uninstalling caveman hooks..."
 # by hand. The other order left Claude Code pointing at deleted scripts, which
 # is `Cannot find module ...caveman-activate.js` on every session start (#471).
 if (Test-Path $Settings) {
-    if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
+    if (-not (Get-Command $JsRuntime -ErrorAction SilentlyContinue)) {
         # Abort - do NOT fall through to deleting the hook files. settings.json
         # still points at them, and removing them is exactly #471 on every
-        # session start. Same reason the node exit code below aborts.
-        Write-Host "ERROR: 'node' not found - cannot safely edit settings.json." -ForegroundColor Yellow
-        Write-Host "       Nothing was removed. Install node and re-run, or remove the"
+        # session start. Same reason the runtime exit code below aborts.
+        Write-Host "ERROR: 'node' or 'bun' not found - cannot safely edit settings.json." -ForegroundColor Yellow
+        Write-Host "       Nothing was removed. Install Node.js or Bun and re-run, or remove the"
         Write-Host "       caveman SessionStart, SubagentStart, UserPromptSubmit, SessionEnd and statusLine"
         Write-Host "       entries from $Settings by hand first."
         exit 1
@@ -154,15 +166,15 @@ else fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2) + '\n');
 console.log('  Removed ' + removed + ' caveman hook entries from settings.json');
 '@
 
-        # Write the script to a temp file rather than passing it to `node -e`.
+        # Write the script to a temp file rather than passing it to `-e`.
         # PowerShell's native-argument quoting mangles embedded double quotes,
-        # so `node -e "<script>"` truncated at the first one under cmd quoting
+        # so an inline `-e "<script>"` truncated at the first one under cmd quoting
         # (#249); install.ps1 was fixed to this shape in #250 and the
         # uninstaller must not drift back.
         $tmpScript = Join-Path $env:TEMP "caveman-uninstall-$([System.Diagnostics.Process]::GetCurrentProcess().Id).js"
         try {
             [System.IO.File]::WriteAllText($tmpScript, $nodeScript, [System.Text.Encoding]::UTF8)
-            node $tmpScript
+            & $JsRuntime $tmpScript
         } finally {
             if (Test-Path $tmpScript) { Remove-Item $tmpScript -Force }
         }
@@ -193,12 +205,12 @@ console.log('  Removed ' + removed + ' caveman hook entries from settings.json')
             $PreviousEAP = $ErrorActionPreference
             $ErrorActionPreference = "Continue"
             try {
-                # $LASTEXITCODE is 0 from the rewrite above, and a node that cannot be
+                # $LASTEXITCODE is 0 from the rewrite above, and a runtime that cannot be
                 # launched at all leaves it untouched — which would read as "plain JSON"
-                # and delete the backup. Fail safe: only an exit code node itself wrote
+                # and delete the backup. Fail safe: only an exit code the runtime wrote
                 # may clear it.
                 $global:LASTEXITCODE = 1
-                node -e "JSON.parse(require('fs').readFileSync(process.env.CAVEMAN_BAK, 'utf8'))" 2>$null
+                & $JsRuntime -e "JSON.parse(require('fs').readFileSync(process.env.CAVEMAN_BAK, 'utf8'))" 2>$null
                 $BackupIsPlainJson = ($LASTEXITCODE -eq 0)
             } catch {
                 $BackupIsPlainJson = $false  # unreadable probe: keep the backup
@@ -230,7 +242,7 @@ foreach ($hook in $HookFiles) {
             $OwnedManifest = $false
             # ConvertFrom-Json unwraps one-element arrays and accepts comments
             # on newer PowerShell. Use the same strict ownership check as Node.
-            if (Get-Command node -ErrorAction SilentlyContinue) {
+            if (Get-Command $JsRuntime -ErrorAction SilentlyContinue) {
                 $env:CAVEMAN_MANIFEST_PATH = $path
                 try {
                     @'
@@ -238,7 +250,7 @@ try {
   const value = JSON.parse(require('fs').readFileSync(process.env.CAVEMAN_MANIFEST_PATH, 'utf8'));
   process.exit(value && value.type === 'commonjs' && Object.keys(value).length === 1 ? 0 : 1);
 } catch (_) { process.exit(1); }
-'@ | node --input-type=commonjs
+'@ | & $JsRuntime @JsStdinArgs
                     $OwnedManifest = $LASTEXITCODE -eq 0
                 } catch {}
             }
@@ -288,7 +300,7 @@ Write-Host "  claude plugin disable caveman   # Claude Code plugin"
 Write-Host "  gemini extensions uninstall caveman  # Gemini CLI"
 
 # Pin the success status. Every failure path above exits explicitly, so reaching
-# here means success -- but the .bak probe deliberately runs a node that exits 1
+# here means success -- but the .bak probe deliberately runs a runtime that exits 1
 # whenever the backup holds the comments the rewrite dropped, and Windows
 # PowerShell 5.1 (`powershell.exe -File`, still the default shell on Windows)
 # ends a script with the last native command's exit code. A fully successful

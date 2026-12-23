@@ -7,8 +7,8 @@ Choose either one or install both.
 
 | Surface | Minimum runtime |
 |---|---|
-| Skill installer | Node.js 18 |
-| `@caveman-ai/cli` | Node.js 22.13 |
+| Skill installer | Node.js 18 or Bun |
+| `@caveman-ai/cli` | Node.js 22.13 or Bun |
 | Source build | Go version in [`go.mod`](../../go.mod), Node.js, and pnpm |
 | Browser extension development | Node.js plus pinned Playwright dependencies |
 
@@ -22,6 +22,9 @@ Run installer directly from GitHub:
 ```bash
 npx -y github:JuliusBrussee/caveman
 ```
+
+With Bun and no Node, use `bun x --bun github:JuliusBrussee/caveman` instead;
+the same flags follow.
 
 It detects installed agents and installs only matching integrations. List every
 known target:
@@ -63,6 +66,17 @@ Full command reference lives in [`INSTALL.md`](../../INSTALL.md).
 npm install -g @caveman-ai/cli
 caveman setup --install
 ```
+
+With Bun and no Node:
+
+```bash
+bun x --bun @caveman-ai/cli
+```
+
+Setup installs the command with `bun add -g`, falling back to `~/.caveman/cli`
+when the global prefix is not writable. Installer-written hooks name the runtime
+that installed them, so a Bun-only machine does not need Node for activation,
+compression, or routing.
 
 `setup --install` downloads the release checksum manifest and signature. It
 verifies the pinned public key, checks each artifact SHA-256, and installs by

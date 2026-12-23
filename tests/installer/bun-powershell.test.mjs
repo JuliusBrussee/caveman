@@ -101,11 +101,11 @@ test(`${shell || 'PowerShell unavailable'}: requires a runtime and stops before 
   assert.match(r.stderr, /or Bun required/);
   assert.deepEqual(r.calls, []);
 });
-test(`${shell || 'PowerShell unavailable'}: Bun first run leaves the session open and names the Node requirement`, { skip: !shell }, t => {
+test(`${shell || 'PowerShell unavailable'}: Bun first run hands off to the CLI under Bun`, { skip: !shell }, t => {
   const r = run(t, { args: ['--non-interactive'] });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.equal(r.calls.length, 1);
-  assert.match(r.stdout, /needs Node 22\.13\+/);
+  assert.match(r.stdout, /Next: bun x --bun @caveman-ai\/cli@5\.1\.0 setup/);
   assert.match(r.stdout, /session-alive/);
 });
 }

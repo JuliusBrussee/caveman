@@ -101,7 +101,7 @@ import {
   type JSONObject,
   type JSONValue,
 } from "./agent-mcp.js";
-import { portableInvocation } from "./portable-command.js";
+import { portableInvocation, type PortableInvocation } from "./portable-command.js";
 import { ensureModuleBinaries, NoModuleIndexError, readLock } from "./modules/index-file.js";
 import { hardenedGitArgs, hardenedGitEnv } from "./git-safe.js";
 import { nativePipePath } from "./native-pipe.js";
@@ -1697,7 +1697,7 @@ function telemetryInstallChannel(): string {
   const path = fileURLToPath(import.meta.url).replace(/\\/g, "/");
   if (path.includes("/_npx/")) return "npx";
   if (path.includes("/.pnpm/")) return "pnpm";
-  if (path.includes("/.bun/") || path.includes("/bunx-")) return "bun";
+  if (path.includes("/.bun/") || path.includes("/bunx-") || path.includes("/.bunx-")) return "bun";
   if (path.includes("/node_modules/")) return "npm";
   return "source";
 }
@@ -2544,12 +2544,13 @@ function runExternalSkillAdd(rest: string[]) {
   const before = noPixel || listOnly ? new Map<string, string>() : snapshotExternalSkills(roots);
   if (!noPixel && !listOnly && !args.includes("--copy")) args.push("--copy");
 
-  const npx = which("npx");
-  if (!npx) {
+  const bun = Boolean(process.versions.bun);
+  const runner = bun ? process.execPath : which("npx");
+  if (!runner) {
     console.error("caveman skills add: npx not found; install Node.js with npm, then retry");
     process.exit(127);
   }
-  const invocation = portableInvocation(npx, ["--yes", "skills", "add", ...args]);
+  const invocation = portableInvocation(runner, bun ? ["x", "--bun", "skills", "add", ...args] : ["--yes", "skills", "add", ...args]);
   const result = spawnSync(invocation.command, invocation.args, {
     cwd: process.cwd(),
     env: process.env,
@@ -3472,7 +3473,7 @@ async function update(argv: string[] = []) {
   }
   if (cliVersionBehind(current, latest)) {
     console.error(`${mark("warn")} binaries synced for CLI ${current}, but ${latest} is out — update the CLI, then run this again:`);
-    console.error(`  ${cyan("npm install -g @caveman-ai/cli@latest")}`);
+    console.error(`  ${cyan(process.versions.bun ? "bun add -g @caveman-ai/cli@latest" : "npm install -g @caveman-ai/cli@latest")}`);
     process.exit(1);
   }
   console.log(`${mark("ok")} up to date — CLI ${current}, binaries ${BINARY_RELEASE}`);
@@ -4075,7 +4076,8 @@ function onboardFound(agents: OnboardAgent[]): OnboardFound {
 function runnableCommand(): string {
   if (!cliIsEphemeral()) return invokedAs();
   const durable = currentDurableCaveman();
-  return durable ? durableCommandName(durable) : "npx @caveman-ai/cli";
+  if (durable) return durableCommandName(durable);
+  return process.versions.bun ? "bun x --bun @caveman-ai/cli" : "npx @caveman-ai/cli";
 }
 
 // A CLI run by a package runner (npx, bunx, pnpm dlx, yarn dlx) lives in that
@@ -4085,7 +4087,7 @@ function runnableCommand(): string {
 // from a runner never wires: it installs this version for good when it is not
 // installed yet, and has that copy do the wiring. pnpm's cache is
 // %LOCALAPPDATA%\pnpm-cache (or ~\.pnpm-cache) on Windows.
-const EPHEMERAL_PATH = /\/_npx\/|\/\.?pnpm(?:-cache)?\/dlx\/|\/dlx-\d+\/|\/bunx-/;
+const EPHEMERAL_PATH = /\/_npx\/|\/\.?pnpm(?:-cache)?\/dlx\/|\/dlx-\d+\/|\/bunx-|\/\.bunx-[^/]+\//;
 
 function isEphemeralPath(path: string): boolean {
   return EPHEMERAL_PATH.test(path.replace(/\\/g, "/"));
@@ -4100,7 +4102,9 @@ function cliIsEphemeral(): boolean {
   return isEphemeralPath(fileURLToPath(import.meta.url));
 }
 
-// Where a private install lands when the global npm prefix is not writable.
+// Where a private install lands when the global package prefix is not
+// writable. npm and Bun both expose the command through <prefix>/bin; npm on
+// Windows writes it directly in <prefix>, so both are searched there.
 function privateCliPrefix(): string {
   return join(cavemanHome(), "cli");
 }
@@ -4110,11 +4114,22 @@ function privateCliBin(): string {
   return process.platform === "win32" ? privateCliPrefix() : join(privateCliPrefix(), "bin");
 }
 
+// Bun always installs global commands in <prefix>/bin, on every platform.
+function privateCliDirs(): string[] {
+  const dirs = [privateCliBin()];
+  if (process.versions.bun) {
+    const bunBin = join(privateCliPrefix(), "bin");
+    if (!dirs.includes(bunBin)) dirs.push(bunBin);
+  }
+  return dirs;
+}
+
 // Every caveman command that outlives this process: the ones on PATH outside
 // a runner's cache, then (withPrivate) the private install.
 function durableCavemen(withPrivate = true): string[] {
   const found: string[] = [];
-  for (const dir of [...(process.env.PATH ?? "").split(delimiter), ...(withPrivate ? [privateCliBin()] : [])]) {
+  const dirs = [...(process.env.PATH ?? "").split(delimiter), ...(withPrivate ? privateCliDirs() : [])];
+  for (const dir of dirs) {
     if (!dir || isEphemeralPath(dir)) continue;
     let stableDir = dir;
     if (FNM_MULTISHELL.test(dir)) {
@@ -4135,13 +4150,27 @@ function durableCaveman(): string | null {
   return durableCavemen()[0] ?? null;
 }
 
+// Run a durable caveman command. Under Bun a POSIX `caveman` link still points
+// at a JavaScript file whose shebang names Node, which a Bun-only machine does
+// not have; Bun runs that file directly. Native executables and Windows shims
+// keep the portable path.
+function durableInvocation(command: string, args: readonly string[]): PortableInvocation {
+  if (process.versions.bun && process.platform !== "win32") {
+    try {
+      const target = realpathSync(command);
+      if (/\.[cm]?js$/.test(target)) return { command: process.execPath, args: [target, ...args] };
+    } catch { /* not a readable script: run it as found */ }
+  }
+  return portableInvocation(command, args);
+}
+
 // The installed caveman of this very version, which is the one a runner hands
 // its wiring to: an older install would write an older wiring.
 function currentDurableCaveman(): string | null {
   const version = cliVersion();
   for (const candidate of durableCavemen()) {
     try {
-      const invocation = portableInvocation(candidate, ["--version"]);
+      const invocation = durableInvocation(candidate, ["--version"]);
       const run = spawnSync(invocation.command, invocation.args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 10_000, windowsHide: true });
       if (run.status === 0 && (JSON.parse(run.stdout) as { version?: unknown }).version === version) return candidate;
     } catch { /* not this one */ }
@@ -4157,7 +4186,46 @@ function durableCommandName(durable: string): string {
 }
 
 function durableCliInstallCommand(): string {
-  return `npm install -g @caveman-ai/cli@${cliVersion()}`;
+  return process.versions.bun
+    ? `bun add -g @caveman-ai/cli@${cliVersion()}`
+    : `npm install -g @caveman-ai/cli@${cliVersion()}`;
+}
+
+// Bun links a global package's bin to its JavaScript file unchanged, shebang
+// included. That shebang names Node, which a Bun-only machine does not have,
+// so typing `caveman` would fail even though Bun installed it. Replace the
+// link with a small launcher that runs the same file under Bun. Only our own
+// linked script is touched; a foreign command, a Windows shim or an existing
+// launcher stays as it is.
+export function wrapBunInstalledCommand(command: string): void {
+  if (!process.versions.bun || process.platform === "win32") return;
+  try {
+    if (!lstatSync(command).isSymbolicLink()) return;
+    const script = realpathSync(command);
+    if (!/\.[cm]?js$/.test(script) || !script.includes("@caveman-ai")) return;
+    const launcher = `#!/bin/sh\nexec ${hookExecutableInvocation(process.execPath, script)} "$@"\n`;
+    // Write beside the link and rename over it: a failure mid-write must not
+    // leave the user without a `caveman` command.
+    const temp = `${command}.tmp-${process.pid}`;
+    try {
+      writeFileSync(temp, launcher, { mode: 0o755 });
+      renameSync(temp, command);
+    } catch (error) {
+      try { unlinkSync(temp); } catch { /* already gone */ }
+      throw error;
+    }
+  } catch { /* not a script link: leave it alone */ }
+}
+
+// Bun's global bin for an install environment, so the link it just wrote can
+// be replaced by a launcher that runs under Bun.
+function bunGlobalBin(env: NodeJS.ProcessEnv): string | null {
+  try {
+    const run = spawnSync(process.execPath, ["pm", "bin", "-g"], { env, encoding: "utf8", timeout: 10_000, windowsHide: true });
+    return run.status === 0 ? run.stdout.trim() || null : null;
+  } catch {
+    return null;
+  }
 }
 
 // The installed CLI applies the setup that was confirmed here, so every path
@@ -4170,7 +4238,7 @@ function applyWithDurableCli(selection: Record<string, boolean>, agents: string[
   // ponytail: flags only add agents and set modules; unticking an agent that
   // is already wired, from an npx run, still needs `caveman setup` afterwards.
   const argv = ["setup", "--yes", ...(on.length ? ["--only", on.join(",")] : ["--skip", Object.keys(selection).join(",")]), "--agents", agents.join(",") || "none"];
-  const invocation = portableInvocation(durable, argv);
+  const invocation = durableInvocation(durable, argv);
   return new Promise((resolve) => {
     const child = spawn(invocation.command, invocation.args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
     const problems: string[] = [];
@@ -4198,39 +4266,64 @@ function applyWithDurableCli(selection: Record<string, boolean>, agents: string[
   });
 }
 
-// Installs this CLI version with npm: globally, or under ~/.caveman/cli when
-// the global prefix is not writable (a system Node) or still holds another
-// version. Returns the command hints should name. Throws when neither works:
-// nothing is wired then.
+// Installs this CLI version with the active package manager (Bun under Bun,
+// npm under Node): globally, or under ~/.caveman/cli when the global prefix is
+// not writable (a system Node) or still holds another version. Returns the
+// command hints should name. Throws when neither works: nothing is wired then.
 async function installDurableCli(): Promise<string> {
-  const npm = which("npm");
-  if (!npm) throw new Error("npm not found: install the CLI yourself (npm install -g @caveman-ai/cli), then run caveman setup");
-  // npm's stderr, or an `npm error` line of ours when npm could not be
+  const bun = Boolean(process.versions.bun);
+  const manager = bun ? process.execPath : which("npm");
+  const name = bun ? "bun" : "npm";
+  const hint = durableCliInstallCommand();
+  if (!manager) throw new Error(bun
+    ? `bun not found: install the CLI yourself (${hint}), then run caveman setup`
+    : "npm not found: install the CLI yourself (npm install -g @caveman-ai/cli), then run caveman setup");
+  // The manager's stderr, or an `error` line of ours when it could not be
   // started or did not finish (a registry that never answers).
-  const timedOut = "npm error npm did not finish: is the npm registry reachable?";
-  const run = (extra: string[]) => new Promise<string>((resolve) => {
+  const timedOut = bun
+    ? "bun error bun did not finish: is the package registry reachable?"
+    : "npm error npm did not finish: is the npm registry reachable?";
+  const run = (extra: string[], env?: NodeJS.ProcessEnv) => new Promise<string>((resolve) => {
     try {
-      const invocation = portableInvocation(npm, ["install", "-g", ...extra, "--no-audit", "--no-fund", `@caveman-ai/cli@${cliVersion()}`]);
-      const child = spawn(invocation.command, invocation.args, { stdio: ["ignore", "ignore", "pipe"], windowsHide: true });
+      const argv = bun
+        ? ["add", "-g", ...extra, `@caveman-ai/cli@${cliVersion()}`]
+        : ["install", "-g", ...extra, "--no-audit", "--no-fund", `@caveman-ai/cli@${cliVersion()}`];
+      const invocation = portableInvocation(manager, argv, process.platform, env ?? process.env);
+      const child = spawn(invocation.command, invocation.args, { env, stdio: ["ignore", "ignore", "pipe"], windowsHide: true });
       let stderr = "";
       let killed = false;
       const timer = setTimeout(() => { killed = true; child.kill(); }, Number(process.env.CAVE_NPM_INSTALL_TIMEOUT_MS) || 180_000);
       child.stderr.on("data", (chunk: Buffer) => { stderr += chunk.toString("utf8"); });
-      child.once("error", (error) => { clearTimeout(timer); resolve(`npm error ${error.message}`); });
+      child.once("error", (error) => { clearTimeout(timer); resolve(`${name} error ${error.message}`); });
       child.once("close", () => { clearTimeout(timer); resolve(killed ? timedOut : stderr); });
     } catch (error) {
-      resolve(`npm error ${error instanceof Error ? error.message : String(error)}`);
+      resolve(`${name} error ${error instanceof Error ? error.message : String(error)}`);
     }
   });
   const global = await run([]);
+  if (global !== timedOut) {
+    const bin = bun ? bunGlobalBin(process.env) : null;
+    if (bin) for (const name of ["caveman", "cave"]) wrapBunInstalledCommand(join(bin, name));
+  }
   let found = currentDurableCaveman();
   if (found) return durableCommandName(found);
   // A registry that did not answer will not answer a second try either.
-  const local = global === timedOut ? "" : await run(["--prefix", privateCliPrefix()]);
+  const privateEnv = bun ? { ...process.env, BUN_INSTALL: privateCliPrefix() } : undefined;
+  const local = global === timedOut
+    ? ""
+    : bun
+      ? await run([], privateEnv)
+      : await run(["--prefix", privateCliPrefix()]);
+  if (bun) {
+    const bin = bunGlobalBin(privateEnv!);
+    if (bin) for (const name of ["caveman", "cave"]) wrapBunInstalledCommand(join(bin, name));
+  }
   found = currentDurableCaveman();
   if (found) return durableCommandName(found);
-  const why = `${local}\n${global}`.split("\n").map((line) => line.trim()).find((line) => /^npm (?:error|ERR!)/.test(line)) ?? "npm install failed";
-  throw new Error(`could not install the caveman command (${why.replace(/^npm (?:error|ERR!)\s*/, "")}) · run ${durableCliInstallCommand()}, then caveman setup`);
+  const why = `${local}\n${global}`.split("\n").map((line) => line.trim())
+    .find((line) => /^(?:npm (?:error|ERR!)|bun error|error:)/.test(line)) ?? `${name} install failed`;
+  const detail = why.replace(/^npm (?:error|ERR!)\s*/, "").replace(/^bun error\s*/, "").replace(/^error:\s*/, "");
+  throw new Error(`could not install the caveman command (${detail}) · run ${hint}, then caveman setup`);
 }
 
 // From a runner: the handoff setup uses. `command` is set when this version
@@ -8228,12 +8321,13 @@ export function nativeHookInvocation(
   return invocation;
 }
 
-// The node a bridge hook names. Homebrew's process.execPath is the versioned
-// Cellar path `brew upgrade` deletes; PATH's node, when it is this same binary
-// (/opt/homebrew/bin/node), survives the upgrade. fnm's multishell links are
-// per-shell temp paths that vanish with the shell, so never those.
+// The JavaScript runtime a bridge hook names. Under Bun that is this Bun
+// executable; under Node, Homebrew's process.execPath is the versioned Cellar
+// path `brew upgrade` deletes and PATH's node survives it when it is this same
+// binary (/opt/homebrew/bin/node). fnm's multishell links are per-shell temp
+// paths that vanish with the shell, so never those.
 function stableNodePath(): string {
-  const onPath = which("node");
+  const onPath = which(process.versions.bun ? "bun" : "node");
   return onPath && !FNM_MULTISHELL.test(onPath) && samePath(onPath, process.execPath) ? onPath : process.execPath;
 }
 
@@ -8371,8 +8465,10 @@ function hookCommandBasename(token: string): string {
 function isCavemanCliInvocation(tokens: string[]): boolean {
   const executable = hookCommandBasename(tokens[0] ?? "");
   if (executable === "caveman" || executable === "cave") return true;
-  // `node <npm's caveman link>` is what cavemanBinForHook writes now.
-  return executable === "node" && ["index.js", "caveman", "cave"].includes(hookCommandBasename(tokens[1] ?? ""));
+  // `node <npm's caveman link>` is what cavemanBinForHook writes under Node;
+  // `bun <the same link>` is its Bun form.
+  return (executable === "node" || executable === "bun")
+    && ["index.js", "caveman", "cave"].includes(hookCommandBasename(tokens[1] ?? ""));
 }
 
 function managedHookIdentity(command: string): string | undefined {
@@ -8380,8 +8476,9 @@ function managedHookIdentity(command: string): string | undefined {
   if (!tokens) return undefined;
 
   const executable = hookCommandBasename(tokens[0] ?? "");
-  const nodeScript = executable === "node" ? hookCommandBasename(tokens[1] ?? "") : undefined;
-  const argsStart = executable === "node" ? 2 : 1;
+  const scriptRuntime = executable === "node" || executable === "bun";
+  const nodeScript = scriptRuntime ? hookCommandBasename(tokens[1] ?? "") : undefined;
+  const argsStart = scriptRuntime ? 2 : 1;
   const args = tokens.slice(argsStart);
   const agent = args[1];
   const nativeAgent = agent === "claude" || agent === "codex" || agent === "gemini";
@@ -14132,7 +14229,7 @@ async function syncLocalSavings(cfg: Config): Promise<SyncOutcome> {
     ({ DatabaseSync } = await import("node:sqlite"));
   } catch {
     throw new Error(
-      `caveman sync requires Node >= 22.13 (it reads the local spend store via node:sqlite); you are running Node ${process.versions.node}`,
+      `caveman sync requires Node >= 22.13 or Bun with node:sqlite (it reads the local spend store); you are running ${process.versions.bun ? `Bun ${process.versions.bun}` : `Node ${process.versions.node}`}`,
     );
   } finally {
     process.emitWarning = emitWarning;
@@ -14704,11 +14801,14 @@ function nativeMcpRegistered(agent: "claude" | "codex" | "hermes" | "gemini" | "
 }
 
 // resolveMcpCommand decides how to launch the caveman MCP server, in order:
-// CAVEMAN_MCP_BIN, `caveman-mcp` on PATH or ~/.caveman/bin, else `npx -y
-// caveman-mcp`. The returned argv is what gets written into each agent's MCP config.
+// CAVEMAN_MCP_BIN, `caveman-mcp` on PATH or ~/.caveman/bin, else the active
+// package runner (`bun x --bun caveman-mcp` under Bun, `npx -y caveman-mcp`
+// under Node). The returned argv is what gets written into each agent's MCP
+// config.
 function resolveMcpCommand(): { command: string; args: string[] } {
   const bin = cavemanBin("caveman-mcp", "CAVEMAN_MCP_BIN");
   if (bin !== "caveman-mcp" || which(bin)) return mcpServerLaunch(bin, []);
+  if (process.versions.bun) return { command: stableNodePath(), args: ["x", "--bun", "caveman-mcp"] };
   const npx = which("npx");
   if (npx) return mcpServerLaunch(npx, ["-y", "caveman-mcp"]);
   return { command: "caveman-mcp", args: [] };
@@ -18008,7 +18108,8 @@ function cavemanHookTarget(): { executable: string; script?: string } {
   // no fallback node: doctor flags it once an upgrade removes it; --fix re-renders.
   let script = false;
   try {
-    script = hookCommandBasename(process.execPath) === "node" && /\.[cm]?js$/.test(realpathSync(command));
+    const selfRuntime = hookCommandBasename(process.execPath);
+    script = (selfRuntime === "node" || selfRuntime === "bun") && /\.[cm]?js$/.test(realpathSync(command));
   } catch { /* unresolvable: run it as found */ }
   return script ? { executable: stableNodePath(), script: command } : { executable: command };
 }

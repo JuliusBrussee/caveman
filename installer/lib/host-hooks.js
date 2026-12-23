@@ -38,15 +38,18 @@ function hookScriptPath(root) {
   return path.join(root, PAYLOAD_DIR, 'hooks', HOOK_SCRIPT);
 }
 
-// `node` is the absolute path on POSIX: GUI hosts on macOS start without the
-// shell PATH (same reason the Claude hooks bake it, #805). Windows GUI apps
+// The runtime is an absolute path on POSIX: GUI hosts on macOS start without
+// the shell PATH (same reason the Claude hooks bake it, #805). Windows GUI apps
 // inherit the user PATH, and a quoted leading path is a string, not a command,
-// in PowerShell — so Windows keeps bare `node` and quotes only the script.
-function hookCommand(root, host, node, platform = process.platform) {
+// in PowerShell — so Windows uses the bare runtime name and quotes the script.
+function hookCommand(root, host, runtime, platform = process.platform) {
   const script = hookScriptPath(root);
-  if (platform === 'win32') return `node "${script}" ${host}`;
+  if (platform === 'win32') {
+    const executable = /(?:^|[\\/])bun(?:\.exe)?$/i.test(runtime) ? 'bun' : 'node';
+    return `${executable} "${script}" ${host}`;
+  }
   const sq = (value) => `'${String(value).replace(/'/g, `'\\''`)}'`;
-  return `${sq(node)} ${sq(script)} ${host}`;
+  return `${sq(runtime)} ${sq(script)} ${host}`;
 }
 
 module.exports = { PAYLOAD_DIR, payloadOperation, hookScriptPath, hookCommand };

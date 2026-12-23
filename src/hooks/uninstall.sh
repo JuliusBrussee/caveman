@@ -5,6 +5,15 @@
 #   or:  bash <(curl -s https://raw.githubusercontent.com/JuliusBrussee/caveman/main/src/hooks/uninstall.sh)
 set -e
 
+# Prefer node; fall back to Bun on a machine that has no Node, matching
+# install.sh. Every JSON edit below runs with the selected runtime.
+JS_RUNTIME=node
+if ! command -v node >/dev/null 2>&1; then
+  if command -v bun >/dev/null 2>&1; then
+    JS_RUNTIME=bun
+  fi
+fi
+
 CLAUDE_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 HOOKS_DIR="$CLAUDE_DIR/hooks"
 SETTINGS="$CLAUDE_DIR/settings.json"
@@ -45,13 +54,13 @@ echo "Uninstalling caveman hooks..."
 # by hand. The other order left Claude Code pointing at deleted scripts, which
 # is `Cannot find module …caveman-activate.js` on every session start (#471).
 if [ -f "$SETTINGS" ]; then
-  # Require node for the same reason install.sh does — safe JSON editing
-  if ! command -v node >/dev/null 2>&1; then
+  # Require node or Bun for the same reason install.sh does — safe JSON editing
+  if ! command -v "$JS_RUNTIME" >/dev/null 2>&1; then
     # Abort — do NOT fall through to deleting the hook files. settings.json
     # still points at them, and removing them is exactly #471 on every
-    # session start. Same reason the node -e failure above exits non-zero.
-    echo "ERROR: 'node' not found — cannot safely edit settings.json."
-    echo "       Nothing was removed. Install node and re-run, or remove the"
+    # session start. Same reason the runtime failure above exits non-zero.
+    echo "ERROR: 'node' or 'bun' not found — cannot safely edit settings.json."
+    echo "       Nothing was removed. Install Node.js or Bun and re-run, or remove the"
     echo "       caveman SessionStart, SubagentStart, UserPromptSubmit, SessionEnd and statusLine"
     echo "       entries from $SETTINGS by hand first."
     exit 1
@@ -64,7 +73,7 @@ if [ -f "$SETTINGS" ]; then
     fi
 
     # Pass paths via env vars — avoids shell injection if $HOME contains single quotes
-    CAVEMAN_SETTINGS="$SETTINGS" CAVEMAN_SETTINGS_HELPER="$SETTINGS_HELPER" node -e "
+    CAVEMAN_SETTINGS="$SETTINGS" CAVEMAN_SETTINGS_HELPER="$SETTINGS_HELPER" "$JS_RUNTIME" -e "
       const fs = require('fs');
       const settingsPath = process.env.CAVEMAN_SETTINGS;
       // A settings.json with // comments is valid for Claude Code but not for
@@ -159,7 +168,7 @@ fi
 REMOVED_FILES=0
 for hook in "${HOOK_FILES[@]}"; do
   if [ -f "$HOOKS_DIR/$hook" ]; then
-    if [ "$hook" = "package.json" ] && ! node -e '
+    if [ "$hook" = "package.json" ] && ! "$JS_RUNTIME" -e '
       try {
         const value = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
         process.exit(value && value.type === "commonjs" && Object.keys(value).length === 1 ? 0 : 1);
@@ -182,7 +191,7 @@ fi
 # user's (or install's pre-caveman copy) and stays. So does ours when it is the
 # only copy of comments the rewrite dropped, i.e. when it is not plain JSON.
 if [ "$BACKUP_MADE" = 1 ] && [ -f "$SETTINGS.bak" ] \
-   && CAVEMAN_BAK="$SETTINGS.bak" node -e "JSON.parse(require('fs').readFileSync(process.env.CAVEMAN_BAK, 'utf8'))" 2>/dev/null; then
+   && CAVEMAN_BAK="$SETTINGS.bak" "$JS_RUNTIME" -e "JSON.parse(require('fs').readFileSync(process.env.CAVEMAN_BAK, 'utf8'))" 2>/dev/null; then
   rm "$SETTINGS.bak"
   echo "  Removed: $SETTINGS.bak"
 fi
