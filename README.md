@@ -260,10 +260,10 @@ Works in Claude Code, OpenCode, and Codex on a ChatGPT login, with API keys, Cla
 | Input | Raw | What agents type now | Block |
 |---|---:|---:|---:|
 | `go test -v ./...`, 326 tests | 10,561 | 397 · `\| tail -20` | **76** · `test-summary` |
-| 1.4 MB JSON file | 251,893 | 236 · their own heredoc | **227** · `json-peek` |
+| GitHub REST API JSON, 14.3 MB | 2,745,352 | **34** · their own heredoc | 287 · `json-peek` |
 | 366-line Go file | 3,111 | **250** · `grep -n` | 489 · `grep-defs` |
 
-Tokens the agent reads back. In one week, agents on one machine wrote the same script [394 times](https://github.com/caveman-ai/blocks#one-script-written-394-times-in-a-week). [Purdue](https://arxiv.org/abs/2609.30725) measured the habit at up to 9.57% of task cost. `grep-defs` loses to a bare grep; row stays. [Method](https://github.com/caveman-ai/blocks#blocks-against-what-agents-type-now)
+Tokens the agent reads back. In one week, agents on one machine wrote the same script [394 times](https://github.com/caveman-ai/blocks#one-script-written-394-times-in-a-week). [Purdue](https://arxiv.org/abs/2609.30725) measured the habit at up to 9.57% of task cost. The heredoc and a bare grep win two rows; the rows stay. [Method](https://github.com/caveman-ai/blocks#blocks-against-what-agents-type-now)
 
 Comes with caveman. Eight blocks ready: `json-peek` · `jsonl-stats` · `test-summary` · `first-error` · `wait-for` · `grep-defs` · `http-json` · `replace-in-file`. When the agent starts typing a script a block already covers, it gets one line: use the block. Never denies or rewrites a command.
 
@@ -329,7 +329,6 @@ You ship an agent. Every run costs money. Is it good? Is it cheap? Which change 
 |---|---|
 | **Observability** | Every run traced to the work and what it cost. Sets itself up from your repo, your keys, and the logs or OpenTelemetry you already have |
 | **Evals** | Grades how good the answers are, on your own tasks, from your real traffic |
-| **Autopilot** | Proposes a cheaper change, tests it on your recorded work, ships only when the evals say answers are still as good. You approve the pull request |
 | **Proof** | Every number says if it is measured, inferred, or verified. A saving counts only after real traffic shows it |
 
 <p align="center">
