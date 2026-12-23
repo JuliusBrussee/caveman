@@ -12,3 +12,9 @@ packages:
   - "packages/subagent-tax"
   - "shrink"
   - "skills/caveman-learn"
+
+# Parent-scoped pins for transitive packages whose parent locks an exact
+# version with a published advisory. Drop each line once the parent moves past it.
+overrides:
+  # Pi 1.6.0 pins 11.0.3 (GHSA-cf2h-pxjq-68xw, GHSA-c859-jr93-m5j4, GHSA-hqmv-qgp3-jx75).
+  "@earendil-works/pi-coding-agent>minimatch": 11.0.13
