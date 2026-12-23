@@ -24,6 +24,7 @@ Environment:
 
 from __future__ import annotations
 
+import math
 import os
 import statistics
 import sys
@@ -135,6 +136,7 @@ def main() -> None:
     print("_Savings = `1 - skill_tokens / terse_tokens` per prompt._")
     if "usage" in data:
         print_usage(data["usage"])
+        print_net_savings(data["usage"])
     print(f"_Source: {SNAPSHOT.name}. Refresh with `python evals/llm_run.py`._")
 
 
@@ -174,6 +176,59 @@ def print_usage(usage: dict) -> None:
         "(input + cache-creation + cache-read tokens) of the skill arm minus the "
         "terse arm; the baseline arm runs Claude Code's default system prompt, "
         "so its input is not comparable._"
+    )
+
+
+def break_even_turns(input_added: float, output_saved: float) -> str:
+    """Turns needed for per-turn output savings to offset one-time skill input overhead."""
+    if input_added <= 0:
+        return "1"
+    if output_saved <= 0:
+        return "never"
+    return str(math.ceil(input_added / output_saved))
+
+
+def fmt_cost_delta(delta_usd: float) -> str:
+    sign = "−" if delta_usd < 0 else "+"
+    return f"{sign}${abs(delta_usd):.4f}"
+
+
+def print_net_savings(usage: dict) -> None:
+    terse = usage["__terse__"]
+    print()
+    print("**Net session delta vs terse control (output saved minus input added):**")
+    print()
+    print("| Skill | Output saved, median | Net tokens, median | Net tokens, total | Cost delta (total) | Break-even turns |")
+    print("|-------|----------------------|--------------------|-------------------|--------------------|------------------|")
+    rows = []
+    for skill, cells in usage.items():
+        if skill in ("__baseline__", "__terse__"):
+            continue
+        out_saved = [t["output_tokens"] - s["output_tokens"] for s, t in zip(cells, terse)]
+        in_added = [billed_input(s) - billed_input(t) for s, t in zip(cells, terse)]
+        net = [saved - added for saved, added in zip(out_saved, in_added)]
+        med_out_saved = statistics.median(out_saved)
+        med_in_added = statistics.median(in_added)
+        med_net = statistics.median(net)
+        total_net = sum(net)
+        has_cost = any(c.get("total_cost_usd", 0) > 0 for c in (*cells, *terse))
+        cost_delta = (
+            fmt_cost_delta(sum(s.get("total_cost_usd", 0.0) - t.get("total_cost_usd", 0.0) for s, t in zip(cells, terse)))
+            if has_cost
+            else "—"
+        )
+        turns = break_even_turns(med_in_added, med_out_saved)
+        rows.append((skill, med_out_saved, med_net, total_net, cost_delta, turns))
+
+    for skill, med_out_saved, med_net, total_net, cost_delta, turns in sorted(rows, key=lambda r: -r[2]):
+        print(
+            f"| **{skill}** | {med_out_saved:+.0f} | {med_net:+.0f} | {total_net:+d} | {cost_delta} | {turns} |"
+        )
+    print()
+    print(
+        "_Net tokens = `(terse_out - skill_out) - (skill_in - terse_in)` (positive = net token saving, "
+        "negative = net loss). Break-even turns = `ceil(median_input_added / median_output_saved)` assuming "
+        "skill overhead is paid once; real multi-turn sessions also depend on prompt-cache hits and rule re-injection._"
     )
 
 
