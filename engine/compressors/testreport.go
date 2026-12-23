@@ -746,10 +746,24 @@ func parseCargoTest(input []byte) (*testReport, error) {
 		curFailName = ""
 		curFailLines = curFailLines[:0]
 	}
-	for _, raw := range lines {
+	for i, raw := range lines {
 		trimmed := strings.TrimSpace(raw)
 		if trimmed == "failures:" {
-			inFailures = true
+			switch {
+			case inFailures && curFailName != "" && cargoFailureSummaryAt(lines, i):
+				// libtest closes the per-test stdout details with a second
+				// `failures:` header listing the failed test names before
+				// `test result:`. Flush here so that name list and header are
+				// not appended to the last failure's message.
+				flushFail()
+				inFailures = false
+			case inFailures && curFailName != "":
+				// A test's captured stdout printed `failures:` itself; keep it
+				// as part of the failure detail.
+				curFailLines = append(curFailLines, raw)
+			default:
+				inFailures = true
+			}
 			continue
 		}
 		if strings.HasPrefix(trimmed, "test result:") {
@@ -772,7 +786,11 @@ func parseCargoTest(input []byte) (*testReport, error) {
 				report.Passed++
 			case strings.HasSuffix(trimmed, " ... FAILED"):
 				report.Failed++
-			case strings.HasSuffix(trimmed, " ... ignored"):
+			case strings.HasSuffix(trimmed, " ... ignored"),
+				strings.Contains(trimmed, " ... ignored, "):
+				// #[ignore = "reason"] makes libtest print
+				// `test name ... ignored, reason`. The old suffix-only match
+				// dropped those tests from the summary entirely.
 				report.Skipped++
 			}
 		}
@@ -783,4 +801,28 @@ func parseCargoTest(input []byte) (*testReport, error) {
 		return nil, fmt.Errorf("too few cargo test results (%d)", total)
 	}
 	return report, nil
+}
+
+// cargoFailureSummaryAt reports whether lines[i] opens libtest's closing
+// summary block — `failures:` followed by indented test names and then
+// `test result:` — as opposed to a test's own stdout line that happens to read
+// `failures:`. Requiring the trailing `test result:` keeps captured output
+// from cutting a failure detail block short.
+func cargoFailureSummaryAt(lines []string, i int) bool {
+	names := 0
+	for j := i + 1; j < len(lines); j++ {
+		trimmed := strings.TrimSpace(lines[j])
+		if trimmed == "" {
+			continue
+		}
+		if strings.HasPrefix(trimmed, "test result:") {
+			return names > 0
+		}
+		// Summary entries are indented; anything else is not the closing list.
+		if !strings.HasPrefix(lines[j], " ") && !strings.HasPrefix(lines[j], "\t") {
+			return false
+		}
+		names++
+	}
+	return false
 }

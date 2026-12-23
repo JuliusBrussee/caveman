@@ -124,6 +124,31 @@ func jestMixed() []byte {
 }`)
 }
 
+// cargo test plain-text fixture
+
+func cargoTestMixed() []byte {
+	return []byte("   Compiling demo v0.1.0 (/tmp/demo)\n" +
+		"    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.05s\n" +
+		"     Running unittests src/lib.rs (target/debug/deps/demo-abc123)\n\n" +
+		"running 6 tests\n" +
+		"test math::adds ... ok\n" +
+		"test math::subtracts ... ok\n" +
+		"test math::divides ... FAILED\n" +
+		"test math::legacy ... ignored, waiting on #42\n" +
+		"test math::old ... ignored\n" +
+		"test math::skips ... ok\n\n" +
+		"failures:\n\n" +
+		"---- math::divides stdout ----\n" +
+		"thread 'math::divides' panicked at src/lib.rs:14:9:\n" +
+		"assertion `left == right` failed\n" +
+		"  left: 4\n" +
+		" right: 5\n" +
+		"note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n\n" +
+		"failures:\n" +
+		"    math::divides\n\n" +
+		"test result: FAILED. 3 passed; 1 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s\n")
+}
+
 // Test format parsing
 
 func TestTestReportJUnitXML(t *testing.T) {
@@ -538,6 +563,7 @@ func TestTestReportDetectedShapesCompress(t *testing.T) {
 		{"ansi-colored junit", "<testsuite name=\"inventory\">\n" + junitCases(80, true) + "</testsuite>", "TEST SUMMARY: 72 passed, 8 failed"},
 		// PHPUnit nests a suite per class inside a suite per directory.
 		{"phpunit nested suites", "<?xml version=\"1.0\"?>\n<testsuites><testsuite name=\"all\"><testsuite name=\"Unit\">\n" + junitCases(40, false) + "</testsuite><testsuite name=\"Feature\">\n" + junitCases(40, false) + "</testsuite></testsuite></testsuites>", "TEST SUMMARY: 72 passed, 8 failed"},
+		{"cargo test mixed", string(cargoTestMixed()), "TEST SUMMARY: 3 passed, 1 failed, 2 skipped"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -566,10 +592,11 @@ func TestTestReportDetectionRequiresParse(t *testing.T) {
 	e := engine.New(nil, nil)
 	full := string(junitSingleSuite())
 	for name, input := range map[string]string{
-		"truncated junit":    full[:len(full)/2],
-		"zero-test junit":    `<testsuite tests="0" failures="0"/>`,
-		"zero-test pytest":   `{"exitcode": 5, "tests": []}`,
-		"pytest wrong types": `{"exitcode": "1", "tests": [{"outcome": "failed"}]}`,
+		"truncated junit":     full[:len(full)/2],
+		"zero-test junit":     `<testsuite tests="0" failures="0"/>`,
+		"zero-test pytest":    `{"exitcode": 5, "tests": []}`,
+		"pytest wrong types":  `{"exitcode": "1", "tests": [{"outcome": "failed"}]}`,
+		"too few cargo tests": "running 2 tests\ntest a ... ok\ntest b ... ignored, reason\ntest result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := e.Detect([]byte(input)); got == engine.TypeTestReport {
@@ -788,6 +815,86 @@ func TestTestReportStackTrimming(t *testing.T) {
 	}
 	if !bytes.Contains(out2, []byte("frame5.go:5")) {
 		t.Error("expected last frame")
+	}
+}
+
+func TestTestReportCargoTest(t *testing.T) {
+	c := compressors.NewTestReport()
+	out, ok := c.Compress(cargoTestMixed())
+	if !ok {
+		t.Fatal("expected cargo test output to compress")
+	}
+	for _, want := range []string{
+		"TEST SUMMARY: 3 passed, 1 failed, 2 skipped",
+		"FAILED: math::divides",
+		"panicked at src/lib.rs:14:9",
+		"assertion `left == right` failed",
+		"left: 4",
+		"right: 5",
+	} {
+		if !bytes.Contains(out, []byte(want)) {
+			t.Errorf("cargo summary missing %q:\n%s", want, out)
+		}
+	}
+	if bytes.Contains(out, []byte("failures:")) {
+		t.Errorf("libtest closing failures header/name list leaked into the failure detail:\n%s", out)
+	}
+	for _, collapsed := range []string{"test math::adds ... ok", "test math::skips ... ok"} {
+		if bytes.Contains(out, []byte(collapsed)) {
+			t.Errorf("passing cargo test line %q was not collapsed:\n%s", collapsed, out)
+		}
+	}
+}
+
+// #[ignore = "reason"] makes libtest print `test name ... ignored, reason`.
+// The suffix-only check missed those lines, dropping the tests from the summary
+// and, for small suites, pushing the total under the four-test floor so the
+// whole report passed through as plain text.
+func TestTestReportCargoIgnoredWithReasonStillCounts(t *testing.T) {
+	c := compressors.NewTestReport()
+	raw := []byte("running 4 tests\n" +
+		"test a ... ok\n" +
+		"test b ... ignored, needs docker\n" +
+		"test c ... ignored, flaky on CI\n" +
+		"test d ... ok\n\n" +
+		"test result: ok. 2 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s\n")
+	out, ok := c.Compress(raw)
+	if !ok {
+		t.Fatal("expected cargo output with ignored reasons to compress")
+	}
+	if !bytes.Contains(out, []byte("TEST SUMMARY: 2 passed, 2 skipped")) {
+		t.Errorf("ignored-with-reason tests missing from summary:\n%s", out)
+	}
+}
+
+// A test's captured stdout can itself contain a line reading `failures:`.
+// Only the closing `failures:` header followed by indented names and
+// `test result:` ends the detail block; captured output after a plain
+// `failures:` line must stay verbatim in the failure message.
+func TestTestReportCargoKeepsCapturedFailuresLine(t *testing.T) {
+	c := compressors.NewTestReport()
+	raw := []byte("running 4 tests\n" +
+		"test a ... ok\n" +
+		"test b ... FAILED\n" +
+		"test c ... ok\n" +
+		"test d ... ok\n\n" +
+		"failures:\n\n" +
+		"---- b stdout ----\n" +
+		"failures:\n" +
+		"    not a summary header\n" +
+		"assertion failed: expected 7\n\n" +
+		"failures:\n" +
+		"    b\n\n" +
+		"test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n")
+	out, ok := c.Compress(raw)
+	if !ok {
+		t.Fatal("expected cargo test output to compress")
+	}
+	if !bytes.Contains(out, []byte("assertion failed: expected 7")) {
+		t.Errorf("captured output after a `failures:` line was dropped:\n%s", out)
+	}
+	if got := bytes.Count(out, []byte("failures:")); got != 1 {
+		t.Errorf("closing failures header leaked into the failure detail (%d occurrences):\n%s", got, out)
 	}
 }
 
