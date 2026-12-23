@@ -32,6 +32,7 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/JuliusBrussee/caveman/engine"
 	"github.com/JuliusBrussee/caveman/engine/ccr"
@@ -594,7 +595,11 @@ func firstSentence(s string, maxLen int) string {
 		return s[:idx+1]
 	}
 	if len(s) > maxLen {
-		return s[:maxLen-3] + "..."
+		cut := max(maxLen-3, 0)
+		for cut > 0 && !utf8.RuneStart(s[cut]) {
+			cut--
+		}
+		return s[:cut] + "..."
 	}
 	return s
 }
