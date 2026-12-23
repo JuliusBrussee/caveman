@@ -18,7 +18,7 @@ google-genai==3.3.0
 strands-agents==1.57.0
 agno==3.0.11
 crewai==1.15.22
-pydantic-ai-slim==2.49.0
+pydantic-ai-slim==2.53.0
 autogen-agentchat==0.7.5
 autogen-core==0.7.5
 autogen-ext==0.7.5
