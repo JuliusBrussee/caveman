@@ -284,6 +284,20 @@ class CompressSafetyTests(unittest.TestCase):
         # Frontmatter is local-only; this heading-first case rejects at the anchor guard.
         self._run_fix_pass(lambda text: "---\nname: changed\n---\n" + text)
 
+    def test_renamed_setext_heading_is_not_written(self):
+        original = (
+            "Configuration Options\n=====================\n\n"
+            "Some long natural language prose that the model can shorten.\n"
+        )
+        renamed = "Config\n======\n\nShort prose.\n"
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as data_home, \
+             mock.patch.dict(os.environ, {"XDG_DATA_HOME": data_home, "LOCALAPPDATA": data_home}):
+            path = self._file_with(Path(tmp), original)
+            with mock.patch.object(compress_mod, "call_claude", return_value=renamed):
+                self.assertFalse(compress_mod.compress_file(path))
+            self.assertEqual(path.read_text(encoding="utf-8"), original)
+            self.assertEqual(list(Path(tmp).iterdir()), [path])
+
     def test_real_compression_writes_backup_and_target(self):
         # Isolate the backup data dir to a temp location so the out-of-tree
         # backup (issue #420) never lands in the developer's real home dir.

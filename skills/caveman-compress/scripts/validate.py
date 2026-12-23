@@ -27,6 +27,9 @@ BULLET_REGEX = re.compile(r"^\s*[-*+]\s+", re.MULTILINE)
 # Any list item, ordered or not. Four spaces inside a list item is the item's
 # content indentation, never an indented code block.
 LIST_ITEM_REGEX = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s")
+SETEXT_UNDERLINE_REGEX = re.compile(r"^ {0,3}(?:=+|-+)[ \t]*$")
+# A blank line, ATX heading, underline, break or comment end: the next line starts a new block.
+BLOCK_BOUNDARY_REGEX = re.compile(r"^(?:\s*|#{1,6}\s.*| {0,3}([-=*_])\1*[ \t]*|.*-->\s*)$")
 
 # crude but effective path detection
 # Requires either a path prefix (./ ../ / or drive letter) or a slash/backslash within the match
@@ -136,6 +139,36 @@ def read_file(path: Path) -> str:
 
 def extract_headings(text):
     return [(level, title.strip()) for level, title in HEADING_REGEX.findall(text)]
+
+
+def setext_to_atx(text, known_titles=None):
+    """Rewrite one-line setext headings as ATX so extract_headings sees both.
+
+    A longer paragraph, or a line ending in a period, directly above `---` is
+    treated as prose followed by a break. CommonMark calls it a heading, but
+    requiring it verbatim would make such files impossible to compress.
+    Titles must start at column 0, because an indented one may be list content.
+
+    With known_titles, other setext headings are left alone: shortening a
+    wrapped paragraph above `---` to one line must not count as a new heading.
+    """
+    lines = text.split("\n")
+    fenced = {i for span in extract_fenced_spans(lines) for i in span}
+    out = list(lines)
+    for i, (line, below) in enumerate(zip(lines, lines[1:])):
+        title = line.strip()
+        if (
+            i not in fenced
+            and SETEXT_UNDERLINE_REGEX.match(below)
+            and (i == 0 or i - 1 in fenced or BLOCK_BOUNDARY_REGEX.match(lines[i - 1]))
+            and not BLOCK_BOUNDARY_REGEX.match(line)
+            and not LIST_ITEM_REGEX.match(line)
+            and not line.startswith((" ", "\t", ">", "<", "|"))
+            and not title.endswith(".")
+            and (known_titles is None or title in known_titles)
+        ):
+            out[i] = ("# " if "=" in below else "## ") + title
+    return "\n".join(out)
 
 
 def extract_code_blocks(text):
@@ -390,8 +423,11 @@ def extract_inline_codes(text):
 
 
 def validate_headings(orig, comp, result):
-    h1 = extract_headings(orig)
-    h2 = extract_headings(comp)
+    h1 = extract_headings(setext_to_atx(orig))
+    t1 = [text for _, text in h1]
+    h2 = extract_headings(setext_to_atx(comp, t1))
+    t2 = [text for _, text in h2]
+    lost = [t for t in t1 if t not in t2]
 
     # Changed heading TEXT is an error, not a warning. Every in-document anchor
     # link points at a heading's slug, so renaming "# Configuration Options" to
@@ -400,13 +436,10 @@ def validate_headings(orig, comp, result):
     # a run that renamed every heading reported "Validation passed". A level-only
     # change keeps every slug intact and stays a warning.
     if len(h1) != len(h2):
-        result.add_error(f"Heading count mismatch: {len(h1)} vs {len(h2)}")
+        result.add_error(f"Heading count mismatch: {len(h1)} vs {len(h2)}, lost={lost}")
         return
 
-    t1 = [text for _, text in h1]
-    t2 = [text for _, text in h2]
     if t1 != t2:
-        lost = [t for t in t1 if t not in t2]
         added = [t for t in t2 if t not in t1]
         result.add_error(f"Heading text/order changed: lost={lost}, added={added}")
     elif h1 != h2:
