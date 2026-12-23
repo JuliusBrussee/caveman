@@ -461,6 +461,11 @@ const (
 	hermesCompanionRecoveryToolName        = "mcp__caveman_tools__caveman_retrieve"
 	hermesCompanionLegacyRecoveryToolName  = "mcp_caveman_tools_caveman_retrieve"
 	hermesLegacyRecoveryToolName           = "mcp_caveman_caveman_retrieve"
+	// magpie's MCP router gives each harness one entry named `magpie` and names
+	// each tool `<server>__<tool>`; with the Library entry named `caveman`,
+	// Claude Code and OpenCode call the recovery tool under these spellings.
+	magpieRouterRecoveryToolName         = "mcp__magpie__caveman__caveman_retrieve"
+	magpieRouterOpenCodeRecoveryToolName = "magpie_caveman__caveman_retrieve"
 )
 
 // IsRecoveryToolName reports whether a tool call is a caveman recovery call.
@@ -481,7 +486,8 @@ func IsRecoveryToolName(name string) bool {
 		name == hermesNativeRecoveryToolName || name == hermesNativeLegacyRecoveryToolName ||
 		name == hermesCodemodeRecoveryToolName || name == hermesCodemodeLegacyRecoveryToolName ||
 		name == hermesCompanionRecoveryToolName || name == hermesCompanionLegacyRecoveryToolName ||
-		name == hermesLegacyRecoveryToolName
+		name == hermesLegacyRecoveryToolName ||
+		name == magpieRouterRecoveryToolName || name == magpieRouterOpenCodeRecoveryToolName
 }
 
 type Base struct {
