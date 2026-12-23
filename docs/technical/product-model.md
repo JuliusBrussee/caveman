@@ -52,8 +52,8 @@ rather than provider billing counters.
 
 The CLI wraps an installed coding agent by changing its provider endpoint for
 the child process. It does not replace the agent loop. Declarative profiles
-describe seven current launch targets: Claude Code, Codex, Gemini CLI, Aider,
-Hermes, OpenClaw and opencode.
+describe ten current launch targets: Claude Code, Codex, Gemini CLI, Aider,
+Hermes, Kilo, OpenClaw, opencode, pi and Qwen Code.
 
 Applications can use the same proxy by changing a provider SDK base URL.
 Copy-ready recipes cover Anthropic, OpenAI, Google Gen AI, Vercel AI SDK,
