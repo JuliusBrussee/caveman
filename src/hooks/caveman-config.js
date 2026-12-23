@@ -187,8 +187,12 @@ function resolveSetting(envValue, readFile, startDir) {
   // 2. Repo-local config (checked-in, per-project). The first file that names
   //    the setting wins: .caveman/config.json is also the CLI's project
   //    overlay, and one without it must not hide a .caveman.json.
-  const repoConfigPath = findRepoConfigPath(startDir, (p) => readFile(p) !== null);
-  if (repoConfigPath) return readFile(repoConfigPath);
+  let repoSetting = null;
+  findRepoConfigPath(startDir, (p) => {
+    repoSetting = readFile(p);
+    return repoSetting !== null;
+  });
+  if (repoSetting !== null) return repoSetting;
 
   // 3. User config file. Windows also reads ~/.config/caveman/config.json,
   //    the path the docs give for every platform, after %APPDATA%.
