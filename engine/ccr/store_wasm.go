@@ -157,6 +157,20 @@ func (s *Store) SetObjectCurrentness(id string, currentness Currentness) error {
 	return nil
 }
 
+func (s *Store) ArchiveSessionObjects(sessionID string) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var archived int64
+	for id, obj := range s.objects {
+		if obj.SessionID == sessionID && obj.Lifecycle != LifecycleArchived {
+			obj.Lifecycle = LifecycleArchived
+			s.objects[id] = obj
+			archived++
+		}
+	}
+	return archived, nil
+}
+
 func (s *Store) SetObjectLifecycle(id string, lifecycle Lifecycle) error {
 	if err := validateLifecycle(lifecycle); err != nil {
 		return err

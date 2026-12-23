@@ -244,6 +244,13 @@ func (s *Store) ListSessionObjects(sessionID string, limit int) ([]Object, error
 	return withStore(s, func() ([]Object, error) { return s.listSessionObjects(sessionID, limit) })
 }
 
+// ArchiveSessionObjects marks every object belonging to sessionID archived in
+// a single statement, including sessions with more objects than ListSessionObjects
+// returns in one page.
+func (s *Store) ArchiveSessionObjects(sessionID string) (int64, error) {
+	return withStore(s, func() (int64, error) { return s.archiveSessionObjects(sessionID) })
+}
+
 func (s *Store) FindTaskDecision(id string) (Object, error) {
 	return withStore(s, func() (Object, error) { return s.findTaskDecision(id) })
 }
