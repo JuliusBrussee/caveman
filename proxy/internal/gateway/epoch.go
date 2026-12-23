@@ -138,6 +138,21 @@ type EpochLineScorer interface {
 type compactedEpochEntry struct {
 	replacement []byte
 	handle      string
+	// prior is what the block went out as before the epoch compacted it, or
+	// nil when it went out raw. Replay feeds it to the same per-request
+	// duplicate and delta bookkeeping the block fed before it froze, so blocks
+	// after it keep the decisions the provider cached.
+	prior []byte
+}
+
+// epochBlockKey names one frozen block: its original content digest and which
+// occurrence of that content it is, counting from the start of the
+// conversation. Byte-identical tool output can appear more than once, and
+// only the occurrence compacted in an epoch may be replayed compacted; a later
+// copy the epoch left alone must keep the bytes the provider cached.
+type epochBlockKey struct {
+	digest     [32]byte
+	occurrence int
 }
 
 type epochConvState struct {
@@ -146,7 +161,7 @@ type epochConvState struct {
 	turnCount         int
 	lastCompactedTurn int
 	epochNum          int
-	compacted         map[[32]byte]compactedEpochEntry
+	compacted         map[epochBlockKey]compactedEpochEntry
 }
 
 // epochManager tracks per-conversation prompt-cache TTL and frozen aged-epoch
@@ -222,7 +237,7 @@ func agedReadOnlyCommandKey(raw []byte) ([32]byte, bool) {
 // beginTurn loads (or creates) the conversation's epoch state, reports whether
 // the upstream prompt-cache TTL has already elapsed since the previous turn,
 // and snapshots already-frozen compacted replacements for byte-stable replay.
-func (m *epochManager) beginTurn(convKey string, econ providerEpochEconomics) (ttlExpired bool, turnCount, lastCompactedTurn, epochNum int, frozen map[[32]byte]compactedEpochEntry) {
+func (m *epochManager) beginTurn(convKey string, econ providerEpochEconomics) (ttlExpired bool, turnCount, lastCompactedTurn, epochNum int, frozen map[epochBlockKey]compactedEpochEntry) {
 	if m == nil {
 		return false, 0, -999, 0, nil
 	}
@@ -239,7 +254,7 @@ func (m *epochManager) beginTurn(convKey string, econ providerEpochEconomics) (t
 		st = &epochConvState{
 			key:               convKey,
 			lastCompactedTurn: -999,
-			compacted:         make(map[[32]byte]compactedEpochEntry),
+			compacted:         make(map[epochBlockKey]compactedEpochEntry),
 		}
 		elem := m.lru.PushFront(st)
 		m.entries[convKey] = elem
@@ -260,7 +275,7 @@ func (m *epochManager) beginTurn(convKey string, econ providerEpochEconomics) (t
 	st.turnCount++
 
 	if len(st.compacted) > 0 {
-		frozen = make(map[[32]byte]compactedEpochEntry, len(st.compacted))
+		frozen = make(map[epochBlockKey]compactedEpochEntry, len(st.compacted))
 		for k, v := range st.compacted {
 			frozen[k] = v
 		}
@@ -270,7 +285,7 @@ func (m *epochManager) beginTurn(convKey string, econ providerEpochEconomics) (t
 
 // commitEpoch records newly compacted aged tool_result replacements once the
 // spliced request body is proven valid JSON.
-func (m *epochManager) commitEpoch(convKey string, turnCount int, added map[[32]byte]compactedEpochEntry) int {
+func (m *epochManager) commitEpoch(convKey string, turnCount int, added map[epochBlockKey]compactedEpochEntry) int {
 	if m == nil || len(added) == 0 {
 		return 0
 	}
@@ -288,6 +303,7 @@ func (m *epochManager) commitEpoch(convKey string, turnCount int, added map[[32]
 		st.compacted[k] = compactedEpochEntry{
 			replacement: slices.Clone(v.replacement),
 			handle:      v.handle,
+			prior:       slices.Clone(v.prior),
 		}
 	}
 	return st.epochNum

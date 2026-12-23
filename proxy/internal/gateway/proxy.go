@@ -1813,6 +1813,8 @@ func (s *Server) rewriteRequest(
 	seenToolReplaced := make(map[[32]byte]bool, len(blocks))
 	deltaIdx := newCrossTurnDeltaIndex()
 	blockDigests := make([][32]byte, len(blocks))
+	blockOccurrence := make([]int, len(blocks))
+	digestOccurrences := make(map[[32]byte]int, len(blocks))
 	blockEpochFrozen := make([]bool, len(blocks))
 
 	var (
@@ -1821,9 +1823,9 @@ func (s *Server) rewriteRequest(
 		epochTTLExpired  bool
 		epochTurnCount   int
 		epochLastCompact int
-		epochFrozen      map[[32]byte]compactedEpochEntry
+		epochFrozen      map[epochBlockKey]compactedEpochEntry
 		epochApplied     bool
-		epochPending     map[[32]byte]compactedEpochEntry
+		epochPending     map[epochBlockKey]compactedEpochEntry
 	)
 	if s.epoch != nil && len(lockedRoutes) == 0 && s.prefixCache != nil {
 		epochConvKey = epochConversationKey(sessionID, meta.Provider, meta.Model, blocks)
@@ -1868,11 +1870,40 @@ func (s *Server) rewriteRequest(
 		if len(lockedRoutes) == 0 && (block.kind == "tool_result" || block.kind == "tool_use_input") {
 			origDigest = sha256.Sum256(block.content)
 			blockDigests[i] = origDigest
+			blockOccurrence[i] = digestOccurrences[origDigest]
+			digestOccurrences[origDigest]++
 			// Replay aged blocks already frozen into a prior compacted epoch
 			// byte-identically so every turn extends the compacted prefix (0 bust).
-			if entry, ok := epochFrozen[origDigest]; ok {
+			// The key carries the occurrence, so a later byte-identical copy the
+			// epoch did not compact keeps its cached bytes.
+			if entry, ok := epochFrozen[epochBlockKey{origDigest, blockOccurrence[i]}]; ok {
 				use(i, entry.replacement, entry.handle)
 				blockEpochFrozen[i] = true
+				if block.kind == "tool_result" {
+					// Record the block as it went out before it froze, as the
+					// lookup path below does, so a later duplicate or delta
+					// decision is the one the provider cached.
+					wire := block.content
+					if entry.prior != nil {
+						wire = entry.prior
+					}
+					isDup := false
+					if digest, _, ok := dedupBlockInfo(block); ok {
+						q := blockQueries[i].userQuery
+						if seenToolBlocks[digest] > 0 {
+							isDup = !seenToolReplaced[digest] || seenToolQuery[digest] == q
+						} else {
+							seenToolQuery[digest] = q
+						}
+						seenToolBlocks[digest]++
+						if entry.prior != nil && seenToolBlocks[digest] == 1 {
+							seenToolReplaced[digest] = true
+						}
+					}
+					if !isDup {
+						deltaIdx.addBlock(wire, origDigest)
+					}
+				}
 				continue
 			}
 			// Aged Write/Edit tool_use.input blocks are never birth-compressed.
@@ -2130,6 +2161,7 @@ func (s *Server) rewriteRequest(
 				handle    string
 				beforeTok int
 				afterTok  int
+				prior     []byte
 			}
 			var planned []plannedEpoch
 			epochSavedTok := 0
@@ -2167,6 +2199,7 @@ func (s *Server) rewriteRequest(
 					handle:    handle,
 					beforeTok: c.currentTok,
 					afterTok:  newTok,
+					prior:     replacements[c.blockIdx],
 				})
 				epochSavedTok += c.currentTok - newTok
 			}
@@ -2175,12 +2208,12 @@ func (s *Server) rewriteRequest(
 				minSave = epochEcon.minSaveTTL
 			}
 			if epochSavedTok >= minSave && len(planned) > 0 {
-				epochPending = make(map[[32]byte]compactedEpochEntry, len(planned))
+				epochPending = make(map[epochBlockKey]compactedEpochEntry, len(planned))
 				for _, p := range planned {
 					use(p.blockIdx, p.out, p.handle)
 					before += p.beforeTok
 					after += p.afterTok
-					epochPending[p.digest] = compactedEpochEntry{replacement: p.out, handle: p.handle}
+					epochPending[epochBlockKey{p.digest, blockOccurrence[p.blockIdx]}] = compactedEpochEntry{replacement: p.out, handle: p.handle, prior: p.prior}
 				}
 				epochApplied = true
 			}
