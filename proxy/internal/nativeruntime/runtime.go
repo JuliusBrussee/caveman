@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1200,6 +1201,25 @@ func (r *Runtime) beforeTool(request Request, response Response) (Response, erro
 	return response, nil
 }
 
+// safeInlineTrim runs InlineTrimToolOutput and converts a panic into a decline.
+// A defect in the trim-2 path is reachable by payload shape alone, and without
+// this backstop it unwinds the handler into net/http, which closes the client
+// connection with no response. Recovering leaves the tool output untrimmed and
+// logs the panic at error so it stays findable.
+func (r *Runtime) safeInlineTrim(output []byte, query, level, recoveryRef string) (trimmed string, ok bool) {
+	defer func() {
+		if v := recover(); v != nil {
+			trimmed, ok = "", false
+			if r.Logger != nil {
+				r.Logger.Error("inline trim-2 panic recovered; tool output left unchanged",
+					"panic", fmt.Sprint(v),
+					"stack", string(debug.Stack()))
+			}
+		}
+	}()
+	return InlineTrimToolOutput(output, query, level, recoveryRef)
+}
+
 func priorRepeatCount(objects []ccr.Object, recoveryRef string) int {
 	count := 0
 	for _, object := range objects {
@@ -1312,7 +1332,7 @@ func (r *Runtime) afterTool(request Request, response Response, allowMask bool) 
 		}
 	} else if allowMask {
 		if level := r.effectiveInlineTrimLevel(); level != "" {
-			if trimmed, ok := InlineTrimToolOutput(request.Tool.Output, source, level, response.RecoveryRef); ok {
+			if trimmed, ok := r.safeInlineTrim(request.Tool.Output, source, level, response.RecoveryRef); ok {
 				response.OutputReplacement = trimmed
 				if err := r.store.SetObjectLifecycle(id, ccr.Warm); err != nil {
 					return Response{}, err

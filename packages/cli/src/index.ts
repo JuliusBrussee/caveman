@@ -18598,13 +18598,13 @@ function nativeInspect(argv: string[]) {
   const usage = receipt.provider_usage;
   if (usage?.status === "correlated") {
     line("session correlation", usage.correlation_basis.startsWith("unique_recent_") ? `${usage.correlation_basis.replaceAll("_", " ")} · approximate` : usage.correlation_basis || "unavailable");
-    line("provider requests", `${usage.requests.toLocaleString()} · ${usage.provider_complete_requests.toLocaleString()} provider-complete`);
-    line("provider tokens", `${usage.input_tokens.toLocaleString()} input · ${usage.output_tokens.toLocaleString()} output · ${usage.token_usage_coverage}`);
-    line("cached input subset", usage.cached_input_tokens.toLocaleString());
+    line("provider requests", `${usage.requests.toLocaleString("en-US")} · ${usage.provider_complete_requests.toLocaleString("en-US")} provider-complete`);
+    line("provider tokens", `${usage.input_tokens.toLocaleString("en-US")} input · ${usage.output_tokens.toLocaleString("en-US")} output · ${usage.token_usage_coverage}`);
+    line("cached input subset", usage.cached_input_tokens.toLocaleString("en-US"));
     line("catalog list-price subtotal", `$${usage.catalog_list_price_subtotal_usd.toFixed(6)} · not provider invoice`);
     line("local inferred savings", `$${usage.inferred_savings_usd.toFixed(6)} · not verified`);
     if (usage.compression_tokens_before > 0) {
-      line("compressed-part tokens", `${usage.compression_tokens_before.toLocaleString()} → ${usage.compression_tokens_after.toLocaleString()} · ${usage.compression_token_count_basis || "basis unavailable"}`);
+      line("compressed-part tokens", `${usage.compression_tokens_before.toLocaleString("en-US")} → ${usage.compression_tokens_after.toLocaleString("en-US")} · ${usage.compression_token_count_basis || "basis unavailable"}`);
     }
   } else {
     line("provider tokens and cost", usage?.status ?? "not correlated");
@@ -18617,7 +18617,7 @@ function nativeInspect(argv: string[]) {
     ["mask candidate context", "mask_candidate_context"],
   ] as const)) {
     const value = metric(name);
-    if (value) line(label, `${value.value.toLocaleString()} ${value.unit} · ${value.basis}`);
+    if (value) line(label, `${value.value.toLocaleString("en-US")} ${value.unit} · ${value.basis}`);
   }
   console.log("\nPolicy");
   line("active", (receipt.policy.active ?? []).join(", ") || "none");
