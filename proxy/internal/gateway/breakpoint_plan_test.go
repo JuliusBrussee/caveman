@@ -190,11 +190,10 @@ func TestBreakpointPlanNeedsASession(t *testing.T) {
 	}
 }
 
-// TestTripwireFreezesTheToolSchemaStrip is the first consumer of LeverAllowed,
-// end to end: a session whose cache-creation blows up after the strip ran loses
-// the strip, fails open to the untouched catalog, and is told so in a header.
-func TestTripwireFreezesTheToolSchemaStrip(t *testing.T) {
-	body := toolCatalogRequest("newest turn")
+// TestTripwireFreezesTheBreakpointPlanner is LeverAllowed end to end: a session
+// whose cache-creation blows up after the planner ran loses the planner, fails
+// open to the caller's untouched bytes, and is told so in a header.
+func TestTripwireFreezesTheBreakpointPlanner(t *testing.T) {
 	// One quiet call establishes the baseline, then three spikes strike.
 	responses := []string{
 		planRespBody(1_000),
@@ -204,38 +203,35 @@ func TestTripwireFreezesTheToolSchemaStrip(t *testing.T) {
 		planRespBody(1_000),
 	}
 	rt := &captureTransport{responses: responses}
-	comp := &toolSchemaStripCompressor{}
-	srv, _ := newToolSchemaStripServer(t, comp, rt, Config{
-		RecoveryViaMCP:  true,
-		ToolSchemaStrip: toolSchemaStripMode,
-	})
-
-	headers := map[string]string{"x-cave-session": "sess-harm"}
-	for k, v := range subscriptionAgentHeaders {
-		headers[k] = v
-	}
+	srv, _ := newBreakpointPlanServer(t, anthropic.New("https://upstream.test"), rt,
+		Config{BreakpointPlan: breakpointPlanModeFrontier})
 
 	var last string
-	for i := 0; i < len(responses); i++ {
-		rec := serveBody(t, srv, "/v1/messages", body, headers)
-		last = rec.Header().Get("x-caveman-tripwire")
+	for range responses {
+		last = serveBody(t, srv, "/v1/messages", planBody, planPAYGHeaders).Header().Get("x-caveman-tripwire")
 	}
 
-	if last != toolSchemaStripOptimizerID+"=frozen" {
-		t.Fatalf("x-caveman-tripwire = %q, want the frozen strip", last)
+	if last != breakpointPlanOptimizerID+"=frozen" {
+		t.Fatalf("x-caveman-tripwire = %q, want the frozen planner", last)
 	}
-	// The last request ran with the lever frozen: the catalog goes upstream
-	// exactly as the caller wrote it (fail-open to pass-through).
+	// The last request ran with the lever frozen: it goes upstream exactly as
+	// the caller wrote it (fail-open to pass-through).
 	final := rt.bodies[len(rt.bodies)-1]
-	if sha256.Sum256(final) != sha256.Sum256([]byte(body)) {
-		t.Fatalf("a frozen lever still rewrote the request: %s", final)
+	if sha256.Sum256(final) != sha256.Sum256([]byte(planBody)) {
+		t.Fatalf("a frozen planner still placed breakpoints: %s", final)
 	}
-	if got := strippedBodies(t, rt); got != len(responses)-1 {
-		t.Fatalf("strip ran on %d requests, want %d (frozen on the last)", got, len(responses)-1)
+	planned := 0
+	for _, body := range rt.bodies {
+		if strings.Contains(string(body), `"cache_control"`) {
+			planned++
+		}
+	}
+	if planned != len(responses)-1 {
+		t.Fatalf("planner ran on %d requests, want %d (frozen on the last)", planned, len(responses)-1)
 	}
 	// A different session is unaffected — the freeze is session-scoped.
-	if !srv.ledger.LeverAllowed("sess-other", leverToolSchemaStrip) {
-		t.Fatal("freezing one session took the strip from every session")
+	if !srv.ledger.LeverAllowed("sess-other", leverBreakpointPlan) {
+		t.Fatal("freezing one session took the planner from every session")
 	}
 }
 

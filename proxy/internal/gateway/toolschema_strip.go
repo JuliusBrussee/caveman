@@ -50,13 +50,8 @@ func (s *Server) toolSchemaOptimizerID() string {
 	return toolSchemaStripOptimizerID
 }
 
-// toolSchemaStripAllowed reports whether the configured tool-schema rewrite may run.
-func (s *Server) toolSchemaStripAllowed(adapter providers.Adapter, body []byte, sessionID string) bool {
-	return s.toolSchemaStripApplies(adapter, body) && s.ledger.LeverAllowed(sessionID, leverToolSchemaStrip)
-}
-
-// toolSchemaStripApplies is toolSchemaStripAllowed without the ledger: the
-// rewrite would run here if the session's harm tripwire had not frozen it.
+// toolSchemaStripApplies reports whether the configured tool-schema rewrite may
+// run. The session's harm tripwire never takes it away (see stripToolSchema).
 func (s *Server) toolSchemaStripApplies(adapter providers.Adapter, body []byte) bool {
 	if s.compressor == nil {
 		return false
@@ -109,8 +104,9 @@ func (s *Server) toolSchemaCacheScope() string {
 // fail: the first decision for a catalog — stripped or original — is memoised in
 // the PrefixCache and re-sent from then on, so a recovery-store hiccup can never
 // flip the head of the prefix. A hit splices the stored bytes without storing
-// again. The ledger freeze is the one deliberate exception: a session whose
-// tripwire froze the lever falls back to the original catalog once, by design.
+// again. For the same reason the harm tripwire (ledger.go) does not count this
+// rewrite as a lever: a memoised catalog cannot cause a later cache write, and
+// dropping it mid-session would rewrite the head of the cached prefix.
 func (s *Server) stripToolSchema(body []byte, meta providers.RequestMetadata, requestID string) ([]byte, string, bool) {
 	if s.prefixCache == nil || s.compressor == nil {
 		return nil, "", false

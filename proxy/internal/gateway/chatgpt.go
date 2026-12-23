@@ -487,7 +487,7 @@ func (s *Server) chatgpt(w http.ResponseWriter, r *http.Request) {
 	cacheBustCause := ""
 	if logicalBody != nil && resp.StatusCode < 400 {
 		cacheBustCause = s.observeCachedPrefix(adapter, meta, logicalBody, logicalSent, buildAcceptance(
-			rawRetried, false, false, comp, sentSeq, evidence.SessionID, requestID,
+			rawRetried, false, comp, sentSeq, evidence.SessionID, requestID,
 		))
 	}
 	s.recordChatGPT(rc, r, requestID, traceID, suffix, start, resp.StatusCode, errCode, reqCapture, reqHash.Sum(nil), transformedChatGPTHash(reqHash.Sum(nil), transform.Body), requestHashComplete, respCapture, respBytes, stream, transform.OptimizerIDs, comp, compressEligible, transform.Body, cacheBustCause, nil, evidence)

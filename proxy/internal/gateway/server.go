@@ -272,7 +272,7 @@ type RequestRecord struct {
 	// CacheBust is set by the observe-only cache tripwire when this request did
 	// not extend the prefix its session cached (see prefix_monitor.go), and
 	// CacheBustCause says who changed the bytes: "client", "caveman",
-	// "raw_retry", "stream_switch" or "lever_freeze". Diagnostic only — it never
+	// "raw_retry", "stream_switch" or "epoch_compact". Diagnostic only — it never
 	// blocks or modifies traffic and never affects any savings figure.
 	CacheBust      bool
 	CacheBustCause string
@@ -568,7 +568,7 @@ type Config struct {
 	// ToolSchemaStrip enables the tool-schema annotation strip when it is exactly
 	// "annotations". It is default OFF and additionally requires the same
 	// local-wrap conditions live-zone compression requires (see
-	// toolSchemaStripAllowed).
+	// toolSchemaStripApplies).
 	ToolSchemaStrip string
 	// BreakpointPlan enables the cache-breakpoint planner when it is exactly
 	// "frontier", which the config loader defaults to (see breakpointPlanAllowed).

@@ -28,9 +28,6 @@ import (
 //     conversation was compressed. The server-side retrieve tool cannot ride a
 //     stream, so it goes out raw and the conversation stays raw from there
 //     (raw_pin.go): the invariant's second exception, logged at WARN.
-//   - lever_freeze: the session's harm tripwire froze the tool-schema strip, and
-//     the request after it goes out with the original catalog: a deliberate,
-//     one-time rollover (see stripToolSchema), logged at WARN.
 //   - raw_retry: the provider rejected the transformed request and accepted the
 //     original bytes, the invariant's first exception. Requests extending it are
 //     held to the raw request: the raw pin that records it (raw_pin.go) exempts
@@ -71,7 +68,6 @@ const (
 	bustCauseClient       = "client"
 	bustCauseCaveman      = "caveman"
 	bustCauseRawRetry     = "raw_retry"
-	bustCauseLeverFreeze  = "lever_freeze"
 	bustCauseStreamSwitch = "stream_switch"
 	bustCauseEpochCompact = "epoch_compact"
 )
@@ -116,10 +112,6 @@ type observation struct {
 	// replaced past its longest raw anchor: such a request follows that lineage,
 	// not the shorter raw one (raw_pin.go).
 	pinned, followed int
-	// rollover is how many leading components a deliberate rollover may have
-	// changed: the agent-wide ones when the harm tripwire froze the
-	// tool-schema strip this request would have taken, 0 otherwise.
-	rollover int
 	// sent and accepted order the request: only anchors accepted before its
 	// forwarding was decided bind it, since one still in flight then may not
 	// have been cached yet.
@@ -178,11 +170,8 @@ func (m *prefixMonitor) observe(session string, o observation) (cause string, in
 		diverged := preserved < len(a.forwarded) && (rebase || pinned < len(a.forwarded)) && !(a.raw && o.followed > len(a.client))
 		if diverged && (index < 0 || preserved < index) {
 			cause, index = bustCauseCaveman, preserved
-			switch {
-			case rebase:
+			if rebase {
 				cause = o.rebase
-			case preserved < o.rollover:
-				cause = bustCauseLeverFreeze
 			}
 		}
 		// The request takes over an anchor it repeats when it caches at least as
@@ -237,9 +226,6 @@ type acceptance struct {
 	// rawRetry: the provider accepted only the client's original bytes.
 	// streamRaw: a PAYG stream the server-side retrieve path sent raw.
 	rawRetry, streamRaw bool
-	// stripFrozen: the harm tripwire froze a tool-schema strip that would
-	// otherwise have run on this request.
-	stripFrozen bool
 	// epochCompacted: aged tool_result epoch compaction intentionally started a
 	// new frozen prefix epoch on this request.
 	epochCompacted bool
@@ -274,9 +260,6 @@ func (s *Server) observeCachedPrefix(adapter providers.Adapter, meta providers.R
 		s.recordLineage(adapter, client, cached, lineageStreamRaw)
 	case a.epochCompacted:
 		o.rebase = bustCauseEpochCompact
-	}
-	if a.stripFrozen {
-		o.rollover = sharedComponents(adapter)
 	}
 	forwardedCached := cached
 	if sent {
@@ -319,8 +302,6 @@ func (s *Server) observeCachedPrefix(adapter providers.Adapter, meta providers.R
 			s.logger.Error("caveman changed bytes the provider already cached", attrs...)
 		case bustCauseRawRetry:
 			s.logger.Warn("provider accepted only the original bytes; its cached prefix restarts here", attrs...)
-		case bustCauseLeverFreeze:
-			s.logger.Warn("the harm tripwire froze the tool-schema strip; the cached prefix restarts here", attrs...)
 		case bustCauseStreamSwitch:
 			s.logger.Warn("a compressed PAYG conversation streamed; the server-side retrieve tool cannot ride a stream, so its cached prefix restarts raw here", attrs...)
 		case bustCauseEpochCompact:

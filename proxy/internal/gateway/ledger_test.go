@@ -26,11 +26,11 @@ func warm(l *sessionLedger, session string, lv lever, calls, tokens int) {
 func TestLedgerIsInertWithoutASessionID(t *testing.T) {
 	l := newSessionLedger()
 	for i := 0; i < tripwireStrikesToFreeze+2; i++ {
-		if froze := l.Observe("", []lever{leverToolSchemaStrip}, creation(10_000_000)); froze != nil {
+		if froze := l.Observe("", []lever{leverBreakpointPlan}, creation(10_000_000)); froze != nil {
 			t.Fatalf("an unidentified session was accounted for: %v", froze)
 		}
 	}
-	if !l.LeverAllowed("", leverToolSchemaStrip) {
+	if !l.LeverAllowed("", leverBreakpointPlan) {
 		t.Fatal("an unidentified session lost a lever")
 	}
 	if l.FrozenLevers("") != nil {
@@ -45,29 +45,25 @@ func TestLedgerIsInertWithoutASessionID(t *testing.T) {
 // three anomalous calls, the freeze, and the fail-open consequence.
 func TestLedgerFreezesAfterThreeStrikes(t *testing.T) {
 	l := newSessionLedger()
-	warm(l, "s1", leverToolSchemaStrip, 4, 1_000)
+	warm(l, "s1", leverBreakpointPlan, 4, 1_000)
 
 	spike := creation(10 * tripwireCacheCreationFloorTokens)
 	for i := 1; i < tripwireStrikesToFreeze; i++ {
-		if froze := l.Observe("s1", []lever{leverToolSchemaStrip}, spike); len(froze) != 0 {
+		if froze := l.Observe("s1", []lever{leverBreakpointPlan}, spike); len(froze) != 0 {
 			t.Fatalf("froze on strike %d, want %d strikes", i, tripwireStrikesToFreeze)
 		}
-		if !l.LeverAllowed("s1", leverToolSchemaStrip) {
+		if !l.LeverAllowed("s1", leverBreakpointPlan) {
 			t.Fatalf("lever taken away on strike %d", i)
 		}
 	}
-	froze := l.Observe("s1", []lever{leverToolSchemaStrip}, spike)
-	if len(froze) != 1 || froze[0] != leverToolSchemaStrip {
-		t.Fatalf("third strike froze %v, want [%s]", froze, leverToolSchemaStrip)
+	froze := l.Observe("s1", []lever{leverBreakpointPlan}, spike)
+	if len(froze) != 1 || froze[0] != leverBreakpointPlan {
+		t.Fatalf("third strike froze %v, want [%s]", froze, leverBreakpointPlan)
 	}
-	if l.LeverAllowed("s1", leverToolSchemaStrip) {
+	if l.LeverAllowed("s1", leverBreakpointPlan) {
 		t.Fatal("a frozen lever is still allowed")
 	}
-	// Only the lever that was active is taken; the other keeps running.
-	if !l.LeverAllowed("s1", leverBreakpointPlan) {
-		t.Fatal("an inactive lever was frozen by another lever's strikes")
-	}
-	if got := l.FrozenLevers("s1"); len(got) != 1 || got[0] != leverToolSchemaStrip {
+	if got := l.FrozenLevers("s1"); len(got) != 1 || got[0] != leverBreakpointPlan {
 		t.Fatalf("FrozenLevers = %v", got)
 	}
 	// The freeze is one-way. A long quiet stretch must not thaw it: thawing
@@ -75,12 +71,44 @@ func TestLedgerFreezesAfterThreeStrikes(t *testing.T) {
 	for i := 0; i < 50; i++ {
 		l.Observe("s1", nil, creation(10))
 	}
-	if l.LeverAllowed("s1", leverToolSchemaStrip) {
+	if l.LeverAllowed("s1", leverBreakpointPlan) {
 		t.Fatal("a quiet stretch un-froze a lever")
 	}
 	// Freezing is scoped to one session; a new agent run starts clean.
-	if !l.LeverAllowed("s2", leverToolSchemaStrip) {
+	if !l.LeverAllowed("s2", leverBreakpointPlan) {
 		t.Fatal("freezing one session took the lever from another")
+	}
+}
+
+// TestLedgerNeverFreezesTheToolCatalog: the tool-catalog rewrite is memoised per
+// catalog, so it cannot cause a later cache write, and freezing it would itself
+// rewrite the head of the cached prefix. Riding the same spikes as a tracked
+// lever, it collects no strike: only the planner is frozen.
+func TestLedgerNeverFreezesTheToolCatalog(t *testing.T) {
+	catalog := lever(toolSchemaStripOptimizerID)
+	for _, lv := range trackedLevers {
+		if lv == catalog || lv == lever(toolSchemaShrinkOptimizerID) {
+			t.Fatalf("the tool-catalog rewrite %q is a tracked lever", lv)
+		}
+	}
+	l := newSessionLedger()
+	both := []lever{leverBreakpointPlan, catalog}
+	for i := 0; i < 4; i++ {
+		l.Observe("s", both, creation(1_000))
+	}
+	spike := creation(10 * tripwireCacheCreationFloorTokens)
+	var froze []lever
+	for i := 0; i < tripwireStrikesToFreeze+2; i++ {
+		froze = append(froze, l.Observe("s", both, spike)...)
+	}
+	if len(froze) != 1 || froze[0] != leverBreakpointPlan {
+		t.Fatalf("froze %v, want only [%s]", froze, leverBreakpointPlan)
+	}
+	if !l.LeverAllowed("s", catalog) {
+		t.Fatal("the tool-catalog rewrite was frozen")
+	}
+	if got := l.FrozenLevers("s"); len(got) != 1 || got[0] != leverBreakpointPlan {
+		t.Fatalf("FrozenLevers = %v", got)
 	}
 }
 
@@ -115,19 +143,19 @@ func TestLedgerRequiresBothThresholds(t *testing.T) {
 // whose predecessor ran no lever belongs to the traffic, not to us.
 func TestLedgerJudgesThePreviousRequestsLevers(t *testing.T) {
 	l := newSessionLedger()
-	warm(l, "s", leverToolSchemaStrip, 4, 1_000)
+	warm(l, "s", leverBreakpointPlan, 4, 1_000)
 	// Every spike is preceded by a request with no lever active.
 	spike := creation(10 * tripwireCacheCreationFloorTokens)
 	for i := 0; i < tripwireStrikesToFreeze+2; i++ {
 		l.Observe("s", nil, creation(1_000))
 		l.Observe("s", nil, spike)
 	}
-	if !l.LeverAllowed("s", leverToolSchemaStrip) {
+	if !l.LeverAllowed("s", leverBreakpointPlan) {
 		t.Fatal("a lever was blamed for spikes it did not precede")
 	}
 	// The first call of a session can never strike: there is no baseline yet.
 	fresh := newSessionLedger()
-	if froze := fresh.Observe("new", []lever{leverToolSchemaStrip}, spike); len(froze) != 0 {
+	if froze := fresh.Observe("new", []lever{leverBreakpointPlan}, spike); len(froze) != 0 {
 		t.Fatalf("the first call of a session struck: %v", froze)
 	}
 }
