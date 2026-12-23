@@ -312,8 +312,12 @@ def count_bullets(text):
     return len(BULLET_REGEX.findall(text))
 
 
-def extract_numbers(text):
-    """Every numeric value in the text, thousands separators normalized away.
+def extract_number_occurrences(text):
+    """Every numeric value in the text, in order, thousands separators normalized away.
+
+    extract_numbers is the set view of this. validate_numbers needs the
+    multiplicity too (see spelled_number_counts), and a set has already
+    discarded it by the time the caller sees it.
 
     Code blocks, inline spans, URLs and paths are deliberately NOT masked out
     first. Each of those is required to survive byte-for-byte and is checked
@@ -323,10 +327,30 @@ def extract_numbers(text):
     invented, reporting the wrong defect for a loss already caught elsewhere.
     """
     scrubbed = VERSION_PREFIX_REGEX.sub(" ", ORDERED_MARKER_REGEX.sub(r"\1\2\3", text))
-    return {
-        THOUSANDS_SEPARATOR_REGEX.sub("", match)
-        for match in NUMBER_REGEX.findall(scrubbed)
-    }
+    return [THOUSANDS_SEPARATOR_REGEX.sub("", match) for match in NUMBER_REGEX.findall(scrubbed)]
+
+
+def extract_numbers(text):
+    """The distinct numeric values in the text (see extract_number_occurrences)."""
+    return set(extract_number_occurrences(text))
+
+
+def spelled_number_counts(text):
+    """How many times each digit value is spelled out, as a Counter.
+
+    spelled_numbers only answers whether a digit MAY appear. validate_numbers
+    also needs how many times it may appear: with a set, a second `5` was
+    allowed whenever a `5` existed anywhere, so rewriting a `3` into `5`
+    passed as long as some other `5` was already in the original. Word and
+    compound matches are counted independently, exactly as spelled_numbers
+    unions them, so this only records counts, never a new value.
+    """
+    counts = Counter(
+        WORD_NUMBERS[match.group(1).lower()] for match in WORD_NUMBER_REGEX.finditer(text)
+    )
+    for match in COMPOUND_WORD_NUMBER_REGEX.finditer(text):
+        counts[str(TENS_WORDS[match.group(1).lower()] + ONES_WORDS[match.group(2).lower()])] += 1
+    return counts
 
 
 def spelled_numbers(text):
@@ -335,10 +359,7 @@ def spelled_numbers(text):
     Widens only what the ORIGINAL permits, never what the compressed side
     claims, so the check stays one-directional.
     """
-    nums = {WORD_NUMBERS[match.group(1).lower()] for match in WORD_NUMBER_REGEX.finditer(text)}
-    for match in COMPOUND_WORD_NUMBER_REGEX.finditer(text):
-        nums.add(str(TENS_WORDS[match.group(1).lower()] + ONES_WORDS[match.group(2).lower()]))
-    return nums
+    return set(spelled_number_counts(text))
 
 
 def extract_inline_codes(text):
@@ -474,12 +495,22 @@ def validate_numbers(orig, comp, result):
     never do is invent or alter a value, and that is exactly what the opposite
     direction detects: `at most 3 attempts` coming back as `max 5 attempts`
     puts a 5 in the output that the input never had (#1350).
+
+    Counts, not a set: `Retry 3 times, timeout 5s` compressed to `Retry 5
+    times, timeout 5s` keeps the set of values identical while changing what
+    the file says, and a set comparison passed it. An occurrence in the output
+    beyond the number the original had of that value is the same violation as
+    an invented one, so each value is checked against its multiplicity.
     """
-    allowed = extract_numbers(orig) | spelled_numbers(orig)
-    invented = sorted(extract_numbers(comp) - allowed)
-    if invented:
+    allowed = Counter(extract_number_occurrences(orig))
+    allowed.update(spelled_number_counts(orig))
+    changed = sorted(
+        value for value, count in Counter(extract_number_occurrences(comp)).items()
+        if count > allowed[value]
+    )
+    if changed:
         result.add_error(
-            f"Numeric values not in the original: {', '.join(invented)} "
+            f"Numeric values not in the original: {', '.join(changed)} "
             "(dates, versions and numbers must be preserved exactly)"
         )
 
