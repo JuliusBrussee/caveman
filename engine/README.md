@@ -58,6 +58,7 @@ Unknown graders return `passed: false`.
 ```text
 caveman-engine compress < input
 caveman-engine detect < input
+caveman-engine simulate [--type <content-type>] [--query <text>] < input
 caveman-engine retrieve <handle>
 caveman-engine stats
 caveman-engine registry
@@ -69,6 +70,12 @@ caveman-engine evals run [--fixtures DIR]
 Commands reading stdin enforce a 64 MiB input limit and fail with
 `cave_input_too_large` above it. Caller-supplied eval fixtures are confined to
 `DIR`; traversal and escaping symlinks fail closed.
+
+`simulate` previews what `compress` would do as `Engine.SimResult` JSON
+(`content_type`, `compressor`, `safety_class`, token counts, `ratio`, `lossy`,
+`requires_ccr`, `recoverable`, `basis: "inferred"`). It uses an engine with no
+CCR store and writes nothing, so a lossy transform that would need recovery is
+reported with `recoverable: false` instead of a recovery handle.
 
 Persistent CCR storage retains at most 512 MiB of payloads by default. Set
 `CAVEMAN_CCR_MAX_BYTES` to a positive byte count before startup to choose a
