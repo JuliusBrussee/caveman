@@ -33,6 +33,8 @@ def test_python_client_forwards_every_command(monkeypatch: pytest.MonkeyPatch) -
     assert cavemem.supersede("mem_1", "replacement")["args"] == ["supersede", "mem_1", "replacement"]
     assert cavemem.history("mem_1")["args"] == ["history", "mem_1"]
     assert cavemem.forget("mem_1")["args"] == ["forget", "mem_1"]
+    assert cavemem.list_memories()["args"] == ["list"]
+    assert cavemem.list_memories(10)["args"] == ["list", "10"]
     assert all(command[0] == "/fixture/cavemem" for command, _ in calls)
     # encoding is pinned so a non-ASCII memory survives a Windows locale that
     # is not utf-8 — text=True alone would use the ANSI code page there.

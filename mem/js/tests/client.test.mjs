@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { MEMORY_TOO_LARGE_EXIT_CODE, forget, history, recall, remember, supersede } from "../index.mjs";
+import { MEMORY_TOO_LARGE_EXIT_CODE, forget, history, list, recall, remember, supersede } from "../index.mjs";
 
 test("JS client exports the too-large process exit contract", () => {
   assert.equal(MEMORY_TOO_LARGE_EXIT_CODE, 65);
@@ -112,6 +112,8 @@ test("JS client forwards every command and preserves JSON response", { skip: !st
   assert.deepEqual(await supersede("mem_1", "replacement"), { args: ["supersede", "mem_1", "replacement"], basis: "inferred" });
   assert.deepEqual(await history("mem_1"), { args: ["history", "mem_1"], basis: "inferred" });
   assert.deepEqual(await forget("mem_1"), { args: ["forget", "mem_1"], basis: "inferred" });
+  assert.deepEqual(await list(), { args: ["list"], basis: "inferred" });
+  assert.deepEqual(await list(10), { args: ["list", "10"], basis: "inferred" });
 });
 
 test("JS client propagates binary and JSON failures", { skip: !stubExecutable }, async (t) => {

@@ -50,6 +50,10 @@ func TestHandleArgsDispatch(t *testing.T) {
 		{name: "remember empty text", args: []string{"remember", "   "}, wantCode: 1, wantStderr: "remember:"},
 		{name: "recall missing query", args: []string{"recall"}, wantCode: 1, wantStderr: "usage: cavemem recall"},
 		{name: "recall unknown query recalls nothing", args: []string{"recall", "totally unrelated topic"}, wantCode: 0, wantStdout: `"hits": []`},
+		{name: "list empty", args: []string{"list"}, wantCode: 0, wantStdout: `"memories": []`},
+		{name: "list negative limit", args: []string{"list", "-1"}, wantCode: 1, wantStderr: "list: limit must be a non-negative integer"},
+		{name: "list non-numeric limit", args: []string{"list", "ten"}, wantCode: 1, wantStderr: "list: limit must be a non-negative integer"},
+		{name: "list too many args", args: []string{"list", "1", "2"}, wantCode: 1, wantStderr: "usage: cavemem list [limit]"},
 		{name: "recover missing handle", args: []string{"recover"}, wantCode: 1, wantStderr: "usage: cavemem recover"},
 		{name: "recover unknown handle", args: []string{"recover", "ccr_deadbeef"}, wantCode: 1, wantStderr: "recover:"},
 		{name: "history missing id", args: []string{"history"}, wantCode: 1, wantStderr: "usage: cavemem history"},
@@ -192,6 +196,62 @@ func TestRecallToolExposesAndMapsTokenBudget(t *testing.T) {
 	}
 	if result := recallTool.Handler(json.RawMessage(`{"query":"q","token_budget":-1}`)); !result.IsError {
 		t.Fatalf("negative public budget must fail: %+v", result)
+	}
+}
+
+func TestHandleArgsListNewestFirstCurrentOnlyAndBounded(t *testing.T) {
+	store := testStore(t)
+	first, err := store.Remember("first durable fact")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := store.Remember("second durable fact")
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement, err := store.Supersede(second.ID, "second corrected fact")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	list := func(args ...string) ([]mem.Memory, string) {
+		t.Helper()
+		var out, errBuf bytes.Buffer
+		if code := handleArgs(store, append([]string{"list"}, args...), strings.NewReader(""), &out, &errBuf); code != 0 {
+			t.Fatalf("list %v code=%d stderr=%q", args, code, errBuf.String())
+		}
+		var payload struct {
+			Memories []mem.Memory `json:"memories"`
+			Basis    string       `json:"basis"`
+		}
+		if err := json.Unmarshal(out.Bytes(), &payload); err != nil {
+			t.Fatalf("decode list output %q: %v", out.String(), err)
+		}
+		if payload.Basis != "inferred" {
+			t.Fatalf("list basis = %q, want inferred", payload.Basis)
+		}
+		return payload.Memories, out.String()
+	}
+
+	all, raw := list()
+	if !strings.Contains(raw, `"basis": "inferred"`) {
+		t.Fatalf("list stdout missing basis: %s", raw)
+	}
+	if len(all) != 2 || all[0].ID != replacement.ID || all[1].ID != first.ID {
+		t.Fatalf("list = %+v, want newest current memories [%s %s]", all, replacement.ID, first.ID)
+	}
+	for _, m := range all {
+		if m.ID == second.ID || m.ValidUntil != nil {
+			t.Fatalf("list returned superseded memory: %+v", m)
+		}
+	}
+	one, _ := list("1")
+	if len(one) != 1 || one[0].ID != replacement.ID {
+		t.Fatalf("list 1 = %+v, want only %s", one, replacement.ID)
+	}
+	zero, _ := list("0")
+	if len(zero) != 2 {
+		t.Fatalf("list 0 returned %d memories, want default-bounded 2", len(zero))
 	}
 }
 
@@ -356,7 +416,7 @@ func TestVersionAdvertisesSupersedeStdin(t *testing.T) {
 	if payload.Schema != "caveman.mem.version.v1" {
 		t.Fatalf("schema = %q", payload.Schema)
 	}
-	for _, want := range []string{"supersede", "supersede-stdin"} {
+	for _, want := range []string{"list", "supersede", "supersede-stdin"} {
 		if !slices.Contains(payload.Capabilities, want) {
 			t.Fatalf("capabilities %v missing %q", payload.Capabilities, want)
 		}

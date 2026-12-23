@@ -40,6 +40,13 @@ export function recall(query, limit, tokenBudget) {
   return call(args);
 }
 
+/** List current memories newest-first. limit defaults to 50 when omitted. */
+export function list(limit) {
+  const args = ["list"];
+  if (limit !== undefined) args.push(String(limit));
+  return call(args);
+}
+
 // Replacement bytes that still fit in one command-line argument. Linux caps a
 // single argv element at MAX_ARG_STRLEN (128 KiB) and Windows caps the whole
 // command line near 32 KiB; stay under both with room for the binary path, the
