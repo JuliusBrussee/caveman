@@ -5,7 +5,9 @@ response skills and their installer, the `caveman` CLI (`@caveman-ai/cli`), the
 local runtime that compresses what an agent reads (Engine, proxy, MCP, memory,
 shrink, browse), the SDKs and framework middleware, and the browser extension.
 Why it is built this way: [`docs/WHY.md`](docs/WHY.md). How it works:
-[`docs/README.md`](docs/README.md).
+[`docs/README.md`](docs/README.md). Big picture (request path, local processes,
+storage, failure behavior): [`docs/technical/architecture.md`](docs/technical/architecture.md)
+and [`docs/technical/product-model.md`](docs/technical/product-model.md).
 
 ## Map
 
@@ -109,6 +111,19 @@ node .github/scripts/check-doc-links.mjs <files>  # documentation links
 ```
 
 Run the narrowest suite for what you changed first, then `verify_repo.py`.
+One file or one case:
+
+```bash
+node --test --test-force-exit tests/hooks/caveman-config.test.mjs        # one node:test suite
+node --test --test-force-exit --test-name-pattern "loadRuleset" tests/hooks/caveman-config.test.mjs
+node --test --test-force-exit tests/test_caveman_parse.js                # standalone script: whole file only
+python -m unittest tests.test_detect                                     # one Python module
+go test ./engine/ -run '^TestName$'                                      # one Go test
+```
+
+`tests/hooks/*.test.mjs` are `node:test` suites, so `--test-name-pattern`
+selects cases. Most `tests/test_*.js` run their own checks and count as one
+test.
 `npm run test:windows` covers Windows path handling.
 
 ## Commits and pull requests
