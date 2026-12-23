@@ -72,7 +72,9 @@ Environment variables take precedence over stored feature configuration.
 | `CAVE_PIXEL_DENSITY` | `think.pixel.density` |
 
 Use environment overrides for temporary sessions. Use `caveman tools config
-set` for durable operator choices.
+set` for durable operator choices, and `caveman tools config unset <key>` to
+remove a global choice so the default or a project/environment value applies
+again.
 
 ## Proxy configuration
 

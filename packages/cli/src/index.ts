@@ -4888,8 +4888,64 @@ function capabilityConfigCommand(argv: string[]): void {
     printCapability(key, resolved);
     return;
   }
-  console.error(`usage: ${invokedAs()} tools config get|set|path`);
+  if (sub === "unset") {
+    const rawKey = argv[1] ?? "";
+    if (!CAPABILITY_KEYS.includes(rawKey as CapabilityKey)) {
+      console.error(`config key not settable: ${rawKey}`);
+      process.exit(2);
+    }
+    if (argv.length > 2) {
+      console.error(`usage: ${invokedCommand("config")} unset <key>`);
+      process.exit(2);
+    }
+    const key = rawKey as CapabilityKey;
+    // Only a key that is actually stored globally is rewritten: unsetting an
+    // untouched key must not create or reformat cloud.json. The resolved line
+    // still prints after the write so the caller sees the value and source that
+    // now apply (default, project or env).
+    if (globalCapabilityConfigured(key)) {
+      mutateRawConfig((out) => {
+        const [groupName, first, second] = key.split(".");
+        const group = objectValue(out[groupName!]);
+        if (second) {
+          const nested = { ...objectValue(group[first!]) };
+          delete nested[second];
+          if (Object.keys(nested).length > 0) group[first!] = nested;
+          else delete group[first!];
+        } else {
+          delete group[first!];
+        }
+        if (Object.keys(group).length > 0) out[groupName!] = group;
+        else delete out[groupName!];
+      });
+    } else {
+      console.error(`no global override for ${key}`);
+    }
+    const resolved = resolveCapabilities().values[key];
+    printCapability(key, resolved);
+    return;
+  }
+  console.error(`usage: ${invokedAs()} tools config get|set|unset|path`);
   process.exit(2);
+}
+
+// globalCapabilityConfigured reports whether key is stored in the global config
+// file, including a nested key such as think.pixel.models. An unreadable file
+// throws the same named error config set raises rather than reading as empty
+// and silently pretending there was nothing to remove.
+function globalCapabilityConfigured(key: string): boolean {
+  let raw = "";
+  try {
+    raw = readFileSync(configPath(), "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
+  const doc = parseRawConfig(raw);
+  const [groupName, first, second] = key.split(".");
+  const group = objectValue(doc[groupName!]);
+  if (!Object.prototype.hasOwnProperty.call(group, first!)) return false;
+  return second ? Object.prototype.hasOwnProperty.call(objectValue(group[first!]), second) : true;
 }
 
 function defaultWrapOptions(): WrapOptions {
