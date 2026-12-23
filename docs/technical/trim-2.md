@@ -287,21 +287,33 @@ for callers that want to make the selection themselves.
 
 ## Speed
 
-Measured 2026-11-29 with the package's own benchmarks on one core of an
-Apple M5 Max, Go 1.26.11, five runs each, median reported:
+Measured 2026-12-11 with the package's own benchmarks on one core of a shared
+cloud VM (Intel Xeon @ 2.30GHz, linux/amd64), Go 1.26.11, five runs each,
+median reported. Runs of this revision and the previous one (`c5fea1e`)
+were alternated on the same machine:
 
 ```bash
 go test ./engine/trim2/ -run '^$' -bench BenchmarkCompress -benchmem -count 5 -cpu 1
 ```
 
-| Benchmark context | Time per call | Allocated per call |
-|---|---:|---:|
-| Mixed log, code and prose, about 8 KB (`BenchmarkCompress2k`) | 4.7 ms | 0.65 MB |
-| Mixed log, code and prose, about 200 KB (`BenchmarkCompress50k`) | 96 ms | 13.9 MB |
+| Benchmark context | Time per call | Previous revision | Allocated per call |
+|---|---:|---:|---:|
+| Mixed log, code and prose, about 8 KB (`BenchmarkCompress2k`) | 5.5 ms | 11.4 ms | 0.69 MB |
+| Mixed log, code and prose, about 200 KB (`BenchmarkCompress50k`) | 123 ms | 259 ms | 15.0 MB |
+
+The VM is noisy: single runs of this revision ranged from 4.8 to 5.9 ms and
+from 93 to 146 ms. The speed-up comes from scoring lines in blocks of 64 per
+tree, so tree nodes stay in cache, and from a keyword prefilter in front of the
+error-pin regexp. Scores are bit-identical (`TestPredictionParity`). Allocation
+rose about 0.3%.
 
 The benchmark sizes its contexts at 4 bytes per token, so "2k" and "50k" are
-approximate token counts. In these two runs, 25 times the input took about 20
-times the time.
+approximate token counts. In these runs, 25 times the input took about 22 times
+the time.
+
+The earlier figures in this section (2026-11-29, one core of an Apple M5 Max,
+before this change: 4.7 ms and 96 ms) came from different hardware and are not
+comparable with the table above.
 
 ## Tests
 

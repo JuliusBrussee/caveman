@@ -33,6 +33,9 @@ type Forest struct {
 	nodes  []node
 	leaf   []float64
 	stage2 *Forest
+	// width is one past the largest feature index any node reads. A row at
+	// least this long never makes raw take its short-row exit.
+	width int
 }
 
 type forest = Forest
@@ -174,6 +177,7 @@ func parseSingleForest(b []byte, expectedNames []string) (*forest, error) {
 			t = math.Nextafter32(t, float32(math.Inf(-1)))
 		}
 		m.nodes[i] = node{threshold: t, feature: feature[i], left: left[i], right: right[i]}
+		m.width = max(m.width, int(feature[i])+1)
 	}
 	return m, nil
 }
@@ -205,7 +209,57 @@ func (m *forest) raw(row []float32) float64 {
 }
 
 func (m *forest) probability(row []float32) float64 {
-	return 1 / (1 + exp(-m.raw(row)))
+	return sigmoid(m.raw(row))
+}
+
+func sigmoid(raw float64) float64 { return 1 / (1 + exp(-raw)) }
+
+// rawBlock is how many rows rawRows walks through each tree together.
+const rawBlock = 64
+
+// rawRows sets out[i] = m.raw(rows[i]) for every row not marked in skip
+// (skip may be nil) and leaves skipped entries untouched. It walks a block of
+// rows through one tree before moving to the next, so each tree's nodes stay
+// in cache across the block instead of streaming the whole model once per
+// row. Every row still adds its leaves in tree order, so each result is
+// bit-identical to raw.
+func (m *forest) rawRows(rows [][]float32, skip []bool, out []float64) {
+	idx := make([]int, 0, len(rows))
+	for i, row := range rows {
+		switch {
+		case skip != nil && skip[i]:
+		case len(row) < m.width:
+			out[i] = m.raw(row) // keeps raw's short-row behaviour exactly
+		default:
+			idx = append(idx, i)
+		}
+	}
+	var sums [rawBlock]float64
+	var blk [rawBlock][]float32
+	nodes, leaf := m.nodes, m.leaf
+	for start := 0; start < len(idx); start += rawBlock {
+		b := idx[start:min(start+rawBlock, len(idx))]
+		for j, i := range b {
+			blk[j], sums[j] = rows[i], 0
+		}
+		for _, root := range m.roots {
+			for j := range b {
+				row, i := blk[j], root
+				for i >= 0 {
+					nd := &nodes[i]
+					if row[nd.feature] <= nd.threshold {
+						i = nd.left
+					} else {
+						i = nd.right
+					}
+				}
+				sums[j] += leaf[^i]
+			}
+		}
+		for j, i := range b {
+			out[i] = sums[j]
+		}
+	}
 }
 
 // exp and expmulti are math.Exp's portable code from Go's src/math/exp.go.

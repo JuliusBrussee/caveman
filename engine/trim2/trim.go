@@ -289,29 +289,38 @@ func Score(context, query string) ([]string, []float64, error) {
 func ScoreWith(m *Forest, context, query string) ([]string, []float64) {
 	if m.stage2 == nil {
 		lines, rows := LineFeatures(context, query)
+		blank := blankLines(lines)
 		scores := make([]float64, len(lines))
-		for i, line := range lines {
-			if strings.TrimSpace(line) != "" {
-				scores[i] = m.probability(rows[i])
+		m.rawRows(rows, blank, scores)
+		for i := range scores {
+			if !blank[i] {
+				scores[i] = sigmoid(scores[i])
 			}
 		}
 		return lines, scores
 	}
 	lines, rows, aux := LineFeaturesWithAux(context, query)
-	scores := make([]float64, len(lines))
+	blank := blankLines(lines)
 	raw1 := make([]float64, len(lines))
-	for i, line := range lines {
-		if strings.TrimSpace(line) != "" {
-			raw1[i] = m.raw(rows[i])
-		}
-	}
+	m.rawRows(rows, blank, raw1)
 	rows2 := BuildStage2RowsWithAux(lines, rows, raw1, aux)
-	for i, line := range lines {
-		if strings.TrimSpace(line) != "" {
-			scores[i] = m.stage2.probability(rows2[i])
+	scores := make([]float64, len(lines))
+	m.stage2.rawRows(rows2, blank, scores)
+	for i := range scores {
+		if !blank[i] {
+			scores[i] = sigmoid(scores[i])
 		}
 	}
 	return lines, scores
+}
+
+// blankLines marks the lines ScoreWith leaves at score 0.
+func blankLines(lines []string) []bool {
+	blank := make([]bool, len(lines))
+	for i, line := range lines {
+		blank[i] = strings.TrimSpace(line) == ""
+	}
+	return blank
 }
 
 // sampleShapeIndices picks up to 90 non-blank line indices spread across head,
@@ -612,6 +621,50 @@ var criticalErrPinRe = regexp.MustCompile(
 		`|---\s+fail:|^\s*fail\t|^\s*failed\s+\S|(?-i:^\s*FAIL\s+\S)` +
 		`)`,
 )
+
+// criticalErrPinKeywords holds, lower-cased, a word every criticalErrPinRe
+// alternative needs: error (with the named *error types), level, fatal,
+// crit, exception, traceback, panic, status, fail, and the signal and errno
+// names.
+var criticalErrPinKeywords = [...]string{
+	"error", "level", "fatal", "crit", "exception", "traceback", "panic", "status", "fail",
+	"oomkilled", "econnrefused", "etimedout", "sigsegv", "segfault",
+}
+
+// isCriticalErrPin is criticalErrPinRe.MatchString with a cheap prefilter:
+// an ASCII line that contains none of criticalErrPinKeywords in any case
+// cannot match, so it skips the backtracking regexp. Lines with non-ASCII
+// bytes always run the regexp, because (?i) also folds K and S to the
+// Kelvin and long-s runes.
+func isCriticalErrPin(s string) bool {
+	if isASCII(s) && !containsAnyFoldASCII(s, criticalErrPinKeywords[:]) {
+		return false
+	}
+	return criticalErrPinRe.MatchString(s)
+}
+
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
+}
+
+// containsAnyFoldASCII reports whether s contains any of the lower-case ASCII
+// words, ignoring ASCII case.
+func containsAnyFoldASCII(s string, words []string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i] | 0x20 // lower-cases letters; words start with letters
+		for _, w := range words {
+			if w[0] == c && len(s)-i >= len(w) && strings.EqualFold(s[i:i+len(w)], w) {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 // IsWholeContentQuery reports whether query explicitly asks to inspect, count,
 // enumerate, or review the entire payload (so even structural body-elision
@@ -1040,7 +1093,7 @@ func selectLines(lines []string, score []float64, blank []bool, indent, section 
 	if shape == ShapeLog || shape == ShapeDiff || shape == ShapeStructured {
 		pinned := 0
 		for i := range n {
-			if !blank[i] && criticalErrPinRe.MatchString(lines[i]) {
+			if !blank[i] && isCriticalErrPin(lines[i]) {
 				keep[i] = true
 				pinned++
 				if pinned >= 64 {
