@@ -185,6 +185,12 @@ register it in OMP's own configured plugin directory. Use the same OMP environme
 when uninstalling. A plugin already named `caveman` at another location is a
 conflict: resolve it through OMP first, even when using `--force`.
 
+The plugin root also declares the same extension for OMP marketplace installs
+(`package.json` `omp.extensions` → `src/plugins/omp/index.cjs`), and the
+marketplace entry carries the release version so `omp plugin upgrade` can detect
+new releases. Use one route, not both: the installer refuses to register while
+`caveman` is installed from a marketplace.
+
 Untracked or edited package files are preserved. To replace them intentionally,
 use `--only omp --force`; the ownership journal records a backup for restoration
 on uninstall. Failed registration retains the owned package, journal, and backups
