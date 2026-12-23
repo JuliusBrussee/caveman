@@ -790,6 +790,9 @@ func (r *Runtime) archiveSession(sessionID string) error {
 }
 
 func (r *Runtime) repositoryEvidenceContext(request Request) (string, string, error) {
+	if request.TaskProfile != nil && normalizedTaskType(request.TaskProfile.Type) == "general" {
+		return "", "", nil
+	}
 	if strings.TrimSpace(request.Session.CWD) == "" {
 		return "Caveman repository evidence: unavailable (cwd not provided); no path claims injected.", "", nil
 	}

@@ -442,6 +442,49 @@ func TestFullProfileWarmsRepositoryMapAndInjectsTypedTaskEvidence(t *testing.T) 
 	}
 }
 
+func TestGeneralTaskNoPaths(t *testing.T) {
+	root := t.TempDir()
+	page := filepath.Join(root, "concepts", "docs-and-learning-platforms.md")
+	if err := os.MkdirAll(filepath.Dir(page), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(page, []byte("A markdown note in a personal knowledge vault.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	store, err := ccr.OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	runtime := New(store)
+	session := Session{ID: "general-markdown-question", CWD: root, RepositoryState: "git:markdown-vault"}
+	if _, err := runtime.Handle(context.Background(), Request{
+		ProtocolVersion: 1, PolicyMode: "safe", Profile: "full-safe", Agent: Agent{ID: "codex"},
+		Session: session, Event: Event{Type: "session.start"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	waitForRepositoryMap(t, store, session.ID)
+	response, err := runtime.Handle(context.Background(), Request{
+		ProtocolVersion: 1, PolicyMode: "safe", Profile: "full-safe", Agent: Agent{ID: "codex"},
+		Session: session, Event: Event{Type: "prompt.submit"}, Prompt: &PayloadDigest{Bytes: 25, SHA256: "sha256:issue-1650"},
+		TaskProfile: &TaskProfile{Type: "general", Terms: []string{"docs"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(response.Context, "Likely implementation path") || strings.Contains(response.Context, "docs-and-learning-platforms.md") {
+		t.Fatalf("expected no repository path evidence for a general task, got %q", response.Context)
+	}
+	objects, err := store.ListSessionObjects(session.ID, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if containsType(objects, ccr.ObjectEvidenceBundle) {
+		t.Fatalf("general task stored repository path evidence: %+v", objects)
+	}
+}
+
 func waitForRepositoryMap(t *testing.T, store *ccr.Store, sessionID string) {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
