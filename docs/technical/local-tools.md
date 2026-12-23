@@ -57,10 +57,15 @@ Main operations:
 ```bash
 caveman tools mem remember "fact"
 caveman tools mem recall "query"
+caveman tools mem list [limit]
 caveman tools mem supersede <id> "replacement"
 caveman tools mem history <id>
 caveman tools mem forget <id>
 ```
+
+`list` shows current memories newest-first (default 50) without needing a query,
+which makes stored facts and their ids easy to audit; superseded versions stay
+in `history`.
 
 `remember` and `supersede` also accept `--stdin` in place of the text argument,
 which is the only way to store a fact larger than one command-line argument

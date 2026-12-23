@@ -401,6 +401,44 @@ func (s *Store) Count() (int, error) {
 	return count, nil
 }
 
+// DefaultListLimit is the number of current memories List returns when the
+// caller passes a zero or negative limit. Listing is an inspection surface, not
+// a recall path, so an unbounded dump of every stored memory is never the
+// default.
+const DefaultListLimit = 50
+
+// List returns current memories, newest first, bounded by limit. A zero or
+// negative limit uses DefaultListLimit. Superseded versions stay visible only
+// through History, matching Recall's current-only view. The raw text is
+// returned verbatim (no compression): audit and export need the exact stored
+// bytes, and nothing here enters a model context on its own.
+func (s *Store) List(limit int) ([]Memory, error) {
+	if limit <= 0 {
+		limit = DefaultListLimit
+	}
+	// julianday() orders RFC3339Nano strings chronologically even though their
+	// fractional-second digits vary in length ("...:00Z" sorts after
+	// "...:00.5Z" as plain text). rowid DESC breaks same-instant ties by
+	// insertion order so the result is deterministic.
+	rows, err := s.db.Query(memorySelect+` WHERE valid_until IS NULL ORDER BY julianday(created_at) DESC, rowid DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list memories: %w", err)
+	}
+	defer rows.Close()
+	out := make([]Memory, 0)
+	for rows.Next() {
+		var m Memory
+		if err := scanMemory(rows, &m); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list memories: %w", err)
+	}
+	return out, nil
+}
+
 // Hit is one recall result: the recalled memory compressed for injection, with
 // the inferred token cost, the match score, and a CCR handle to recover the full
 // original when the compression dropped detail.

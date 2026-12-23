@@ -1,15 +1,15 @@
 # mem: cavemem, durable agent memory
 
-Cross-session memory with five verbs: remember, recall, supersede, history, forget. A local SQLite
-store holds the raw memories, which are the source of truth. Recall ranks them with deterministic
-BM25 behind a conservative threshold and compresses each hit through the
-[engine](../engine/AGENTS.md), so the token cost is honest and dropped detail stays recoverable
-through CCR. Every figure is `inferred`.
+Cross-session memory with five MCP verbs: remember, recall, supersede, history, forget; the CLI adds
+`list`, `recover`, and `version`. A local SQLite store holds the raw memories, which are the source
+of truth. Recall ranks them with deterministic BM25 behind a conservative threshold and compresses
+each hit through the [engine](../engine/AGENTS.md), so the token cost is honest and dropped detail
+stays recoverable through CCR. Every figure is `inferred`.
 
 ## Layout
-- `store.go`: `Open`, `Remember`, `Recall`, `Supersede`, `History`, `Forget`, `Recover` over SQLite plus the engine. Older schemas migrate in place.
+- `store.go`: `Open`, `Remember`, `Recall`, `List`, `Supersede`, `History`, `Forget`, `Recover` over SQLite plus the engine. Older schemas migrate in place.
 - `bm25.go`: deterministic tokenizer and BM25 scorer (scores are non-negative, so the threshold means something).
-- `cmd/cavemem/`: the binary. With no arguments or `mcp` it serves MCP through `mcp.NewServer`; otherwise CLI subcommands that print JSON (`remember`, `recall`, `supersede`, `history`, `forget`, `recover`, `version --json`).
+- `cmd/cavemem/`: the binary. With no arguments or `mcp` it serves MCP through `mcp.NewServer`; otherwise CLI subcommands that print JSON (`remember`, `recall`, `list`, `supersede`, `history`, `forget`, `recover`, `version --json`).
 - `js/`, `py/`: thin JS and Python clients that run the binary (`CAVEMEM_BIN` or `PATH`). They reimplement nothing.
 
 MCP tools: `cavemem_remember(text)`, `cavemem_recall(query, limit?, token_budget?)`,
@@ -28,6 +28,7 @@ MCP tools: `cavemem_remember(text)`, `cavemem_recall(query, limit?, token_budget
 - **Version-gated `supersede --stdin`.** `version --json` advertises the `supersede-stdin` capability. An older build reads `--stdin` as the replacement text, stores the literal flag, expires the real memory and exits 0. Clients and `caveman mem` send replacements by argv when they fit and require the capability before using stdin, refusing before any write when it is absent.
 - **Fail toward nothing.** A query below the threshold or with no term overlap recalls nothing, never a guess.
 - **Current-only recall.** Superseded versions stay visible through `History` but never enter normal recall.
+- **Bounded listing.** `List` returns current memories newest-first with a default cap of `DefaultListLimit` (50), raw text included for audit/export; it is CLI-only and never a model-context injection path.
 - **Reversible and inferred.** A compressed hit carries a `recovery_handle`; `Recover` returns the byte-exact original. `tokens_added`, score and basis are estimates, never `verified`.
 
 See the root [AGENTS.md](../AGENTS.md) and [mcp/AGENTS.md](../mcp/AGENTS.md).

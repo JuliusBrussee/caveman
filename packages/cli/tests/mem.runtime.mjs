@@ -19,6 +19,7 @@ function fakeCavemem() {
 case "$1" in
   remember) echo '{"id":"mem_abc","created_at":"2026-06-26T00:00:00Z","basis":"inferred"}';;
   recall)   echo "{\\"hits\\":[{\\"id\\":\\"mem_abc\\",\\"text\\":\\"compact\\",\\"score\\":0.5,\\"tokens_added\\":12,\\"basis\\":\\"inferred\\",\\"recovery_handle\\":\\"ccr_xyz\\"}],\\"basis\\":\\"inferred\\",\\"limit\\":\\"\${3:-}\\"}";;
+  list)     echo "{\\"memories\\":[{\\"id\\":\\"mem_abc\\",\\"text\\":\\"compact\\",\\"created_at\\":\\"2026-06-26T00:00:00Z\\"}],\\"basis\\":\\"inferred\\",\\"limit\\":\\"\${2:-}\\"}";;
   supersede) echo "{\\"id\\":\\"mem_new\\",\\"supersedes\\":\\"\${2:-}\\",\\"basis\\":\\"inferred\\"}";;
   history)  echo '{"history":[{"id":"mem_abc","valid_until":"2026-07-29T00:00:00Z","superseded_by":"mem_new"},{"id":"mem_new","supersedes":"mem_abc"}],"basis":"inferred"}';;
   forget)   echo '{"forgotten":true}';;
@@ -131,6 +132,23 @@ test("mem recall passes --limit through and re-emits hits", async () => {
   const o = JSON.parse(out.stdout);
   assert.equal(o.hits[0].recovery_handle, "ccr_xyz");
   assert.equal(o.limit, "3", "limit must be forwarded as a positional to cavemem");
+});
+
+test("mem list shells through with an optional limit", async () => {
+  const env = { ...process.env, CAVEMEM_BIN: fakeCavemem() };
+  const out = await runCli(["mem", "list", "5"], env);
+  assert.equal(out.code, 0, out.stderr);
+  const o = JSON.parse(out.stdout);
+  assert.equal(o.memories[0].id, "mem_abc");
+  assert.equal(o.limit, "5", "limit must be forwarded as a positional to cavemem");
+
+  const unbounded = await runCli(["mem", "list"], env);
+  assert.equal(unbounded.code, 0, unbounded.stderr);
+  assert.equal(JSON.parse(unbounded.stdout).limit, "", "no limit lets cavemem apply its bounded default");
+
+  const extra = await runCli(["mem", "list", "5", "6"], env);
+  assert.equal(extra.code, 2);
+  assert.match(extra.stderr, /usage: caveman mem list/);
 });
 
 test("mem recall without a query errors honestly", async () => {

@@ -59,6 +59,18 @@ def recall(
     return _call(args)
 
 
+def list_memories(limit: int | None = None) -> dict[str, Any]:
+    """List current memories newest-first. limit defaults to 50 when omitted.
+
+    Named ``list_memories`` instead of ``list`` so the module does not shadow
+    the builtin; it mirrors ``list(limit)`` in ``../js/index.mjs``.
+    """
+    args = ["list"]
+    if limit is not None:
+        args.append(str(limit))
+    return _call(args)
+
+
 # See ARGV_TEXT_LIMIT in ../js/index.mjs: replacement bytes that still fit in one
 # command-line argument on Linux (MAX_ARG_STRLEN) and Windows (whole command line).
 _ARGV_TEXT_LIMIT = 24 * 1024 if sys.platform == "win32" else 96 * 1024

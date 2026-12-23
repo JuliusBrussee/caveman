@@ -3,6 +3,7 @@ package mem
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -84,6 +85,87 @@ func TestCount(t *testing.T) {
 	}
 	if got, err := s.Count(); err != nil || got != 2 {
 		t.Fatalf("Count() = %d, %v; want 2, nil", got, err)
+	}
+}
+
+func TestListNewestFirstExcludesSupersededAndHonorsLimit(t *testing.T) {
+	s := newStore(t)
+	empty, err := s.List(0)
+	if err != nil {
+		t.Fatalf("empty List: %v", err)
+	}
+	if empty == nil || len(empty) != 0 {
+		t.Fatalf("empty List = %#v, want non-nil empty slice", empty)
+	}
+
+	first, err := s.Remember("the deploy key lives in vault under ops/deploy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := s.Remember("the staging cluster runs in eu-west-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	third, err := s.Remember("favourite pizza topping is mushroom and basil")
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement, err := s.Supersede(second.ID, "the staging cluster runs in eu-central-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	all, err := s.List(0)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(all) != 3 {
+		t.Fatalf("List returned %d memories, want 3 current ones: %+v", len(all), all)
+	}
+	wantOrder := []string{replacement.ID, third.ID, first.ID}
+	for i, want := range wantOrder {
+		if all[i].ID != want {
+			t.Errorf("List[%d].ID = %s, want %s (newest first)", i, all[i].ID, want)
+		}
+		if all[i].ValidUntil != nil {
+			t.Errorf("List[%d] returned a superseded memory: %+v", i, all[i])
+		}
+		if all[i].ID == second.ID {
+			t.Errorf("List returned the expired memory %s", second.ID)
+		}
+	}
+	if all[0].Text != replacement.Text {
+		t.Errorf("List[0].Text = %q, want replacement text %q", all[0].Text, replacement.Text)
+	}
+
+	limited, err := s.List(2)
+	if err != nil {
+		t.Fatalf("limited list: %v", err)
+	}
+	if len(limited) != 2 || limited[0].ID != replacement.ID || limited[1].ID != third.ID {
+		t.Fatalf("List(2) = %+v, want newest two [%s %s]", limited, replacement.ID, third.ID)
+	}
+
+	// A zero or negative limit is the bounded default, never an unbounded dump.
+	for i := 0; i < DefaultListLimit+2; i++ {
+		if _, err := s.Remember(fmt.Sprintf("bulk note %03d", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bounded, err := s.List(0)
+	if err != nil {
+		t.Fatalf("default list: %v", err)
+	}
+	if len(bounded) != DefaultListLimit {
+		t.Errorf("List(0) returned %d memories, want DefaultListLimit %d", len(bounded), DefaultListLimit)
+	}
+	if negative, err := s.List(-5); err != nil || len(negative) != DefaultListLimit {
+		t.Errorf("List(-5) = %d memories, %v; want DefaultListLimit %d", len(negative), err, DefaultListLimit)
+	}
+	// 3 facts were current before the bulk inserts, plus DefaultListLimit+2.
+	everything, err := s.List(DefaultListLimit + 10)
+	if err != nil || len(everything) != DefaultListLimit+5 {
+		t.Errorf("List(DefaultListLimit+10) = %d memories, %v; want %d", len(everything), err, DefaultListLimit+5)
 	}
 }
 

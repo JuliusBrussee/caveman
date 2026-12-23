@@ -21830,6 +21830,13 @@ function mem(rest: string[]) {
       process.stdout.write(cavememRun(["remember", text]) ?? "");
       return;
     }
+    case "list": {
+      // cavemem validates the optional limit and owns the bounded default (50).
+      const extra = rest.slice(1);
+      if (extra.length > 1) { console.error(`usage: ${invokedCommand("mem")} list [limit]`); process.exit(2); }
+      process.stdout.write(cavememRun(extra.length === 1 ? ["list", extra[0]!] : ["list"]) ?? "");
+      return;
+    }
     case "recall": {
       // Find the first positional, skipping --limit and the value it consumes.
       const after = rest.slice(1);
@@ -21912,6 +21919,7 @@ function memUsage() {
   caveman mem remember <text>              store a memory
   caveman mem remember --stdin             store a memory read from stdin, byte for byte
   caveman mem recall <query> [--limit N]   recall memories (lexical, conservative threshold)
+  caveman mem list [limit]                 list current memories, newest first (default 50)
   caveman mem supersede <id> <text>        replace a current fact; preserve history
   caveman mem history <id>                 show oldest-to-newest versions
   caveman mem recover <handle>             byte-exact original behind a recall hit

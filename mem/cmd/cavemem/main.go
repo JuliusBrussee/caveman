@@ -3,6 +3,7 @@
 //	cavemem [mcp]              run the MCP server over stdio (default)
 //	cavemem remember <text>|--stdin store a memory; print {id,...} JSON
 //	cavemem recall <query> [limit] [token_budget] recall memories; 0 budget means unlimited
+//	cavemem list [limit]      list current memories newest first (default 50)
 //	cavemem supersede <id> <text>|--stdin replace a current memory, preserving history
 //	cavemem history <id>      print oldest-to-newest memory versions
 //	cavemem forget <id>       delete a memory; print {forgotten:bool} JSON
@@ -28,7 +29,7 @@ import (
 	"github.com/JuliusBrussee/caveman/mem"
 )
 
-const usage = "cavemem [mcp] | remember <text>|--stdin | recall <query> [limit] [token_budget] | supersede <id> <text>|--stdin | history <id> | forget <id> | recover <handle> | version [--json]"
+const usage = "cavemem [mcp] | remember <text>|--stdin | recall <query> [limit] [token_budget] | list [limit] | supersede <id> <text>|--stdin | history <id> | forget <id> | recover <handle> | version [--json]"
 
 // EX_DATAERR: wrappers can branch on size refusal without parsing stderr.
 const memoryTooLargeExitCode = 65
@@ -42,14 +43,14 @@ var version = "dev"
 func runVersion(args []string, stdout io.Writer) {
 	if len(args) > 0 && args[0] == "--json" {
 		_ = json.NewEncoder(stdout).Encode(map[string]any{
-			"version":      version,
-			"schema":       "caveman.mem.version.v1",
+			"version": version,
+			"schema":  "caveman.mem.version.v1",
 			// supersede-stdin is listed separately from "supersede" on purpose:
 			// a build without it treats supersede's second argument as the
 			// replacement TEXT, so a caller that sends "--stdin" to one stores
 			// the literal flag and expires the real memory. Callers must see
 			// this before sending a replacement over stdin.
-			"capabilities": []string{"mcp", "remember", "recall", "supersede", "supersede-stdin", "history", "forget", "recover"},
+			"capabilities": []string{"mcp", "remember", "recall", "list", "supersede", "supersede-stdin", "history", "forget", "recover"},
 		})
 		return
 	}
@@ -77,7 +78,7 @@ func main() {
 
 func storeCommand(cmd string) bool {
 	switch cmd {
-	case "remember", "recall", "supersede", "history", "forget", "recover":
+	case "remember", "recall", "list", "supersede", "history", "forget", "recover":
 		return true
 	}
 	return false
@@ -93,6 +94,8 @@ func handleArgs(store *mem.Store, args []string, stdin io.Reader, stdout, stderr
 		return cmdRemember(store, args[1:], stdin, stdout, stderr)
 	case "recall":
 		return cmdRecall(store, args[1:], stdout, stderr)
+	case "list":
+		return cmdList(store, args[1:], stdout, stderr)
 	case "supersede":
 		return cmdSupersede(store, args[1:], stdin, stdout, stderr)
 	case "history":
@@ -320,6 +323,33 @@ func cmdRecall(store *mem.Store, args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	writeJSON(stdout, map[string]any{"hits": hits, "basis": "inferred"})
+	return 0
+}
+
+// cmdList prints current memories newest first, bounded by an optional limit
+// (default mem.DefaultListLimit). It is the inspection counterpart to recall:
+// recall needs a query, while list lets a user audit what is stored and find
+// the ids that supersede, history and forget take.
+func cmdList(store *mem.Store, args []string, stdout, stderr io.Writer) int {
+	if len(args) > 1 {
+		fmt.Fprintln(stderr, "usage: cavemem list [limit]")
+		return 1
+	}
+	limit := 0
+	if len(args) == 1 {
+		var err error
+		limit, err = strconv.Atoi(args[0])
+		if err != nil || limit < 0 {
+			fmt.Fprintln(stderr, "list: limit must be a non-negative integer")
+			return 1
+		}
+	}
+	memories, err := store.List(limit)
+	if err != nil {
+		fmt.Fprintf(stderr, "list: %v\n", err)
+		return 1
+	}
+	writeJSON(stdout, map[string]any{"memories": memories, "basis": "inferred"})
 	return 0
 }
 
