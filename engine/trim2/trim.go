@@ -106,25 +106,25 @@ var Points = map[string]Policy{
 	"conservative": {
 		Lambda: 0.0060, ProbPower: 1.15, TokenBeta: 0.50, MarkerTokens: 5.5, Cohesion: 0.02, MeanScale: 0.85,
 		ShapeScale: map[string]float64{ShapeCode: 0.90, ShapeDiff: 1.05, ShapeGrep: 1.25, ShapeStructured: 1.20, ShapeLog: 1.50, ShapeProse: 1.25},
-		TopK: 3, Headers: 1, CodeHeaders: 3, CodeContext: 1, CodePadMinShare: 0,
+		TopK:       3, Headers: 1, CodeHeaders: 3, CodeContext: 1, CodePadMinShare: 0,
 		Gap: 1, MaxGapBytes: 40, MinChars: 512, MinCodeChars: 1200, MinQueryTerms: 2, MinCut: 0.05,
 	},
 	"balanced": {
 		Lambda: 0.0130, ProbPower: 1.0, TokenBeta: 0.50, MarkerTokens: 5.5, Cohesion: 0.02, MeanScale: 0.40,
 		ShapeScale: map[string]float64{ShapeCode: 0.85, ShapeDiff: 1.00, ShapeGrep: 1.20, ShapeStructured: 1.15, ShapeLog: 1.45, ShapeProse: 1.05},
-		TopK: 3, Headers: 1, CodeHeaders: 3, CodeContext: 1, CodePadMinShare: 0,
+		TopK:       3, Headers: 1, CodeHeaders: 3, CodeContext: 1, CodePadMinShare: 0,
 		Gap: 1, MaxGapBytes: 40, MinChars: 512, MinCodeChars: 900, MinQueryTerms: 2, MinCut: 0.05,
 	},
 	"aggressive": {
 		Lambda: 0.0155, ProbPower: 1.05, TokenBeta: 0.50, MarkerTokens: 5.5, Cohesion: 0.02, MeanScale: 0.40,
 		ShapeScale: map[string]float64{ShapeCode: 0.95, ShapeDiff: 1.05, ShapeGrep: 1.25, ShapeStructured: 1.20, ShapeLog: 1.50, ShapeProse: 1.15},
-		TopK: 3, Headers: 1, CodeHeaders: 2,
+		TopK:       3, Headers: 1, CodeHeaders: 2,
 		Gap: 1, MaxGapBytes: 40, MinChars: 512, MinCodeChars: 512, MinQueryTerms: 1, MinCut: 0.05,
 	},
 	"max": {
 		Lambda: 0.0190, ProbPower: 1.15, TokenBeta: 0.50, MarkerTokens: 5.5, Cohesion: 0.02, MeanScale: 0.40,
 		ShapeScale: map[string]float64{ShapeCode: 1.00, ShapeDiff: 1.05, ShapeGrep: 1.25, ShapeStructured: 1.20, ShapeLog: 1.45, ShapeProse: 1.15},
-		TopK: 3, Headers: 1, CodeHeaders: 2,
+		TopK:       3, Headers: 1, CodeHeaders: 2,
 		Gap: 1, MaxGapBytes: 40, MinChars: 512, MinCodeChars: 512, MinQueryTerms: 1, MinCut: 0.05,
 	},
 	// smart_max pairs Edit-safe balanced pruning on source code and diffs with
@@ -230,7 +230,11 @@ func Compress(context, query string, opts Options) Result {
 		}
 	}
 	scores = refineScoresForSelection(lines, scores, query, shape)
-	out, kept := policy.applyWithOptions(lines, scores, opts.AnnotateOmitted)
+	required, extremeQuery := numericExtremeLinePins(lines, query)
+	// A verified digest cannot establish that an omitted run is irrelevant to
+	// an extrema query. Keep its omission marker neutral when the numeric rows
+	// are pinned, and when the query cannot be safely resolved.
+	out, kept := policy.applyWithRequiredPins(lines, scores, opts.AnnotateOmitted && !extremeQuery, required)
 	if float64(normByteLen(out)) > float64(normByteLen(context))*(1-policy.MinCut) {
 		return unchanged(context, name, policy, "cut below the minimum")
 	}
@@ -379,12 +383,12 @@ func ClassifyShape(lines []string) string {
 		return ShapeProse
 	}
 	var (
-		sampled, diffHdrHits, diffHits, jsonHits, jsonElemHits, ndjsonHits int
-		kvHits, grepHits, arrowGutterHits, numGutterHits, colonGutterHits  int
+		sampled, diffHdrHits, diffHits, jsonHits, jsonElemHits, ndjsonHits          int
+		kvHits, grepHits, arrowGutterHits, numGutterHits, colonGutterHits           int
 		codeHits, strongCodeHits, mdHeadingHits, mdSubHeadHits, mdFlagHits, errHits int
-		noiseHits, tsHits, traceHits, testRunnerHits, totalLen             int
-		csvCols, tsvCols, pipeCols                                         = map[int]int{}, map[int]int{}, map[int]int{}
-		prevColonLineNum, colonJumpHits                                    = -1, 0
+		noiseHits, tsHits, traceHits, testRunnerHits, totalLen                      int
+		csvCols, tsvCols, pipeCols                                                  = map[int]int{}, map[int]int{}, map[int]int{}
+		prevColonLineNum, colonJumpHits                                             = -1, 0
 	)
 	tmpls := map[string]struct{}{}
 	for _, idx := range idxs {
@@ -702,6 +706,10 @@ func (p Policy) Apply(lines []string, scores []float64) (string, int) {
 }
 
 func (p Policy) applyWithOptions(lines []string, scores []float64, annotate bool) (string, int) {
+	return p.applyWithRequiredPins(lines, scores, annotate, nil)
+}
+
+func (p Policy) applyWithRequiredPins(lines []string, scores []float64, annotate bool, required []bool) (string, int) {
 	if len(lines) == 0 {
 		return "", 0
 	}
@@ -711,6 +719,9 @@ func (p Policy) applyWithOptions(lines []string, scores []float64, annotate bool
 	final := len(lines) > 1 && lines[len(lines)-1] == ""
 	if final {
 		lines, scores = lines[:len(lines)-1], scores[:len(scores)-1]
+		if len(required) == len(lines)+1 {
+			required = required[:len(lines)]
+		}
 	}
 	cleanScores := make([]float64, len(scores))
 	for i, s := range scores {
@@ -739,7 +750,15 @@ func (p Policy) applyWithOptions(lines []string, scores []float64, annotate bool
 		}
 	}
 	shape := ClassifyShape(lines)
-	out, kept := renderWithOptions(lines, selectLines(lines, cleanScores, blank, indent, section, shape, p), final, shape, annotate)
+	keep := selectLines(lines, cleanScores, blank, indent, section, shape, p)
+	if len(required) == len(keep) {
+		for i, mustKeep := range required {
+			if mustKeep {
+				keep[i] = true
+			}
+		}
+	}
+	out, kept := renderWithOptions(lines, keep, final, shape, annotate)
 	if final {
 		out += "\n"
 	}
