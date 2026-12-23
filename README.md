@@ -199,6 +199,7 @@ Install broke? Open your agent in this repo and say *"Read INSTALL.md, install c
 </details>
 
 <a id="read-less-332-fewer-input-tokens"></a>
+
 ## Read less: 42.9% cheaper sessions
 
 **The voice shrinks what the agent says. This shrinks what it reads. Same answers: 32 of 32 passed.** Wrapped Claude Code (`claude-sonnet-5-5`, `benchmark_counterfactual`, direct vs Caveman `trim-2`, 0 cache busts).
