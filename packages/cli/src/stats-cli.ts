@@ -113,7 +113,17 @@ export function renderStatsSummary(report: StatsCLIReport): string {
     `${report.window.lifetime ? "All recorded history" : `Last ${report.window.days} days`} · UTC · local estimates`,
     "",
   ];
-  if (m.requests === 0) {
+  const cacheWarms = m.cache_warm_requests ?? 0;
+  if (m.requests === 0 && cacheWarms > 0) {
+    // Cache warms are the proxy's activity, not routed requests. Their spend
+    // is included in accounting totals but does not count as a priced request.
+    lines.push(
+      "No routed requests in this window.",
+      `Cache warms                ${count(cacheWarms)} sent by Caveman`,
+      `Cache usage                ${count(m.cache_read_tokens)} read / ${count(m.cache_write_tokens)} written`,
+      `API spend estimate         ${money(m.api_spend_usd)} (cache warms only)`,
+    );
+  } else if (m.requests === 0) {
     lines.push("No routed requests in this window.", "Run an agent through Caveman, then run caveman stats again.");
   } else {
     const reduction = m.measured_requests > 0
@@ -134,7 +144,7 @@ export function renderStatsSummary(report: StatsCLIReport): string {
     );
     if (m.expanded_requests > 0) lines.push(`Overhead regressions        ${count(m.expanded_requests)} requests (included in net delta)`);
     if (m.legacy_requests > 0) lines.push(`Legacy segment reductions  ${count(m.legacy_saved_tokens)} tokens / ${count(m.legacy_requests)} requests (separate)`);
-    if ((m.cache_warm_requests ?? 0) > 0) lines.push(`Cache warms                ${count(m.cache_warm_requests ?? 0)} sent by Caveman (tokens and spend included above)`);
+    if (cacheWarms > 0) lines.push(`Cache warms                ${count(cacheWarms)} sent by Caveman (tokens and spend included above)`);
     if (m.unknown_auth_requests > 0) lines.push(`Unknown billing            ${count(m.unknown_auth_requests)} requests (excluded from money totals)`);
     if (report.providers?.length) {
       lines.push("", "By provider");
