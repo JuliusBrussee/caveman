@@ -131,6 +131,36 @@ func aiderRoot() string {
 	return os.Getenv("CAVEMAN_AIDER_ROOT")
 }
 
+// qwenRoot mirrors Qwen Code's runtime directory (Storage.getRuntimeBaseDir
+// upstream), where it writes projects/<cwd>/chats: QWEN_RUNTIME_DIR first,
+// then QWEN_HOME, then ~/.qwen. Both variables may start with "~".
+func qwenRoot() string {
+	if r := os.Getenv("CAVEMAN_QWEN_ROOT"); r != "" {
+		return r
+	}
+	for _, name := range []string{"QWEN_RUNTIME_DIR", "QWEN_HOME"} {
+		if dir := expandQwenHome(os.Getenv(name)); dir != "" {
+			return dir
+		}
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, ".qwen")
+}
+
+func expandQwenHome(dir string) string {
+	if dir != "~" && !strings.HasPrefix(dir, "~/") && !strings.HasPrefix(dir, `~\`) {
+		return dir
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, dir[1:])
+}
+
 func piRoot() string {
 	if r := os.Getenv("CAVEMAN_PI_ROOT"); r != "" {
 		return r
