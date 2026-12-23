@@ -406,7 +406,7 @@ func TestFullProfileWarmsRepositoryMapAndInjectsTypedTaskEvidence(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(response.Context, "auth/refresh.go") || !strings.Contains(response.Context, "observed local metadata") || !strings.HasPrefix(response.RecoveryRef, "ccr://") {
+	if !strings.Contains(response.Context, "auth/refresh.go") || !strings.Contains(response.Context, "Unverified path hints") || !strings.HasPrefix(response.RecoveryRef, "ccr://") {
 		t.Fatalf("task evidence missing from dynamic context: %+v", response)
 	}
 	objects, err := store.ListSessionObjects(session.ID, 100)
@@ -491,6 +491,9 @@ func TestRenderRepositoryEvidenceShowsOnlyDirectMatches(t *testing.T) {
 	if !strings.Contains(got, "src/auth/rotate.go:12") {
 		t.Fatalf("direct hit dropped even though scout is unconfigured: %q", got)
 	}
+	if !strings.Contains(got, "Unverified path hints") || !strings.Contains(got, "not confirmed, not file content") || !strings.Contains(got, "Reference: "+ref) {
+		t.Fatalf("provisional hint framing missing: %q", got)
+	}
 	if strings.Contains(got, "internal/unrelated.go") {
 		t.Fatalf("metadata-only item rendered alongside direct hit: %q", got)
 	}
@@ -523,7 +526,7 @@ func TestRepositoryEvidenceInjectsNothingWithoutDirectMatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(response.Context, "Likely implementation path") || strings.Contains(response.Context, "ccr://") {
+	if strings.Contains(response.Context, "Unverified path hints") || strings.Contains(response.Context, "ccr://") {
 		t.Fatalf("weak evidence injected a path claim: %q", response.Context)
 	}
 	if response.RecoveryRef != "" {
@@ -547,8 +550,108 @@ func TestRepositoryEvidenceInjectsNothingWithoutDirectMatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(matched.Context, "handler.go") || matched.RecoveryRef == "" {
-		t.Fatalf("direct match must still inject evidence: context=%q ref=%q", matched.Context, matched.RecoveryRef)
+	if !strings.Contains(matched.Context, "handler.go") ||
+		!strings.Contains(matched.Context, "Unverified path hints") ||
+		!strings.Contains(matched.Context, "not confirmed, not file content") ||
+		!strings.Contains(matched.Context, "Reference: ") ||
+		matched.RecoveryRef == "" {
+		t.Fatalf("direct match must still inject provisional path hints: context=%q ref=%q", matched.Context, matched.RecoveryRef)
+	}
+}
+
+func TestRepositoryEvidenceDropsPathsRemovedAfterMapWarm(t *testing.T) {
+	root := t.TempDir()
+	handlerPath := filepath.Join(root, "handler.go")
+	if err := os.WriteFile(handlerPath, []byte("package main\n\nfunc Serve() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	store, err := ccr.Open(filepath.Join(t.TempDir(), "stale-path.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	runtime := New(store)
+	session := Session{ID: "stale-path", CWD: root, RepositoryState: "git:stale-path"}
+	if _, err := runtime.Handle(context.Background(), Request{
+		ProtocolVersion: 1, PolicyMode: "safe", Profile: "full-safe", Agent: Agent{ID: "claude"},
+		Session: session, Event: Event{Type: "session.start"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	waitForRepositoryMap(t, store, session.ID)
+
+	first, err := runtime.Handle(context.Background(), Request{
+		ProtocolVersion: 1, PolicyMode: "safe", Profile: "full-safe", Agent: Agent{ID: "claude"},
+		Session: session, Event: Event{Type: "prompt.submit", TimestampMS: 1}, Prompt: &PayloadDigest{Bytes: 20, SHA256: "sha256:before-delete"},
+		TaskProfile: &TaskProfile{Type: "bugfix", Terms: []string{"handler"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(first.Context, "handler.go") || first.RecoveryRef == "" {
+		t.Fatalf("positive control failed: context=%q ref=%q", first.Context, first.RecoveryRef)
+	}
+	if err := os.Remove(handlerPath); err != nil {
+		t.Fatal(err)
+	}
+
+	second, err := runtime.Handle(context.Background(), Request{
+		ProtocolVersion: 1, PolicyMode: "safe", Profile: "full-safe", Agent: Agent{ID: "claude"},
+		Session: session, Event: Event{Type: "prompt.submit", TimestampMS: 2}, Prompt: &PayloadDigest{Bytes: 20, SHA256: "sha256:after-delete"},
+		TaskProfile: &TaskProfile{Type: "bugfix", Terms: []string{"handler"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(second.Context, "handler.go") || strings.Contains(second.Context, "Unverified path hints") || second.RecoveryRef != "" {
+		t.Fatalf("deleted path leaked into context or ref: context=%q ref=%q", second.Context, second.RecoveryRef)
+	}
+	objects, err := store.ListSessionObjects(session.ID, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundles := 0
+	for _, object := range objects {
+		if object.Type == ccr.ObjectEvidenceBundle {
+			bundles++
+		}
+	}
+	if bundles != 1 {
+		t.Fatalf("evidence bundles stored = %d, want 1 (only from first turn)", bundles)
+	}
+	explanation, err := ExplainDecision(store, second.DecisionID)
+	if err != nil || explanation.Reason != "repository_evidence_declined_no_direct_match" {
+		t.Fatalf("declined turn decision reason = %+v err=%v", explanation, err)
+	}
+}
+
+func TestExistingDirectItemsFiltersInvalidAndNonRegularPaths(t *testing.T) {
+	parent := t.TempDir()
+	root := filepath.Join(parent, "repo")
+	if err := os.MkdirAll(filepath.Join(root, "subdir"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(parent, "outside.go"), []byte("package outside\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	keepPath := filepath.Join(root, "keep.go")
+	if err := os.WriteFile(keepPath, []byte("package repo\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	items := []repointel.EvidenceItem{
+		{Path: "keep.go", Direct: true},
+		{Path: "missing.go", Direct: true},
+		{Path: "", Direct: true},
+		{Path: keepPath, Direct: true},
+		{Path: "../outside.go", Direct: true},
+		{Path: "subdir", Direct: true},
+	}
+	if err := os.Symlink(keepPath, filepath.Join(root, "link.go")); err == nil {
+		items = append(items, repointel.EvidenceItem{Path: "link.go", Direct: true})
+	}
+	got := existingDirectItems(root, items)
+	if len(got) != 1 || got[0].Path != "keep.go" {
+		t.Fatalf("existingDirectItems() = %+v, want only keep.go", got)
 	}
 }
 
