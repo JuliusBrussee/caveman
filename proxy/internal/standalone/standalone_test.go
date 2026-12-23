@@ -1885,3 +1885,71 @@ func TestStandaloneCustomAnthropicDualAuthPreservesBearer(t *testing.T) {
 		})
 	}
 }
+
+func TestCompatCacheReadMultiplierByMountAndModel(t *testing.T) {
+	lookup := compatCacheReadMultiplier(map[string]config.CompatConfig{
+		"first":  {CacheReadMultipliers: map[string]float64{"org/fast": 0.2}},
+		"second": {CacheReadMultipliers: map[string]float64{"org/fast": 0}},
+	})
+	for _, tc := range []struct {
+		path, model string
+		want        float64
+		found       bool
+	}{
+		{"/compat/first/v1/chat/completions", "org/fast", 0.2, true},
+		{"/compat/second/v1/chat/completions", "org/fast", 0, true},
+		{"/compat/first/v1/chat/completions", "org/FAST", 0, false},
+		{"/compat/other/v1/chat/completions", "org/fast", 0, false},
+		{"/v1/chat/completions", "org/fast", 0, false},
+	} {
+		got, ok := lookup(tc.path, tc.model)
+		if got != tc.want || ok != tc.found {
+			t.Errorf("%s %s: got (%g, %t), want (%g, %t)", tc.path, tc.model, got, ok, tc.want, tc.found)
+		}
+	}
+}
+
+func TestCompatCacheReadPricesReload(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ratios.json")
+	now := time.Unix(100, 0)
+	var prices compatPrices
+	check := func(want float64) {
+		t.Helper()
+		if got, ok := prices.lookup(path, "fast", now); !ok || got != want {
+			t.Fatalf("got (%g, %t), want %g", got, ok, want)
+		}
+	}
+	write := func(data string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(`{"fast":0.2}`)
+	check(0.2)
+	write(`{"fast":0.1}`)
+	check(0.2)
+	now = now.Add(time.Minute)
+	check(0.1)
+	for _, bad := range []string{"{", "{}", `{"fast":null}`, `{"fast":0.9,"other":-1}`, `{"fast":2}`, strings.Repeat(" ", 1<<20) + `{"fast":0}`} {
+		write(bad)
+		now = now.Add(time.Minute)
+		check(0.1)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Minute)
+	check(0.1)
+	write(`{"fast":0}`)
+	now = now.Add(time.Minute)
+	check(0)
+	lookup := compatCacheReadMultiplier(map[string]config.CompatConfig{
+		"relay": {CacheReadMultipliersFile: path, CacheReadMultipliers: map[string]float64{"fast": 0.5, "other": 0.3}},
+	})
+	for name, want := range map[string]float64{"fast": 0, "other": 0.3} {
+		if got, ok := lookup("/compat/relay/v1/chat/completions", name); !ok || got != want {
+			t.Errorf("%s got (%g,%t), want %g", name, got, ok, want)
+		}
+	}
+}

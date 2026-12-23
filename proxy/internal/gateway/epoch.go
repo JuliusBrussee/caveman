@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/JuliusBrussee/caveman/engine"
+	"github.com/JuliusBrussee/caveman/proxy/providers"
 )
 
 const (
@@ -59,6 +60,22 @@ type providerEpochEconomics struct {
 	minSaveTTL       int
 	minSaveHot       int
 	cooldownTurns    int
+}
+
+// Named compat routes share a provider ID. Keep their clocks and frozen
+// replacements separate even if two clients reuse a model and session ID.
+func (s *Server) epochPolicy(sessionID string, meta providers.RequestMetadata, body []byte, blocks []rewritableBlock) (string, providerEpochEconomics) {
+	econ := epochEconomicsFor(meta.Provider, meta.Model, body)
+	scope := meta.Provider
+	if meta.Provider == "openai_compatible" {
+		scope += "\x00" + meta.Endpoint
+		if s.compatCacheReadMultiplier != nil {
+			if ratio, ok := s.compatCacheReadMultiplier(meta.Endpoint, meta.Model); ok {
+				econ.readMult = ratio
+			}
+		}
+	}
+	return epochConversationKey(sessionID, scope, meta.Model, blocks), econ
 }
 
 func epochEconomicsFor(provider, model string, body []byte) providerEpochEconomics {
