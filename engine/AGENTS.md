@@ -21,7 +21,7 @@ server, cavemem, shrink and browse all call the same four entry points: `Compres
 - `trim2/`: embedded pure-Go two-stage contextual GBDT line selector (`model.bin`, ~3.57 MB) with exact O(N) Viterbi DP, payload-shape calibration, exhaustive/vague-query fail-closed guards, and code edit-span preservation. Pure stdlib, zero cgo, never wired into `Detect` or `Capabilities()`, and never imported by the WASM build. Unlike the query-agnostic structural compressors in `engine/compressors/` (which call `keepNonRedundant`), `trim2` is a query-aware S4 line selector used only on CCR-backed output: `tool_result` blocks and aged-epoch line scoring in `proxy/`, and oversized Code Mode outputs in `mcp/codemode`. `Example_goldenLog` pins the figures `docs/technical/trim-2.md` quotes; update both together.
 - `image/`: offline image-token reducer. No production path calls it yet.
 - `evals/`: local eval harness, fail-closed graders, embedded fixtures. `evals.Run()` is the quality gate.
-- `cmd/caveman-engine/`: CLI (`compress`, `detect`, `retrieve`, `stats`, `registry`, `toon encode|decode`, `evals run`, `pixel render|simulate`, `version`). `cmd/caveman-wasm/`: the WASM build.
+- `cmd/caveman-engine/`: CLI (`compress`, `detect`, `simulate`, `retrieve`, `stats`, `registry`, `toon encode|decode`, `evals run`, `pixel render|simulate`, `version`). `cmd/caveman-wasm/`: the WASM build.
 
 ## Build and test (from the repo root)
 - `go build ./engine/...` and `go test ./engine/...`. CI (`engine-ci.yml`) runs `go vet` and `go test ./...`.

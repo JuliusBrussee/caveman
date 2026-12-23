@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -97,6 +98,108 @@ func TestPixelRenderReportsSummary(t *testing.T) {
 	}
 	if summary.ImageEstTokens != sum {
 		t.Fatalf("imageEstTokens %d != sum of pages %d", summary.ImageEstTokens, sum)
+	}
+}
+
+func simulateLogInput() []byte {
+	var logs strings.Builder
+	for i := 0; i < 80; i++ {
+		fmt.Fprintf(&logs, "2026-12-23T10:00:%02dZ INFO worker %d processed request id=%d status=200 path=/api/v1/items\n", i%60, i%4, i)
+	}
+	return []byte(logs.String())
+}
+
+func simulateJSONInput() []byte {
+	var b strings.Builder
+	b.WriteString("[\n")
+	for i := 0; i < 60; i++ {
+		if i > 0 {
+			b.WriteString(",\n")
+		}
+		fmt.Fprintf(&b, `  {"id": %d, "status": "ok", "message": "processed request item", "region": "us-east-1"}`, i)
+	}
+	b.WriteString("\n]")
+	return []byte(b.String())
+}
+
+func TestParseSimulateArgs(t *testing.T) {
+	opts, err := parseSimulateArgs([]string{"--type", "json", "--query", "billing totals"})
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if opts.forcedType != "json" || opts.query != "billing totals" {
+		t.Fatalf("opts = %+v, want type=json query=billing totals", opts)
+	}
+	opts, err = parseSimulateArgs([]string{"--type", "auto"})
+	if err != nil || opts.forcedType != "" {
+		t.Fatalf("--type auto = %+v, %v; want empty forced type", opts, err)
+	}
+	if _, err := parseSimulateArgs([]string{"--bogus"}); err == nil || !strings.Contains(err.Error(), "unknown simulate flag: --bogus") {
+		t.Fatalf("unknown flag error = %v", err)
+	}
+	for _, args := range [][]string{{"--type"}, {"--query"}} {
+		if _, err := parseSimulateArgs(args); err == nil || !strings.Contains(err.Error(), "usage: caveman-engine simulate") {
+			t.Fatalf("%v error = %v, want usage", args, err)
+		}
+	}
+}
+
+// `simulate` runs the real detect→compress→count pipeline without opening a
+// CCR store: it must report the reduction it found, label it inferred, and
+// never claim a lossy transform is recoverable without recovery configured.
+func TestSimulateReportsReductionWithoutStore(t *testing.T) {
+	sim := simulateBytes(simulateLogInput(), simulateOptions{})
+	if sim.Basis != engine.BasisInferred {
+		t.Fatalf("basis = %q, want inferred", sim.Basis)
+	}
+	if sim.ContentType != engine.TypeLog {
+		t.Fatalf("content_type = %q, want log", sim.ContentType)
+	}
+	if sim.TokensBefore <= 0 || sim.TokensSaved <= 0 || sim.TokensAfter != sim.TokensBefore-sim.TokensSaved {
+		t.Fatalf("token accounting inconsistent: %+v", sim)
+	}
+	if sim.Ratio <= 0 || sim.Compressor == "" || sim.SafetyClass == "" {
+		t.Fatalf("simulate did not report a routed transform: %+v", sim)
+	}
+	if sim.RequiresCCR && sim.Recoverable {
+		t.Fatalf("lossy simulate without a store must not claim recoverable: %+v", sim)
+	}
+	if sim.Recoverable != !sim.RequiresCCR {
+		t.Fatalf("no-store simulate must report Recoverable=!RequiresCCR: %+v", sim)
+	}
+}
+
+func TestSimulateForcedTypeAndJSONReport(t *testing.T) {
+	input := simulateJSONInput()
+	sim := simulateBytes(input, simulateOptions{forcedType: "json", query: "us-east-1"})
+	if sim.ContentType != "json" {
+		t.Fatalf("content_type = %q, want forced json", sim.ContentType)
+	}
+	if sim.TokensSaved <= 0 || sim.TokensAfter >= sim.TokensBefore {
+		t.Fatalf("expected JSON reduction, got %+v", sim)
+	}
+	if sim.Basis != engine.BasisInferred {
+		t.Fatalf("basis = %q", sim.Basis)
+	}
+
+	var report bytes.Buffer
+	if err := writeSimReport(&report, sim); err != nil {
+		t.Fatalf("writeSimReport: %v", err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(report.Bytes(), &decoded); err != nil {
+		t.Fatalf("simulate report is not valid JSON: %v\n%s", err, report.String())
+	}
+	for _, key := range []string{"content_type", "tokens_before", "tokens_after", "tokens_saved", "ratio", "lossy", "requires_ccr", "recoverable", "basis"} {
+		if _, ok := decoded[key]; !ok {
+			t.Errorf("simulate report missing %q: %s", key, report.String())
+		}
+	}
+	if _, ok := decoded["recovery_handle"]; ok {
+		t.Errorf("dry-run report must not carry a recovery_handle: %s", report.String())
+	}
+	if decoded["basis"] != engine.BasisInferred {
+		t.Errorf("report basis = %v, want inferred", decoded["basis"])
 	}
 }
 

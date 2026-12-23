@@ -19,7 +19,7 @@ func TestVersionJSON(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &v); err != nil {
 		t.Fatalf("version --json is not JSON: %v: %q", err, out.String())
 	}
-	if v.Version != version || !strings.HasPrefix(v.Schema, "caveman.") || !slices.Contains(v.Capabilities, "compress") {
+	if v.Version != version || !strings.HasPrefix(v.Schema, "caveman.") || !slices.Contains(v.Capabilities, "compress") || !slices.Contains(v.Capabilities, "simulate") {
 		t.Fatalf("version --json = %+v", v)
 	}
 	out.Reset()

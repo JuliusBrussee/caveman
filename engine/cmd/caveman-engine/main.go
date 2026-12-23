@@ -5,6 +5,8 @@
 //
 //	caveman-engine compress        compress stdin → stdout; JSON report on stderr
 //	caveman-engine detect          print the detected content type of stdin
+//	caveman-engine simulate [--type T] [--query Q]
+//	                               dry-run detect/compress accounting as JSON; stores nothing
 //	caveman-engine retrieve <h> [q] print the original bytes for a CCR handle; with
 //	                               a query, only the most relevant sections (BM25)
 //	caveman-engine stats           print aggregate compression stats as JSON
@@ -52,7 +54,7 @@ func runVersion(args []string, stdout io.Writer) {
 		_ = json.NewEncoder(stdout).Encode(map[string]any{
 			"version":      version,
 			"schema":       "caveman.engine.version.v1",
-			"capabilities": []string{"compress", "detect", "retrieve", "stats", "registry", "toon", "pixel", "evals"},
+			"capabilities": []string{"compress", "detect", "simulate", "retrieve", "stats", "registry", "toon", "pixel", "evals"},
 		})
 		return
 	}
@@ -117,6 +119,8 @@ func dispatch(cmd string, args []string) {
 		runCompress(args[1:])
 	case "detect":
 		runDetect()
+	case "simulate":
+		runSimulate(args[1:])
 	case "retrieve":
 		runRetrieve(args[1:])
 	case "stats":
@@ -132,7 +136,7 @@ func dispatch(cmd string, args []string) {
 	case "version":
 		runVersion(args[1:], os.Stdout)
 	case "help", "--help", "-h":
-		fmt.Fprintln(os.Stderr, "caveman-engine compress | detect | retrieve <handle> | stats | registry | toon encode|decode | pixel render|simulate | evals run [--fixtures DIR] | version [--json]")
+		fmt.Fprintln(os.Stderr, "caveman-engine compress | detect | simulate [--type T] [--query Q] | retrieve <handle> | stats | registry | toon encode|decode | pixel render|simulate | evals run [--fixtures DIR] | version [--json]")
 	default:
 		fmt.Fprintf(os.Stderr, "unknown caveman-engine subcommand: %s\n", cmd)
 		os.Exit(2)
@@ -220,6 +224,72 @@ func runDetect() {
 	// Detection needs no store.
 	eng := engine.New(nil, nil)
 	fmt.Println(eng.Detect(input))
+}
+
+const simulateUsage = "usage: caveman-engine simulate [--type <content-type>] [--query <text>]"
+
+// simulateOptions are the flags accepted by `caveman-engine simulate`.
+type simulateOptions struct {
+	forcedType string
+	query      string
+}
+
+func parseSimulateArgs(args []string) (simulateOptions, error) {
+	var opts simulateOptions
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--type":
+			if i+1 >= len(args) {
+				return opts, fmt.Errorf("%s", simulateUsage)
+			}
+			opts.forcedType = args[i+1]
+			if opts.forcedType == "auto" {
+				opts.forcedType = ""
+			}
+			i++
+		case "--query":
+			if i+1 >= len(args) {
+				return opts, fmt.Errorf("%s", simulateUsage)
+			}
+			opts.query = args[i+1]
+			i++
+		default:
+			return opts, fmt.Errorf("unknown simulate flag: %s", args[i])
+		}
+	}
+	return opts, nil
+}
+
+// simulateBytes is the dry-run pipeline behind `caveman-engine simulate`. It
+// uses an engine with no CCR store, so it cannot write recovery rows and
+// reports lossy transforms it could not emit as Recoverable=false, exactly
+// mirroring Engine.Simulate.
+func simulateBytes(input []byte, opts simulateOptions) engine.SimResult {
+	eng := engine.New(nil, nil)
+	return eng.Simulate(input, engine.Options{Mode: engine.ModeCompress, Type: opts.forcedType, Query: opts.query})
+}
+
+func writeSimReport(w io.Writer, sim engine.SimResult) error {
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	return enc.Encode(sim)
+}
+
+// runSimulate exposes Engine.Simulate on the CLI: detect → route → compress →
+// count, returning engine.SimResult JSON without opening CCR or storing
+// anything. It is the preview counterpart to `compress`.
+func runSimulate(args []string) {
+	opts, err := parseSimulateArgs(args)
+	if err != nil {
+		fatal("%v", err)
+	}
+	input, err := readBoundedInput(os.Stdin, maxStdinBytes)
+	if err != nil {
+		fatal("read stdin: %v", err)
+	}
+	if err := writeSimReport(os.Stdout, simulateBytes(input, opts)); err != nil {
+		fatal("simulate output: %v", err)
+	}
 }
 
 func runRetrieve(args []string) {
