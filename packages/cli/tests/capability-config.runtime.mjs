@@ -221,6 +221,119 @@ test("think.core is independently configurable without disabling compression", a
   }
 });
 
+test("config unset removes one override, restores the default, and keeps every other key", async () => {
+  const isolated = isolatedCliEnv();
+  const path = writeGlobal(isolated.home, {
+    deviceId: "device-stable",
+    telemetry: { enabled: false, decidedAt: "2026-07-26T00:00:00.000Z", promptVersion: 1 },
+    think: { mode: "record", toon: false, pixel: { density: "max", models: ["claude-fable-5"] } },
+    execute: { mcp: "marker-only" },
+  });
+  try {
+    const unsets = [
+      ["think.mode", "compress"],
+      ["think.toon", "true"],
+      ["think.pixel.density", "balanced"],
+      ["think.pixel.models", "[]"],
+      ["execute.mcp", "auto"],
+    ];
+    for (const [key, value] of unsets) {
+      const out = await runCli(["config", "unset", key], { env: isolated.env, prefix: "tools" });
+      assert.equal(out.code, 0, out.stderr);
+      assert.equal(out.stdout, `${key} = ${value}  (default)\n`);
+      const parsed = JSON.parse(readFileSync(path, "utf8"));
+      assert.equal(parsed.deviceId, "device-stable");
+      assert.equal(parsed.telemetry.enabled, false);
+      assert.equal(key.split(".").reduce((value, part) => value?.[part], parsed), undefined, key);
+    }
+    // Empty parent groups are pruned so the file does not accumulate husks.
+    const parsed = JSON.parse(readFileSync(path, "utf8"));
+    assert.equal(parsed.think, undefined);
+    assert.equal(parsed.execute, undefined);
+    const get = await runCli(["config", "get", "think.mode"], { env: isolated.env, prefix: "tools" });
+    assert.equal(get.stdout, "think.mode = compress  (default)\n");
+  } finally {
+    isolated.cleanup();
+  }
+});
+
+test("config unset reveals the project and env sources it was masking", async () => {
+  const isolated = isolatedCliEnv({ CAVE_PIXEL_DENSITY: "max" });
+  const path = writeGlobal(isolated.home, {
+    deviceId: "device-stable",
+    think: { toon: true, pixel: { density: "conservative" } },
+  });
+  const cwd = mkdtempSync(join(tmpdir(), "cave-unset-overlay-"));
+  mkdirSync(join(cwd, ".caveman"), { recursive: true });
+  writeFileSync(join(cwd, ".caveman", "config.json"), JSON.stringify({ think: { toon: false } }));
+  try {
+    const project = await runCli(["config", "unset", "think.toon"], { env: isolated.env, prefix: "tools", cwd });
+    assert.equal(project.code, 0, project.stderr);
+    assert.equal(project.stdout, "think.toon = false  (project)\n");
+    const env = await runCli(["config", "unset", "think.pixel.density"], { env: isolated.env, prefix: "tools", cwd });
+    assert.equal(env.code, 0, env.stderr);
+    assert.equal(env.stdout, "think.pixel.density = max  (env)\n");
+    const parsed = JSON.parse(readFileSync(path, "utf8"));
+    assert.equal(parsed.think, undefined);
+    assert.equal(parsed.deviceId, "device-stable");
+  } finally {
+    isolated.cleanup();
+  }
+});
+
+test("config unset without a global override leaves the config file alone", async () => {
+  const isolated = isolatedCliEnv();
+  const path = writeGlobal(isolated.home, { deviceId: "device-stable" });
+  const before = readFileSync(path);
+  try {
+    const out = await runCli(["config", "unset", "remember.recall"], { env: isolated.env, prefix: "tools" });
+    assert.equal(out.code, 0, out.stderr);
+    assert.equal(out.stdout, "remember.recall = false  (default)\n");
+    assert.match(out.stderr, /no global override for remember\.recall/);
+    assert.deepEqual(readFileSync(path), before);
+
+    // A missing config file is not created by an unset either.
+    const fresh = isolatedCliEnv();
+    try {
+      const clean = await runCli(["config", "unset", "think.mode"], { env: fresh.env, prefix: "tools" });
+      assert.equal(clean.code, 0, clean.stderr);
+      assert.equal(clean.stdout, "think.mode = compress  (default)\n");
+      assert.equal(existsSync(join(fresh.home, "cloud.json")), false);
+    } finally {
+      fresh.cleanup();
+    }
+  } finally {
+    isolated.cleanup();
+  }
+});
+
+test("config unset rejects unknown, account, and malformed invocations without writing", async () => {
+  const isolated = isolatedCliEnv();
+  const path = writeGlobal(isolated.home, { deviceId: "device-stable", think: { mode: "record" } });
+  const before = readFileSync(path);
+  try {
+    for (const key of ["telemetry", "token", "wrapEntitlement", "deviceId", "think", "think.nope"]) {
+      const out = await runCli(["config", "unset", key], { env: isolated.env, prefix: "tools" });
+      assert.equal(out.code, 2);
+      assert.match(out.stderr, new RegExp(`config key not settable: ${key}`));
+    }
+    const extra = await runCli(["config", "unset", "think.mode", "extra"], { env: isolated.env, prefix: "tools" });
+    assert.equal(extra.code, 2);
+    assert.match(extra.stderr, /config unset <key>/);
+    assert.deepEqual(readFileSync(path), before);
+
+    // A broken cloud.json is named, never overwritten, same as config set.
+    writeFileSync(path, '{"think":{"mode":"record",},}');
+    const broken = readFileSync(path);
+    const out = await runCli(["config", "unset", "think.mode"], { env: isolated.env, prefix: "tools" });
+    assert.equal(out.code, 1);
+    assert.ok(out.stderr.includes(`${path} is not valid JSON, so Caveman left it untouched.`), out.stderr);
+    assert.deepEqual(readFileSync(path), broken);
+  } finally {
+    isolated.cleanup();
+  }
+});
+
 test("project allowlist contributes local capability sources only", async () => {
   const isolated = isolatedCliEnv({ CAVE_PIXEL_DENSITY: "max" });
   writeGlobal(isolated.home, { think: { mode: "record", core: true, toon: true } });

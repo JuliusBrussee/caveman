@@ -212,7 +212,11 @@ Read or change local feature configuration.
 caveman tools config path
 caveman tools config get think.mode
 caveman tools config set think.mode compress
+caveman tools config unset think.mode
 ```
+
+`unset` removes the global override for one key, restoring the default or the
+project/environment value that applies underneath it.
 
 See [Configuration](configuration.md) for keys, values and precedence.
 
