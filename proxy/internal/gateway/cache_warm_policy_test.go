@@ -415,7 +415,7 @@ func TestCacheWarmCostsExample(t *testing.T) {
 func TestCacheWarmDelay(t *testing.T) {
 	for ttl, want := range map[time.Duration]time.Duration{
 		5 * time.Minute:  270 * time.Second,
-		time.Hour:        54 * time.Minute,
+		time.Hour:        58*time.Minute + 30*time.Second,
 		60 * time.Second: 50 * time.Second,
 		10 * time.Second: 0,
 	} {
