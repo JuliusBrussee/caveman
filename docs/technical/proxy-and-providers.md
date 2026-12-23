@@ -383,6 +383,11 @@ Provider-reported token counts remain distinct from Engine estimates.
 Displayed provider cost is a list-price subtotal, not a provider invoice. See
 [Accounting and evidence](accounting-and-evidence.md).
 
+Trial credits can lower your bill without changing this subtotal. Check the
+provider's billing page for eligibility, supported models, and expiration
+dates. Before using a third-party relay, review how it stores and shares
+your prompts and code.
+
 ## Troubleshooting
 
 - A `404` often means agent uses wrong provider mount or bare route.
