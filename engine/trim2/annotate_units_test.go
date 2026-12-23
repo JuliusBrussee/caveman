@@ -65,6 +65,60 @@ func TestAnnotateOmittedLogAndCode(t *testing.T) {
 	}
 }
 
+func TestAnnotateOmittedJSONHTTPStatus(t *testing.T) {
+	const inputLines = 120
+	for _, tc := range []struct {
+		name     string
+		response string
+		failure  bool
+	}{
+		{"numeric 5xx", `{"status":503}`, true},
+		{"quoted 5xx", `{"status" : "599" , "bytes":42}`, true},
+		{"numeric 4xx", `{"status":499}`, false},
+		{"quoted 6xx", `{"status":"600"}`, false},
+		{"longer number", `{"status":5030}`, false},
+		{"fractional number", `{"status":503.5}`, false},
+		{"longer string", `{"status":"503 unavailable"}`, false},
+		{"different key", `{"previous_status":503}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			line := fmt.Sprintf("{\"level\":\"info\",\"response\":%s,\"svc\":\"api\"}\n", tc.response)
+			res := Compress(strings.Repeat(line, inputLines), "Find the upstream response in api logs", Options{
+				Point: "smart_max", AnnotateOmitted: true,
+			})
+			if res.Unchanged {
+				t.Fatalf("expected annotated log cut, got unchanged: %s", res.Reason)
+			}
+			if !tc.failure {
+				if !strings.Contains(res.Output, "verified: 0 errors/warnings") {
+					t.Fatalf("expected clean omission annotation, got:\n%s", res.Output)
+				}
+				return
+			}
+			if kept := strings.Count(res.Output, line); kept < inputLines/2 {
+				t.Errorf("expected to retain at least half of the failure lines, kept %d", kept)
+			}
+			annotated := 0
+			for _, outputLine := range strings.Split(res.Output, "\n") {
+				var omitted, failures int
+				_, err := fmt.Sscanf(outputLine, "… %d lines (%d error/fail) …", &omitted, &failures)
+				if omitted < 3 {
+					continue
+				}
+				if err != nil || failures != omitted {
+					t.Errorf("expected an error count for all %d omitted lines, got %q", omitted, outputLine)
+				}
+				annotated += omitted
+				t.Log(outputLine)
+			}
+			if annotated == 0 {
+				t.Error("expected at least one annotated omission marker")
+			}
+			t.Logf("kept %d lines, omitted %d", res.KeptLines, res.RemovedLines)
+		})
+	}
+}
+
 func TestMultiLanguageUnitsReactCSSSQL(t *testing.T) {
 	// React TSX arrow component folding.
 	var tsxB strings.Builder
