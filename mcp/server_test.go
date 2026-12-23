@@ -625,6 +625,110 @@ func TestBatchRequestIsHandledAndDoesNotKillStream(t *testing.T) {
 	}
 }
 
+// Valid JSON that is not a request object (a number, string, boolean or null)
+// is an Invalid Request (-32600), answered instead of being dropped as if it
+// were a notification. The stream keeps serving the next request.
+func TestNonObjectRequestsAreInvalidRequests(t *testing.T) {
+	for _, line := range []string{`123`, `"ping"`, `true`, `null`, `[]`} {
+		resps, _ := run(t, mockEngine{}, line, `{"jsonrpc":"2.0","id":9,"method":"ping"}`)
+		if len(resps) != 2 {
+			t.Fatalf("%s: want 2 responses (invalid request + survivor), got %d: %+v", line, len(resps), resps)
+		}
+		if resps[0].Error == nil || resps[0].Error.Code != codeInvalidRequest {
+			t.Fatalf("%s: want -32600 invalid request, got %+v", line, resps[0])
+		}
+		if resps[1].Error != nil || string(resps[1].ID) != "9" {
+			t.Fatalf("%s: stream did not survive: %+v", line, resps[1])
+		}
+	}
+}
+
+// An object that is not a valid JSON-RPC 2.0 request (bad version, missing or
+// non-string method, non-string/number/null id) gets -32600 instead of
+// -32601 method-not-found or silence. Broken JSON stays -32700.
+func TestInvalidRequestObjectsAreRejectedWithInvalidRequest(t *testing.T) {
+	cases := []string{
+		`{"id":1,"method":"ping"}`,
+		`{"jsonrpc":"1.0","id":1,"method":"ping"}`,
+		`{"jsonrpc":"2.0","id":1}`,
+		`{"jsonrpc":"2.0","id":1,"method":"   "}`,
+		`{"jsonrpc":"2.0","id":1,"method":42}`,
+		`{"jsonrpc":"2.0","id":{"a":1},"method":"ping"}`,
+		`{"jsonrpc":"2.0","id":true,"method":"ping"}`,
+	}
+	for _, line := range cases {
+		resps, _ := run(t, mockEngine{}, line, `{"jsonrpc":"2.0","id":"ok","method":"ping"}`)
+		if len(resps) != 2 {
+			t.Fatalf("%s: want 2 responses (invalid request + survivor), got %d: %+v", line, len(resps), resps)
+		}
+		if resps[0].Error == nil || resps[0].Error.Code != codeInvalidRequest {
+			t.Fatalf("%s: want -32600 invalid request, got %+v", line, resps[0])
+		}
+		if len(resps[0].ID) != 0 && string(resps[0].ID) != "null" {
+			t.Fatalf("%s: invalid request error must carry a null id, got %s", line, resps[0].ID)
+		}
+		if resps[1].Error != nil || string(resps[1].ID) != `"ok"` {
+			t.Fatalf("%s: stream did not survive: %+v", line, resps[1])
+		}
+	}
+}
+
+// Valid JSON-RPC ids (zero, negatives, strings, empty string) still decode and
+// are echoed unchanged; validation must not reject them along with booleans
+// and objects.
+func TestNumericAndStringRequestIDsAreAnsweredWithSameID(t *testing.T) {
+	cases := map[string]string{`0`: `0`, `-7`: `-7`, `"abc"`: `"abc"`, `""`: `""`}
+	for in, want := range cases {
+		resps, _ := run(t, mockEngine{}, `{"jsonrpc":"2.0","id":`+in+`,"method":"ping"}`)
+		if len(resps) != 1 {
+			t.Fatalf("id %s: want 1 response, got %d: %+v", in, len(resps), resps)
+		}
+		if resps[0].Error != nil || string(resps[0].ID) != want {
+			t.Fatalf("id %s: got id=%s error=%+v, want id=%s", in, resps[0].ID, resps[0].Error, want)
+		}
+	}
+}
+
+// A syntactically broken batch stays a Parse error (-32700); a batch member
+// that is not a request object (null, number, missing method) gets its own
+// -32600 entry instead of vanishing, while valid notifications stay silent.
+func TestBatchReportsInvalidMembersAndKeepsNotificationsSilent(t *testing.T) {
+	srv := NewServer("caveman", EngineTools(mockEngine{}, nil), nil)
+	lines := serveLines(t, srv,
+		`[null, 7, {"jsonrpc":"2.0","id":1,"method":"ping"}, {"jsonrpc":"2.0","method":"ping"}, {"jsonrpc":"2.0","id":2}]`,
+		`[{"jsonrpc":"2.0","method":"ping"},{"jsonrpc":"2.0","method":"notifications/initialized"}]`,
+		`[1, 2`,
+		`{"jsonrpc":"2.0","id":3,"method":"ping"}`)
+	if len(lines) != 3 {
+		t.Fatalf("want 3 output lines (batch + parse error + survivor; notification batch is silent), got %d: %v", len(lines), lines)
+	}
+	var batch []respOut
+	if err := json.Unmarshal([]byte(lines[0]), &batch); err != nil {
+		t.Fatalf("batch response is not a JSON array: %v (%q)", err, lines[0])
+	}
+	// null and 7 are invalid requests, id 1 is a valid ping, the id-less ping is
+	// a notification (no entry), and id 2 is missing its method.
+	if len(batch) != 4 {
+		t.Fatalf("batch must answer 4 members (2 invalid scalars + ping + invalid object), got %d: %+v", len(batch), batch)
+	}
+	for _, i := range []int{0, 1, 3} {
+		if batch[i].Error == nil || batch[i].Error.Code != codeInvalidRequest {
+			t.Fatalf("batch[%d] = %+v, want -32600 invalid request", i, batch[i])
+		}
+	}
+	if batch[2].Error != nil || string(batch[2].ID) != "1" {
+		t.Fatalf("batch[2] should be the ping response, got %+v", batch[2])
+	}
+	var parseErr respOut
+	if err := json.Unmarshal([]byte(lines[1]), &parseErr); err != nil || parseErr.Error == nil || parseErr.Error.Code != codeParseError {
+		t.Fatalf("broken batch must answer -32700, got %q (%v)", lines[1], err)
+	}
+	var follow respOut
+	if err := json.Unmarshal([]byte(lines[2]), &follow); err != nil || follow.Error != nil || string(follow.ID) != "3" {
+		t.Fatalf("stream did not survive invalid batches: %q (%v)", lines[2], err)
+	}
+}
+
 // A handler panic must be contained as a cave_tool_panicked ToolError; the
 // process must survive and keep serving. Sub-issue #3.
 func TestHandlerPanicYieldsToolErrorNotCrash(t *testing.T) {

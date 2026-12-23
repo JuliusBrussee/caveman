@@ -162,17 +162,42 @@ func readLine(r *bufio.Reader, max int) (line []byte, tooLong bool, err error) {
 	}
 }
 
-// handleLine parses and dispatches one non-empty message. A parse failure is
-// answered with -32700 and the stream continues; a leading '[' routes to batch
-// handling.
+// handleLine parses and dispatches one non-empty message. Syntactically broken
+// JSON is answered with -32700 (Parse error); valid JSON that is not a request
+// object is answered with -32600 (Invalid Request); a leading '[' routes to
+// batch handling. Nothing here ends the stream.
 func (s *Server) handleLine(w *bufio.Writer, line []byte) error {
 	if line[0] == '[' {
 		return s.handleBatch(w, line)
 	}
+	if line[0] == '{' {
+		return s.handleRequest(w, line)
+	}
+	// A scalar or null is valid JSON but not a JSON-RPC request. Answering it
+	// (rather than treating it as an id-less notification) keeps a malformed
+	// client message from being silently dropped.
+	if json.Valid(line) {
+		return s.writeFlush(w, errorResponse(nil, codeInvalidRequest, "invalid request"))
+	}
+	s.log.Warn("decode request", "err", "not a JSON object")
+	return s.writeFlush(w, errorResponse(nil, codeParseError, "parse error"))
+}
+
+// handleRequest decodes and validates one JSON object, then dispatches it.
+// Valid JSON that fails to decode into a request (for example a numeric method)
+// or fails JSON-RPC 2.0 structural validation is an Invalid Request; only
+// syntactically broken JSON is a Parse error.
+func (s *Server) handleRequest(w *bufio.Writer, line []byte) error {
 	var req rpcRequest
 	if err := json.Unmarshal(line, &req); err != nil {
+		if json.Valid(line) {
+			return s.writeFlush(w, errorResponse(nil, codeInvalidRequest, "invalid request"))
+		}
 		s.log.Warn("decode request", "err", err)
 		return s.writeFlush(w, errorResponse(nil, codeParseError, "parse error"))
+	}
+	if rerr := validateRequest(req); rerr != nil {
+		return s.writeFlush(w, errorResponse(nil, rerr.Code, rerr.Message))
 	}
 	resp, isNotif := s.serveOne(req)
 	if isNotif {
@@ -181,13 +206,17 @@ func (s *Server) handleLine(w *bufio.Writer, line []byte) error {
 	return s.writeFlush(w, resp)
 }
 
-// handleBatch processes a JSON-RPC batch: dispatch each member, collect the
-// non-notification responses, and write them as one array (or nothing if every
-// member was a notification). A structurally broken batch or member is rejected
-// without ending the stream.
+// handleBatch processes a JSON-RPC batch: validate and dispatch each member,
+// collect the responses, and write them as one array (or nothing if every
+// member was a notification). Invalid members get their own -32600 error entry
+// instead of being dropped, and a structurally broken batch is rejected without
+// ending the stream.
 func (s *Server) handleBatch(w *bufio.Writer, line []byte) error {
 	var raws []json.RawMessage
 	if err := json.Unmarshal(line, &raws); err != nil {
+		if json.Valid(line) {
+			return s.writeFlush(w, errorResponse(nil, codeInvalidRequest, "invalid request"))
+		}
 		s.log.Warn("decode batch", "err", err)
 		return s.writeFlush(w, errorResponse(nil, codeParseError, "parse error"))
 	}
@@ -196,9 +225,20 @@ func (s *Server) handleBatch(w *bufio.Writer, line []byte) error {
 	}
 	responses := make([]rpcResponse, 0, len(raws))
 	for _, raw := range raws {
-		var req rpcRequest
-		if err := json.Unmarshal(raw, &req); err != nil {
+		trimmed := bytes.TrimSpace(raw)
+		// Only an object can be a request; null and other scalars used to decode
+		// to a zero request and vanish as if they were notifications.
+		if len(trimmed) == 0 || trimmed[0] != '{' {
 			responses = append(responses, errorResponse(nil, codeInvalidRequest, "invalid request in batch"))
+			continue
+		}
+		var req rpcRequest
+		if err := json.Unmarshal(trimmed, &req); err != nil {
+			responses = append(responses, errorResponse(nil, codeInvalidRequest, "invalid request in batch"))
+			continue
+		}
+		if rerr := validateRequest(req); rerr != nil {
+			responses = append(responses, errorResponse(nil, rerr.Code, rerr.Message))
 			continue
 		}
 		resp, isNotif := s.serveOne(req)
