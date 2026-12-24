@@ -231,6 +231,32 @@ func TestCanonicalDedupKeyIgnoresVolatileCodexAndClaudeEnvelopes(t *testing.T) {
 	}
 }
 
+func TestCanonicalDedupKeyIncludesEveryCodexResult(t *testing.T) {
+	largest := fmt.Sprintf(`{"chunk_id":"a","wall_time_seconds":0.1,"exit_code":0,"output":"%s"}`, strings.Repeat("deploy log\\n", 20))
+	first := largest + "\n" + `{"chunk_id":"b","exit_code":0,"output":"deploy ok"}`
+	changed := strings.Replace(largest, `"chunk_id":"a"`, `"chunk_id":"z"`, 1) + "\n" + `{"chunk_id":"c","exit_code":1,"output":"deploy failed"}`
+	if string(CanonicalDedupKey([]byte(first))) == string(CanonicalDedupKey([]byte(changed))) {
+		t.Fatal("a changed sibling Codex result must not share the largest result's dedup key")
+	}
+	changedExit := strings.Replace(first, `"exit_code":0,"output":"deploy ok"`, `"exit_code":1,"output":"deploy ok"`, 1)
+	if string(CanonicalDedupKey([]byte(first))) == string(CanonicalDedupKey([]byte(changedExit))) {
+		t.Fatal("a sibling Codex exit code must stay in the dedup key")
+	}
+
+	volatileOnly := strings.NewReplacer(
+		`"chunk_id":"a","wall_time_seconds":0.1`, `"chunk_id":"x","wall_time_seconds":9.9`,
+		`"chunk_id":"b"`, `"chunk_id":"y","wall_time_seconds":8.8`,
+	).Replace(first)
+	if string(CanonicalDedupKey([]byte(first))) != string(CanonicalDedupKey([]byte(volatileOnly))) {
+		t.Fatal("volatile metadata in every Codex result must stay outside the dedup key")
+	}
+
+	small := "Total output lines: 2\n" + `{"chunk_id":"a","exit_code":0,"output":"ok"}` + "\n" + `{"chunk_id":"b","exit_code":0,"output":"done"}`
+	if got := ExtractDedupComponents([]byte(small)).InnerLen; got != len("ok")+len("done") {
+		t.Fatalf("Codex dedup InnerLen = %d, want only the real result outputs", got)
+	}
+}
+
 func TestHermesToolJSONEnvelopeUnwrapsAndSeparatesExitCodes(t *testing.T) {
 	store, err := ccr.OpenMemory()
 	if err != nil {
