@@ -5,7 +5,9 @@ import (
 	"container/list"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"io"
 	"regexp"
 	"slices"
 	"strings"
@@ -390,6 +392,19 @@ func compactAgedToolBlock(
 	handle string,
 	scorer EpochLineScorer,
 ) ([]byte, int, bool) {
+	return compactAgedToolBlockWithCodex(rawOriginal, currentWire, query, superseded, isCode, handle, scorer, true)
+}
+
+func compactAgedToolBlockWithCodex(
+	rawOriginal []byte,
+	currentWire []byte,
+	query string,
+	superseded bool,
+	isCode bool,
+	handle string,
+	scorer EpochLineScorer,
+	allowCodex bool,
+) ([]byte, int, bool) {
 	dc := engine.ExtractDedupComponents(rawOriginal)
 	if dc.SkipDedup {
 		return nil, 0, false
@@ -425,6 +440,18 @@ func compactAgedToolBlock(
 	}
 	if len(trailing) > 0 && bytes.HasSuffix(body, trailing) {
 		body = body[:len(body)-len(trailing)]
+	}
+
+	if allowCodex {
+		if compacted, ok := compactAgedCodexJSON(body, query, isCode, handle, scorer); ok {
+			if len(trailing) > 0 {
+				compacted = slices.Concat(compacted, trailing)
+			}
+			outTok := countBlockTokens(compacted)
+			if outTok > 0 && outTok < countBlockTokens(currentWire) {
+				return compacted, outTok, true
+			}
+		}
 	}
 
 	lines := strings.Split(string(body), "\n")
@@ -532,6 +559,60 @@ func compactAgedToolBlock(
 		return nil, 0, false
 	}
 	return out, outTok, true
+}
+
+func compactAgedCodexJSON(body []byte, query string, isCode bool, handle string, scorer EpochLineScorer) ([]byte, bool) {
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.UseNumber()
+	var value any
+	if err := decoder.Decode(&value); err != nil {
+		return nil, false
+	}
+	var extra any
+	if err := decoder.Decode(&extra); err != io.EOF {
+		return nil, false
+	}
+	if !compactAgedCodexJSONValue(value, query, isCode, handle, scorer) {
+		return nil, false
+	}
+	out, err := json.Marshal(value)
+	if err != nil {
+		return nil, false
+	}
+	return out, true
+}
+
+func compactAgedCodexJSONValue(value any, query string, isCode bool, handle string, scorer EpochLineScorer) bool {
+	switch value := value.(type) {
+	case map[string]any:
+		output, hasOutput := value["output"].(string)
+		_, hasExitCode := value["exit_code"].(json.Number)
+		if hasOutput && hasExitCode {
+			compacted, _, ok := compactAgedToolBlockWithCodex(
+				[]byte(output), []byte(output), query, false, isCode, handle, scorer, false,
+			)
+			if ok {
+				value["output"] = string(compacted)
+			}
+			return ok
+		}
+		if value["status"] == "fulfilled" {
+			return compactAgedCodexJSONValue(value["value"], query, isCode, handle, scorer)
+		}
+	case []any:
+		changed := false
+		for _, entry := range value {
+			settled, ok := entry.(map[string]any)
+			if !ok || settled["status"] != "fulfilled" {
+				continue
+			}
+			if compactAgedCodexJSONValue(settled["value"], query, isCode, handle, scorer) {
+				changed = true
+			}
+		}
+		return changed
+	}
+	return false
 }
 
 func keepFallbackTail(lines []string, keep []bool) {
