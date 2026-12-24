@@ -3,6 +3,7 @@ package engine
 import (
 	"bytes"
 	"encoding/json"
+	"strconv"
 	"unicode"
 )
 
@@ -237,6 +238,45 @@ type DedupComponents struct {
 	SkipDedup        bool
 }
 
+// canonicalCodexExecDedupKey preserves every Codex result while ignoring only
+// presentation metadata. Length-prefixing outputs keeps result boundaries
+// unambiguous; non-Codex lines remain verbatim without inflating InnerLen, and
+// inputs without Codex results use the original envelope handling.
+func canonicalCodexExecDedupKey(input []byte) ([]byte, int, bool) {
+	var key bytes.Buffer
+	innerLen := 0
+	found := false
+	for start := 0; start < len(input); {
+		end := bytes.IndexByte(input[start:], '\n')
+		hasNewline := end >= 0
+		if hasNewline {
+			end += start
+		} else {
+			end = len(input)
+		}
+		line := input[start:end]
+		inner, w := unwrapCodexExec(line)
+		if !w.present {
+			key.Write(line)
+			if hasNewline {
+				key.WriteByte('\n')
+			}
+		} else {
+			found = true
+			key.WriteString("codex_json_exit=")
+			key.WriteString(extractJSONExitCode(w.prefix))
+			key.WriteByte('\n')
+			key.WriteString(strconv.Itoa(len(inner)))
+			key.WriteByte(':')
+			key.Write(inner)
+			key.WriteByte('\n')
+			innerLen += len(inner)
+		}
+		start = end + 1
+	}
+	return key.Bytes(), innerLen, found
+}
+
 // ExtractDedupComponents computes the envelope-aware duplicate-read identity
 // for a tool result block.
 func ExtractDedupComponents(input []byte) DedupComponents {
@@ -256,16 +296,16 @@ func ExtractDedupComponents(input []byte) DedupComponents {
 		trailingReminder = append(append([]byte(nil), w.suffix...), trailingReminder...)
 	}
 
-	var semanticMeta bytes.Buffer
-	if inner, w := unwrapCodexExec(body); w.present {
-		// Preserve JSON exit_code in semantic identity while stripping volatile chunk_id/wall_time.
-		if ec := extractJSONExitCode(w.prefix); ec != "" {
-			semanticMeta.WriteString("codex_json_exit=")
-			semanticMeta.WriteString(ec)
-			semanticMeta.WriteByte('\n')
+	if key, innerLen, ok := canonicalCodexExecDedupKey(body); ok {
+		return DedupComponents{
+			Key:              key,
+			InnerLen:         innerLen,
+			TrailingReminder: trailingReminder,
 		}
-		body = inner
-	} else if inner, hw := unwrapHermesToolJSON(body); hw.present {
+	}
+
+	var semanticMeta bytes.Buffer
+	if inner, hw := unwrapHermesToolJSON(body); hw.present {
 		// Preserve Hermes semantic fields (exit_code, returncode, error, path) while
 		// ignoring volatile duration / duration_ms / wall_time fields.
 		if meta := extractHermesSemanticMeta(body); meta != "" {
