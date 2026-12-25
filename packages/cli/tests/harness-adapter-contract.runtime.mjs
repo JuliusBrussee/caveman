@@ -145,6 +145,12 @@ test("parseJsoncObject handles comments, trailing commas, reordered keys, and re
   assert.equal(nonObject.ok, false);
 });
 
+test("parseJsoncObject keeps trailing-comma look-alikes inside string values", () => {
+  const r = parseJsoncObject(`{ "cmd": "echo ,}", /* jsonc */ "list": [1, 2,], "tail": "a,]", }`);
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.value, { cmd: "echo ,}", list: [1, 2], tail: "a,]" });
+});
+
 test("readTopLevelYamlScalar ignores nested keys and skips directives (#1457)", () => {
   const yaml = [
     "%YAML 1.2",
