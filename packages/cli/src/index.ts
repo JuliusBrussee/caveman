@@ -9611,17 +9611,25 @@ function digest(value) {
   } catch { return undefined; }
 }
 
+function taskText(value) {
+  const visit = (item) => {
+    if (typeof item === "string") return item;
+    if (Array.isArray(item)) return item.map(visit).filter(Boolean).join(" ");
+    if (!item || typeof item !== "object") return "";
+    return visit(item.text ?? item.content ?? item.message ?? "");
+  };
+  return visit(value).toLowerCase();
+}
+
 function taskType(value) {
-  let text;
-  try { text = JSON.stringify(value).toLowerCase(); } catch { return "general"; }
-  const has = (...terms) => terms.some((term) => text.includes(term));
-  if (has("migration", "migrate", "schema change", "backfill", "rollback")) return "migration";
-  if (has("bug", "fix", "broken", "regression", "crash", "error", "incorrect")) return "bugfix";
-  if (has("investigate", "diagnose", "root cause", "why does", "trace")) return "investigation";
-  if (has("refactor", "restructure", "reorganize", "cleanup")) return "refactor";
-  if (has("review", "audit", "critique", "assess")) return "review";
-  if (has("verify", "verification", "prove", "validate", "check that")) return "verification";
-  if (has("build", "implement", "add", "create", "ship", "feature")) return "feature";
+  const text = taskText(value);
+  if (/\\b(?:migrat(?:e|ion)|schema change|backfill|rollback)\\b/.test(text)) return "migration";
+  if (/\\b(?:bug|fix|broken|regression|crash|error|fails?|incorrect)\\b/.test(text)) return "bugfix";
+  if (/\\b(?:investigat(?:e|ion)|diagnos(?:e|is)|root cause|why does|trace)\\b/.test(text)) return "investigation";
+  if (/\\b(?:refactor|restructure|reorganize|cleanup|clean up)\\b/.test(text)) return "refactor";
+  if (/\\b(?:review|audit|critique|assess)\\b/.test(text)) return "review";
+  if (/\\b(?:verif(?:y|ication)|test only|prove|validate|check that)\\b/.test(text)) return "verification";
+  if (/\\b(?:build|implement|add|create|ship|feature)\\b/.test(text)) return "feature";
   return "general";
 }
 
@@ -9820,17 +9828,25 @@ function digest(value) {
   } catch { return undefined; }
 }
 
+function taskText(value) {
+  const visit = (item) => {
+    if (typeof item === "string") return item;
+    if (Array.isArray(item)) return item.map(visit).filter(Boolean).join(" ");
+    if (!item || typeof item !== "object") return "";
+    return visit(item.text ?? item.content ?? item.message ?? "");
+  };
+  return visit(value).toLowerCase();
+}
+
 function taskType(value) {
-  let text;
-  try { text = JSON.stringify(value).toLowerCase(); } catch { return "general"; }
-  const has = (...terms) => terms.some((term) => text.includes(term));
-  if (has("migration", "migrate", "schema change", "backfill", "rollback")) return "migration";
-  if (has("bug", "fix", "broken", "regression", "crash", "error", "incorrect")) return "bugfix";
-  if (has("investigate", "diagnose", "root cause", "why does", "trace")) return "investigation";
-  if (has("refactor", "restructure", "reorganize", "cleanup")) return "refactor";
-  if (has("review", "audit", "critique", "assess")) return "review";
-  if (has("verify", "verification", "prove", "validate", "check that")) return "verification";
-  if (has("build", "implement", "add", "create", "ship", "feature")) return "feature";
+  const text = taskText(value);
+  if (/\\b(?:migrat(?:e|ion)|schema change|backfill|rollback)\\b/.test(text)) return "migration";
+  if (/\\b(?:bug|fix|broken|regression|crash|error|fails?|incorrect)\\b/.test(text)) return "bugfix";
+  if (/\\b(?:investigat(?:e|ion)|diagnos(?:e|is)|root cause|why does|trace)\\b/.test(text)) return "investigation";
+  if (/\\b(?:refactor|restructure|reorganize|cleanup|clean up)\\b/.test(text)) return "refactor";
+  if (/\\b(?:review|audit|critique|assess)\\b/.test(text)) return "review";
+  if (/\\b(?:verif(?:y|ication)|test only|prove|validate|check that)\\b/.test(text)) return "verification";
+  if (/\\b(?:build|implement|add|create|ship|feature)\\b/.test(text)) return "feature";
   return "general";
 }
 
@@ -10617,24 +10633,23 @@ def _digest(value):
 
 def _task_type(value):
     try:
-        text = json.dumps(value, ensure_ascii=False, default=str).lower()
+        text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
     except Exception:
         return "general"
-    def has(*terms):
-        return any(term in text for term in terms)
-    if has("migration", "migrate", "schema change", "backfill", "rollback"):
+    text = text.lower()
+    if re.search(r"\\b(?:migrat(?:e|ion)|schema change|backfill|rollback)\\b", text):
         return "migration"
-    if has("bug", "fix", "broken", "regression", "crash", "error", "incorrect"):
+    if re.search(r"\\b(?:bug|fix|broken|regression|crash|error|fails?|incorrect)\\b", text):
         return "bugfix"
-    if has("investigate", "diagnose", "root cause", "why does", "trace"):
+    if re.search(r"\\b(?:investigat(?:e|ion)|diagnos(?:e|is)|root cause|why does|trace)\\b", text):
         return "investigation"
-    if has("refactor", "restructure", "reorganize", "cleanup"):
+    if re.search(r"\\b(?:refactor|restructure|reorganize|cleanup|clean up)\\b", text):
         return "refactor"
-    if has("review", "audit", "critique", "assess"):
+    if re.search(r"\\b(?:review|audit|critique|assess)\\b", text):
         return "review"
-    if has("verify", "verification", "prove", "validate", "check that"):
+    if re.search(r"\\b(?:verif(?:y|ication)|test only|prove|validate|check that)\\b", text):
         return "verification"
-    if has("build", "implement", "add", "create", "ship", "feature"):
+    if re.search(r"\\b(?:build|implement|add|create|ship|feature)\\b", text):
         return "feature"
     return "general"
 

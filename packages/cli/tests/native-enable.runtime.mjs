@@ -2690,7 +2690,11 @@ hooks["pre_tool_call"](tool_name="bash", args={"cmd": "ls"}, task_id="task-9", s
 hooks["post_tool_call"](tool_name="bash", args={"cmd": "ls"}, result="ok", task_id="task-9", duration_ms=5, session_id="s1")
 hooks["pre_verify"](task_id="task-9", session_id="s1")
 hooks["on_session_end"](session_id="s1")
-print(json.dumps({"t1": t1, "t2": t2, "t3": t3}))
+print(json.dumps({"t1": t1, "t2": t2, "t3": t3, "types": {
+    "prefix": mod._task_type("refactor the prefix parser"),
+    "fixture": mod._task_type("add a fixture"),
+    "address": mod._task_type("address the layout"),
+}}))
 `;
   const py = spawnSync("python3", ["-c", pyScript], { env, encoding: "utf8" });
   assert.equal(py.status, 0, py.stderr);
@@ -2699,6 +2703,8 @@ print(json.dumps({"t1": t1, "t2": t2, "t3": t3}))
   assert.match(res.t1.context, /DYNAMIC_BUGFIX_HINT/, "turn 1 keeps dynamic prompt guidance");
   assert.equal(res.t2, null, "turn 2 without dynamic guidance injects nothing — Core is never repeated");
   assert.equal(res.t3.context, "DYNAMIC_BUGFIX_HINT", "turn 3 delivers only dynamic guidance without repeating Core");
+  assert.deepEqual(res.types, { prefix: "refactor", fixture: "feature", address: "general" },
+    "task words must match whole words, not substrings like prefix/fixture/address");
 
   const calls = readFileSync(logFile, "utf8").trim().split("\n").map((line) => JSON.parse(line));
   assert.deepEqual(calls.map((c) => c.event), ["SessionStart", "UserPromptSubmit", "UserPromptSubmit", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", "SessionEnd"]);
@@ -3531,17 +3537,27 @@ process.stdout.write(JSON.stringify({ hookSpecificOutput: { additionalContext: h
     const imageOnly = await initial.prompt("msg_image", "");
     assert.match(JSON.stringify(imageOnly), /Inspect the supplied image/,
       "the documented empty-text file prompt still receives guidance");
+    const prefix = await initial.prompt("msg_prefix", "refactor the prefix parser");
+    assert.doesNotMatch(JSON.stringify(prefix), /Investigate the failing cache|Keep prior cache entries/,
+      "prefix must not match fix as a substring");
+    const fixturePrompt = await initial.prompt("msg_fixture", "add a fixture");
+    assert.match(JSON.stringify(fixturePrompt), /Keep prior cache entries/,
+      "fixture must not match fix before add matches feature");
+    assert.doesNotMatch(JSON.stringify(fixturePrompt), /Investigate the failing cache/);
+    const address = await initial.prompt("msg_address", "address the layout");
+    assert.match(JSON.stringify(address), /Inspect the supplied image/,
+      "address must not match add as a substring");
     for (const failed of [false, true]) {
       await initial.tool(failed);
       assert.deepEqual(await initial.system(), system, "tool hints cannot invalidate the system prefix");
       assert.deepEqual(await initial.system(), system, "a missing tool hint cannot change a repeated request");
     }
-    const savedHistory = JSON.parse(JSON.stringify([first, second, quiet, imageOnly]));
+    const savedHistory = JSON.parse(JSON.stringify([first, second, quiet, imageOnly, prefix, fixturePrompt, address]));
     await initial.cleanup();
     const resumed = await connect("reload");
     assert.deepEqual(await resumed.system(), system);
     await resumed.replay(savedHistory[0]);
-    assert.deepEqual([first, second, quiet, imageOnly], savedHistory,
+    assert.deepEqual([first, second, quiet, imageOnly, prefix, fixturePrompt, address], savedHistory,
       "saved hook output retains its hints without duplicate admission after plugin reload");
     await resumed.cleanup();
   });
