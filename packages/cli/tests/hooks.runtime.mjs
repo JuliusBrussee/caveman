@@ -1654,6 +1654,33 @@ server.listen(Number(port), host, () => fs.writeFileSync(${JSON.stringify(pidFil
   }
 });
 
+// An external supervisor owns the port: with CAVEMAN_PROXY_AUTOSTART=off a hook
+// must not race it by spawning a detached proxy when the port is briefly closed.
+test("fast native-hook does not autostart a proxy when CAVEMAN_PROXY_AUTOSTART=off", { skip: process.platform === "win32" }, async () => {
+  const caveHome = mkdtempSync(join(tmpdir(), "cave-native-noautostart-"));
+  const probe = createServer(() => {});
+  await new Promise((resolve, reject) => {
+    probe.once("error", reject);
+    probe.listen(0, "127.0.0.1", resolve);
+  });
+  const port = probe.address().port;
+  await new Promise((resolve) => probe.close(resolve));
+  const marker = join(caveHome, "proxy-spawned");
+  const stub = join(caveHome, "caveman-proxy");
+  writeFileSync(stub, `#!/bin/sh\ntouch ${marker}\n`, { mode: 0o755 });
+  const env = {
+    ...process.env, HOME: caveHome, CAVEMAN_HOME: caveHome, CAVEMAN_TELEMETRY: "0",
+    CAVEMAN_PROXY_BIN: stub, CAVEMAN_MCP_BIN: join(caveHome, "missing-mcp"),
+    CAVE_GATEWAY_URL: `http://127.0.0.1:${port}`, CAVEMAN_PROXY_AUTOSTART: "off",
+  };
+  const out = await runFastNativeHook("claude", {
+    hook_event_name: "UserPromptSubmit", session_id: "noautostart-1", prompt: "hello again",
+  }, env);
+  assert.equal(out.code, 0, out.stderr);
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  assert.equal(existsSync(marker), false, "autostart off must suppress the hook's detached proxy spawn");
+});
+
 // Signing in stores the Cloud's gateway for Cloud calls; only an explicit
 // choice (managedGateway) makes it the agent traffic target the hook guards.
 test("fast native-hook ignores a gateway stored by login alone", { skip: process.platform === "win32" }, async () => {

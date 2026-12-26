@@ -74,6 +74,12 @@ Environment variables take precedence over stored feature configuration.
 Use environment overrides for temporary sessions. Use `caveman tools config
 set` for durable operator choices.
 
+`CAVEMAN_PROXY_AUTOSTART=off` (also `0`, `false`, `no`, or `none`) stops hooks,
+`enable`, agent shortcuts, and wrapped launches from spawning a local proxy.
+Routing still points at the configured loopback address, so an externally
+supervised proxy can own the port without a hook racing it. An explicit
+`caveman start` still starts a proxy.
+
 ## Proxy configuration
 
 Default proxy configuration path:

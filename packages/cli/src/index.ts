@@ -7494,13 +7494,23 @@ function applyHermesAuthEnv(env: NodeJS.ProcessEnv, gw: string, modeGw = gw) {
   if (key && name) env[name] = key;
 }
 
+function proxyAutostartDisabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  const raw = env.CAVEMAN_PROXY_AUTOSTART?.trim().toLowerCase();
+  return raw === "off" || raw === "0" || raw === "false" || raw === "no" || raw === "none";
+}
+
 // spawnLocalProxyProcess resolves the proxy binary, builds its env, and spawns
 // it detached + unref'd — the part every caller needs identically. Split out
 // of startWrapProxy so a caller that only wants to kick the proxy off (never
 // waiting to confirm it came up) doesn't have to either duplicate this env
 // assembly or pay for the readiness-poll loop below, which holds this
 // process's event loop open via a non-unref'd sleep() timer.
+//
+// CAVEMAN_PROXY_AUTOSTART=off keeps hooks, enable, agent shortcuts and wrap from
+// spawning a proxy when an external supervisor owns the port (#1724). An
+// explicit `caveman start` bypasses this path and still starts one.
 function spawnLocalProxyProcess(mode: WrapRuntimeMode, mcpRecovery: boolean, toon: boolean, pixelModels: string | undefined, pixelDensity: string | undefined, gw: string, purpose: "standard" | "codex-subscription", observeEstimate: boolean): { host: string; port: number } | null {
+  if (proxyAutostartDisabled()) return null;
   const bin = cavemanBin("caveman-proxy", "CAVEMAN_PROXY_BIN");
   const resolved = which(bin);
   if (!resolved) {
