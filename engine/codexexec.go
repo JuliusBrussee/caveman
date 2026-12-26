@@ -30,10 +30,13 @@ var (
 )
 
 // unwrapCodexExec finds the result line with the largest `output` string. A line
-// qualifies only when it is a JSON object ending in its `output` string (Codex's
-// field order), names `exit_code` or `chunk_id` before it, and that string decodes:
-// Codex may cut a long result in the middle, so the rest of the line need not parse,
-// but the string itself must. Anything else is left as it is.
+// qualifies when it is a JSON object ending in its `output` string (Codex's
+// field order), names `exit_code` or `chunk_id` before it, and that string
+// decodes. That covers a bare result and one fulfilled `Promise.allSettled`
+// entry (`{"status":"fulfilled","value":{...,"output":"..."}}`), which ends in
+// `"}}`. A single-element array of settled entries (`[{...}]`) qualifies too.
+// Codex may cut a long result in the middle, so the rest of the line need not
+// parse, but the string itself must. Anything else is left as it is.
 func unwrapCodexExec(input []byte) ([]byte, codexExecWrapper) {
 	var (
 		best      []byte
@@ -47,30 +50,11 @@ func unwrapCodexExec(input []byte) ([]byte, codexExecWrapper) {
 		} else {
 			end += start
 		}
-		line := bytes.TrimRight(input[start:end], " \t\r")
-		if bytes.HasPrefix(line, []byte(`{"`)) && bytes.HasSuffix(line, []byte(`"}`)) {
-			if key := bytes.LastIndex(line, codexOutputKey); key > 0 && hasCodexKey(line[:key]) {
-				// The `"}` suffix check already claimed the line's last two
-				// bytes, and Codex cuts a long result anywhere — including
-				// inside this very key, leaving `…"output":"}`. There the
-				// value's own opening quote IS that suffix quote, so the value
-				// would start one byte past where it ends and slicing those
-				// bounds panics. A line with no room for a value is not a
-				// wrapper, so the original bytes win.
-				valueStart, valueEnd := key+len(codexOutputKey), len(line)-2
-				if valueStart <= valueEnd {
-					raw := line[valueStart:valueEnd]
-					if len(raw) > len(best) {
-						var value string
-						quoted := append(append([]byte{'"'}, raw...), '"')
-						// A whitespace-only output is not content: unwrapping
-						// to it hands the compressor nothing and leaves the
-						// JSON line itself unexamined.
-						if json.Unmarshal(quoted, &value) == nil && strings.TrimSpace(value) != "" {
-							best, bestStart, bestEnd = []byte(value), start+valueStart, start+valueEnd
-						}
-					}
-				}
+		line := bytes.TrimRight(input[start:end], " 	\r")
+		if (bytes.HasPrefix(line, []byte(`{"`)) || bytes.HasPrefix(line, []byte(`[{`))) &&
+			bytes.Contains(line, codexOutputKey) {
+			if raw, rawStart, rawEnd, ok := codexLineOutput(line); ok && len(raw) > len(best) {
+				best, bestStart, bestEnd = raw, start+rawStart, start+rawEnd
 			}
 		}
 		start = end + 1
@@ -79,6 +63,92 @@ func unwrapCodexExec(input []byte) ([]byte, codexExecWrapper) {
 		return input, codexExecWrapper{}
 	}
 	return best, codexExecWrapper{prefix: input[:bestStart], suffix: input[bestEnd:], present: true}
+}
+
+// codexLineOutput finds the decoded output string in one Codex result line. It
+// accepts a bare object and a settled entry (both objects whose output is the
+// last field) and a one-element array wrapping a settled entry. A multi-result
+// array is left closed: this wrapper carries one output, and duplicate
+// detection (#1743) must see every result before either is collapsed.
+func codexLineOutput(line []byte) ([]byte, int, int, bool) {
+	isArray := bytes.HasPrefix(line, []byte(`[{`))
+	if isArray && !singleElementArray(line) {
+		return nil, 0, 0, false
+	}
+	var (
+		best      string
+		bestStart int
+		bestEnd   int
+		found     bool
+	)
+	for i := 0; i < len(line); {
+		if line[i] != '"' {
+			i++
+			continue
+		}
+		if bytes.HasPrefix(line[i:], codexOutputKey) && hasCodexKey(line[:i]) {
+			valueStart := i + len(codexOutputKey)
+			valueEnd, ok := jsonStringEnd(line, valueStart)
+			if !ok {
+				// Codex cut inside the output string (or inside the key, which
+				// has no value at all): this is not a wrapper.
+				return nil, 0, 0, false
+			}
+			if !onlyClosingBraces(line[valueEnd+1:]) {
+				// A field follows the output: not Codex's field order.
+				return nil, 0, 0, false
+			}
+			var value string
+			quoted := append(append([]byte{'"'}, line[valueStart:valueEnd]...), '"')
+			// A whitespace-only output is not content: unwrapping to it hands
+			// the compressor nothing and leaves the JSON line unexamined.
+			if json.Unmarshal(quoted, &value) == nil && strings.TrimSpace(value) != "" && len(value) > len(best) {
+				best, bestStart, bestEnd, found = value, valueStart, valueEnd, true
+			}
+			i = valueEnd + 1
+			continue
+		}
+		end, ok := jsonStringEnd(line, i+1)
+		if !ok {
+			return nil, 0, 0, false
+		}
+		i = end + 1
+	}
+	if !found {
+		return nil, 0, 0, false
+	}
+	return []byte(best), bestStart, bestEnd, true
+}
+
+// jsonStringEnd returns the index of the closing quote of the JSON string whose
+// content starts at start, honoring backslash escapes.
+func jsonStringEnd(line []byte, start int) (int, bool) {
+	for i := start; i < len(line); i++ {
+		switch line[i] {
+		case '\\':
+			i++
+		case '"':
+			return i, true
+		}
+	}
+	return 0, false
+}
+
+func onlyClosingBraces(rest []byte) bool {
+	if len(rest) == 0 {
+		return false
+	}
+	for _, b := range rest {
+		if b != '}' && b != ']' {
+			return false
+		}
+	}
+	return true
+}
+
+func singleElementArray(line []byte) bool {
+	var items []json.RawMessage
+	return json.Unmarshal(line, &items) == nil && len(items) == 1
 }
 
 func hasCodexKey(head []byte) bool {
