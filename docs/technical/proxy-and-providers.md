@@ -333,6 +333,8 @@ The proxy keeps a live agent's endpoint open and never fakes a result:
   `CAVE_GATEWAY_UPSTREAM_TIMEOUT_MS` sets an explicit cap. An upstream that
   connects and then sends nothing is bounded by the response-header deadline,
   `CAVE_GATEWAY_RESPONSE_HEADER_TIMEOUT_MS` (default 900,000 ms; `0` removes it).
+- On the `/chatgpt` route, the 30-second client read deadline restarts with each
+  body read, so a slow upload can finish while a stalled client is still cut off.
 - Streams are detected from the response `Content-Type` (SSE, Bedrock event
   streams, JSON-line streams), not from the request's `stream` flag. Headers
   flush at once and unknown events pass through unchanged.
