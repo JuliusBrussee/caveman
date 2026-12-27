@@ -22,7 +22,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import Callable, List, Optional, Tuple
 
 _IS_WINDOWS = os.name == "nt" or sys.platform == "win32"
 _O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)  # unix-only; refuses to open through a pre-placed symlink at the lock path
@@ -309,7 +309,12 @@ def strip_llm_wrapper(text: str) -> str:
     return "\n".join(lines[first + 1:last])
 
 
-def write_text_atomic(path: Path, text: str, newline: str = "\n") -> None:
+def write_text_atomic(
+    path: Path,
+    text: str,
+    newline: str = "\n",
+    before_replace: Callable[[], None] | None = None,
+) -> None:
     """Write ``text`` to ``path`` atomically as UTF-8.
 
     Path.write_text() truncates the destination before encoding the string —
@@ -329,10 +334,16 @@ def write_text_atomic(path: Path, text: str, newline: str = "\n") -> None:
         # Normalise first: model output can already carry CRLF, and a bare
         # "\n" -> "\r\n" replace would turn those into "\r\r\n".
         text = text.replace("\r\n", "\n").replace("\n", newline)
-    write_bytes_atomic(path, text.encode("utf-8"))
+    write_bytes_atomic(
+        path, text.encode("utf-8"), before_replace=before_replace
+)
 
 
-def write_bytes_atomic(path: Path, data: bytes) -> None:
+def write_bytes_atomic(
+    path: Path,
+    data: bytes,
+    before_replace: Callable[[], None] | None = None,
+) -> None:
     """Write ``data`` to ``path`` atomically, preserving permission bits."""
     fd, tmp_name = tempfile.mkstemp(
         dir=str(path.parent), prefix=path.name + ".", suffix=".tmp"
@@ -345,6 +356,8 @@ def write_bytes_atomic(path: Path, data: bytes) -> None:
             os.fsync(f.fileno())
         if path.exists():
             os.chmod(tmp_path, stat.S_IMODE(path.stat().st_mode))
+        if before_replace is not None:
+            before_replace()
         os.replace(tmp_path, path)
     except Exception:
         try:
@@ -352,6 +365,30 @@ def write_bytes_atomic(path: Path, data: bytes) -> None:
         except OSError:
             pass
         raise
+
+
+class SourceChangedError(Exception):
+    """Raised when the source file changes during compression."""
+
+
+def require_unchanged(path: Path, expected_bytes: bytes) -> None:
+    """Ensure the source file still matches the original snapshot."""
+    if path.is_symlink() or not path.is_file():
+        raise SourceChangedError(
+            f"Source file changed or disappeared: {path}"
+        )
+
+    try:
+        current_bytes = path.read_bytes()
+    except OSError as exc:
+        raise SourceChangedError(
+            f"Could not verify source file: {path}"
+        ) from exc
+
+    if current_bytes != expected_bytes:
+        raise SourceChangedError(
+            f"Source file changed during compression: {path}"
+        )
 
 
 def read_source(filepath: Path) -> tuple[str, str, bytes]:
@@ -397,7 +434,13 @@ def first_nonblank_line(text: str) -> str:
     return ""
 
 
-def _write_target(filepath: Path, text: str | bytes, backup_path: Path, newline: str = "\n") -> None:
+def _write_target(
+    filepath: Path,
+    text: str | bytes,
+    backup_path: Path,
+    newline: str = "\n",
+    before_replace: Callable[[], None] | None = None,
+) -> None:
     """Write to the target file, surfacing the backup location if the write
     itself fails. write_text_atomic already leaves the target untouched on
     failure, but the caller still needs to know where the pre-compression
@@ -407,9 +450,11 @@ def _write_target(filepath: Path, text: str | bytes, backup_path: Path, newline:
     has to be rendered with the document's line terminator."""
     try:
         if isinstance(text, bytes):
-            write_bytes_atomic(filepath, text)
+            write_bytes_atomic(filepath, text,before_replace=before_replace)
         else:
-            write_text_atomic(filepath, text, newline)
+            write_text_atomic(filepath, text, newline,before_replace=before_replace)
+    except SourceChangedError:
+        raise
     except Exception:
         print(f"❌ Write to {filepath} failed. Original preserved at backup: {backup_path}")
         raise
@@ -1276,8 +1321,26 @@ def _compress_file_locked(filepath: Path, run: dict) -> bool:
             # shown (#1350): a big bullet-count drop is worth a second look.
             for warning in result.warnings:
                 print(f"   ⚠️ {warning}")
+
+            def check_before_replace() -> None:
+                require_unchanged(filepath, original_raw)
             run["live_write_started"] = True
-            _write_target(filepath, compressed, backup_path, newline)
+
+            try:
+                _write_target(
+                    filepath,
+                    compressed,
+                    backup_path,
+                    newline,
+                    before_replace=check_before_replace,
+                )
+            except SourceChangedError:
+                staging_path.unlink(missing_ok=True)
+                backup_path.unlink(missing_ok=True)
+                print("⚠️ Source file changed during compression.")
+                print("   Your version was kept. Run compression again if you still want to compress it.")
+                return False
+
             staging_path.unlink(missing_ok=True)
             return True
 

@@ -386,10 +386,10 @@ class CompressSafetyTests(unittest.TestCase):
             target = path.resolve()
             real_write_text_atomic = compress_mod.write_text_atomic
 
-            def flaky_write(write_path, text, newline="\n"):
+            def flaky_write(write_path, text, newline="\n",before_replace=None):
                 if write_path == target:
                     raise UnicodeEncodeError("utf-8", text, 0, 1, "forced failure")
-                return real_write_text_atomic(write_path, text, newline)
+                return real_write_text_atomic(write_path, text, newline,before_replace=before_replace)
 
             with mock.patch.object(compress_mod, "call_claude", return_value=compressed), \
                  mock.patch.object(compress_mod, "validate") as v, \
@@ -548,8 +548,8 @@ class CompressSafetyTests(unittest.TestCase):
             target = path.resolve()
             real_write_target = compress_mod._write_target
 
-            def write_then_die(write_path, text, backup_path, newline="\n"):
-                real_write_target(write_path, text, backup_path, newline)
+            def write_then_die(write_path, text, backup_path, newline="\n",before_replace=None):
+                real_write_target(write_path, text, backup_path, newline,before_replace=before_replace)
                 if write_path == target:
                     raise KeyboardInterrupt()
 
