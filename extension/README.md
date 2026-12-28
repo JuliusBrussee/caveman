@@ -4,11 +4,14 @@ Toggle **caveman mode** on ChatGPT, Claude, and Gemini. When it's on, the
 extension adds a short caveman instruction to each message you send, so the AI
 aims to reply in a compact, high-density style while preserving technical substance.
 
-It only ever adds text to **your outgoing message**: the first message of a
-conversation gets the full primer (the caveman skill, compacted), and every
-message after gets a tiny "stay caveman" reminder. The injected directive is
-plainly visible in the chat. No network requests, no analytics — everything runs
-locally in your browser.
+It only ever adds text to **your outgoing message**. The full primer (the caveman
+skill, compacted) goes out whenever the chat does not have the selected mode's
+rules yet: on the first message, and on the next one after you turn it on
+mid-chat, switch mode, or turn it back on after `stop caveman`. Every other
+message gets a tiny "stay caveman" reminder. To tell which, it checks your own
+earlier messages in the open chat, never the AI's replies; if it can't read them,
+it sends the full primer again. The injected directive is plainly visible in the
+chat. No network requests, no analytics — everything runs locally in your browser.
 
 The primer also tells the model to use TOON fences for large tabular structured
 output when compactness matters and you did not request a specific

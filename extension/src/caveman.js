@@ -4,8 +4,10 @@
  * When enabled, intercepts the "send" gesture (Enter or the send button) on
  * ChatGPT / Claude / Gemini and prepends a caveman directive to the outgoing
  * message, then re-fires the original send. Smart-hybrid injection:
- *   - first message of a conversation  -> full primer (the caveman skill, compact)
- *   - every message after              -> short "stay caveman" reminder
+ *   - chat already holds the selected mode's rules  -> short "stay caveman" reminder
+ *   - otherwise (new chat, enabled mid-chat, mode
+ *     changed, stopped, history unreadable)         -> full primer (the skill, compact)
+ * It reads only your own earlier messages in the open chat to tell which.
  *
  * It only ever adds text to YOUR outgoing message — it never touches the page's
  * network requests or the model's replies. The directive is plainly visible in
@@ -21,6 +23,7 @@
   const HOST = location.hostname.replace(/^www\./, "");
 
   // ---- per-site selectors (resilient: first hit wins, fallbacks follow) ----
+  // `user` matches only your own sent messages, never model replies.
   // Send selectors are intentionally over-specified: the sites render the send
   // button only once the composer has text and rename it across redesigns, so
   // each site keeps an aria-label fallback after its primary selector.
@@ -28,17 +31,17 @@
     "chatgpt.com": {
       editor: ['textarea[data-mobile-composer-prompt]', "#prompt-textarea", 'div.ProseMirror[contenteditable="true"]'],
       send: ['button[data-composer-submit]', 'button[data-testid="send-button"]', "#composer-submit-button", 'button[aria-label="Send prompt"]', 'button[aria-label="Send message"]'],
-      message: ["[data-message-author-role]"],
+      user: ['[data-message-author-role="user"]'],
     },
     "chat.openai.com": {
       editor: ['textarea[data-mobile-composer-prompt]', "#prompt-textarea", 'div.ProseMirror[contenteditable="true"]'],
       send: ['button[data-composer-submit]', 'button[data-testid="send-button"]', "#composer-submit-button", 'button[aria-label="Send prompt"]', 'button[aria-label="Send message"]'],
-      message: ["[data-message-author-role]"],
+      user: ['[data-message-author-role="user"]'],
     },
     "claude.ai": {
       editor: ['[data-testid="chat-input"][contenteditable="true"]', 'div.ProseMirror[contenteditable="true"]'],
       send: ['button[data-testid="chat-input-send"]', 'button[aria-label="Send message"]', 'button[aria-label="Send Message"]'],
-      message: ['[data-testid="user-message"]', "div.font-claude-message"],
+      user: ['[data-testid="user-message"]'],
     },
     "gemini.google.com": {
       // `button.send-button` was removed in a Gemini redesign; the live control is
@@ -46,7 +49,9 @@
       // match unrelated actions such as "Send feedback".
       editor: ['.ql-editor[contenteditable="true"]', 'rich-textarea div[contenteditable="true"]'],
       send: ['button[aria-label="Send message"]', "button.send-button", 'button[mattooltip="Send message"]'],
-      message: ["user-query", "model-response"],
+      // `.query-text` targets the message text; the whole `user-query` is the
+      // fallback, where any leading label only costs a repeated primer.
+      user: ["user-query .query-text", "user-query"],
     },
   };
 
@@ -139,16 +144,20 @@
   }
   const isTextarea = (el) => el && el.tagName === "TEXTAREA";
   const getText = (el) => (isTextarea(el) ? el.value : el.innerText);
-  function messageCount() {
-    let n = 0;
-    for (const sel of cfg.message) {
+  // Your earlier messages in this chat, oldest first. The first selector that
+  // matches wins, so overlapping fallbacks never count a message twice. An empty
+  // list (new chat, or selectors that no longer match) earns the full primer.
+  function userHistory() {
+    for (const sel of cfg.user) {
+      let matches = [];
       try {
-        n += document.querySelectorAll(sel).length;
+        matches = document.querySelectorAll(sel);
       } catch (_e) {
-        /* ignore an unparseable selector */
+        continue; // a selector the browser can't parse — skip it
       }
+      if (matches.length) return Array.from(matches, (el) => el.textContent);
     }
-    return n;
+    return [];
   }
 
   // Prepend through the editor's input path. Returns true on success.
@@ -216,12 +225,11 @@
   function injectAndSend(el, box) {
     const original = getText(el);
     const transaction = { editor: el, box, href: location.href, version: settingsVersion };
-    // "First message of this conversation" — the only state that earns the full
-    // primer — is when no messages have rendered yet. Keying off the live message
-    // count (not a per-load flag) means reloading or deep-linking into an existing
-    // chat correctly gets the short reminder, not another full primer.
-    const isFirst = messageCount() === 0;
-    const prefix = isFirst ? D.buildPrimer(level) : D.buildReminder(level);
+    // The reminder carries no rules, so it goes only to a chat whose rendered
+    // history already holds this mode's primer. Reading the live page (not a
+    // per-load flag) keeps reloads and deep links on the reminder, and sends the
+    // full rules after enabling mid-chat, a mode change or a stop.
+    const prefix = D.buildDirective(level, userHistory());
     let ok = false;
     try { ok = prependText(el, prefix + "\n\n"); } catch (_e) { /* check the draft below */ }
     if (!ok) {
@@ -243,7 +251,7 @@
   }
 
   function stopRequested(text) {
-    if (!/^\s*stop caveman[.!]?\s*$/i.test(text)) return false;
+    if (!D.isStop(text)) return false;
     ++settingsVersion;
     cancelPending();
     enabled = false;

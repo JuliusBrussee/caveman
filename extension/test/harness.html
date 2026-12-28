@@ -25,7 +25,8 @@
 
     <script>
       // --- stub chrome.storage so the real content script runs unmodified ---
-      const _store = { enabled: true, level: "caveman", sites: {} };
+      // Settings survive a reload, like chrome.storage.sync.
+      const _store = JSON.parse(sessionStorage.getItem("store") || "null") || { enabled: true, level: "caveman", sites: {} };
       const _listeners = [];
       window.chrome = {
         storage: {
@@ -42,6 +43,7 @@
                 changes[k] = { oldValue: _store[k], newValue: obj[k] };
                 _store[k] = obj[k];
               }
+              sessionStorage.setItem("store", JSON.stringify(_store));
               queueMicrotask(() => {
                 _listeners.forEach((fn) => fn(changes, "sync"));
                 cb && cb();
@@ -61,13 +63,24 @@
       const sendBtn = document.querySelector('[data-testid="send-button"]');
       const transcript = document.getElementById("transcript");
 
+      // Rendered turns survive a reload, like a real chat reopened from its URL.
+      function render(role, text) {
+        const msg = document.createElement("div");
+        msg.setAttribute("data-message-author-role", role);
+        msg.textContent = text;
+        transcript.appendChild(msg);
+      }
+      function addTurn(role, text) {
+        render(role, text);
+        const turns = JSON.parse(sessionStorage.getItem("turns") || "[]");
+        sessionStorage.setItem("turns", JSON.stringify([...turns, [role, text]]));
+      }
+      for (const [role, text] of JSON.parse(sessionStorage.getItem("turns") || "[]")) render(role, text);
+
       function appSend() {
         const text = editor.innerText.trim();
         if (!text) return;
-        const msg = document.createElement("div");
-        msg.setAttribute("data-message-author-role", "user");
-        msg.textContent = text;
-        transcript.appendChild(msg);
+        addTurn("user", text);
         editor.innerHTML = ""; // clear composer
       }
       editor.addEventListener("keydown", (e) => {
@@ -100,8 +113,11 @@
         clickSend() {
           sendBtn.click();
         },
+        reply(text) {
+          addTurn("assistant", text);
+        },
         transcript() {
-          return [...transcript.querySelectorAll("div")].map((d) => d.textContent);
+          return [...transcript.querySelectorAll('[data-message-author-role="user"]')].map((d) => d.textContent);
         },
         setStorage(value) {
           return new Promise((resolve) => chrome.storage.sync.set(value, resolve));

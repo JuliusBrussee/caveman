@@ -1,6 +1,6 @@
 # Privacy Policy — Caveman Mode
 
-**Effective date:** 22 June 2026
+**Effective date:** 28 December 2026
 
 Caveman Mode is a browser extension that makes ChatGPT, Claude, and Gemini reply
 in a compact "caveman" style while aiming to preserve technical substance. It does this by adding a short
@@ -33,11 +33,16 @@ to send a message. When you do, it prepends a short, fixed caveman instruction t
 **that outgoing message** and then submits it for you. The instruction is plainly
 visible in the chat.
 
+To choose between the full instruction and a short reminder, it checks whether
+your own earlier messages in the open chat already begin with its instruction for
+the selected mode. That check runs in the page when you send; the text is not
+stored, logged, or transmitted, and the model's replies are never read.
+
 The extension only ever **adds text to your own outgoing message**. It does not
-read, store, log, or transmit your conversations or the model's replies, it does
-not touch the page's network requests, it does not automate anything else in your
-account, and it does not access any other websites. All processing is local;
-nothing about your messages leaves the browser through this extension.
+store, log, or transmit your conversations, it does not read the model's replies,
+it does not touch the page's network requests, it does not automate anything else
+in your account, and it does not access any other websites. All processing is
+local; nothing about your messages leaves the browser through this extension.
 
 ## Data sharing
 

@@ -89,3 +89,64 @@ test("modifier Enter, blank draft, and already-prefixed prompt never get duplica
     "[stay in caveman mode — CAVEMAN]\n\nalready prefixed",
   ]);
 });
+
+// Sends one prompt through the send button and returns what the mock app received.
+async function send(page, text) {
+  const before = (await page.evaluate(() => window.cavemanTest.transcript())).length;
+  await page.evaluate((t) => {
+    window.cavemanTest.type(t);
+    window.cavemanTest.clickSend();
+  }, text);
+  await expect.poll(() => page.evaluate(() => window.cavemanTest.transcript())).toHaveLength(before + 1);
+  return (await page.evaluate(() => window.cavemanTest.transcript())).at(-1);
+}
+const settings = (page, value) => page.evaluate((v) => window.cavemanTest.setStorage(v), value);
+const primerFor = (mode, prompt) => new RegExp(`^\\[Caveman mode is ON[^\\n]*Mode ${mode}:[^\\n]*\\]\\n{2,}${prompt}$`);
+const reminderFor = (mode, prompt) => new RegExp(`^\\[stay in caveman mode — ${mode}\\]\\n{2,}${prompt}$`);
+
+test("enabling mid-chat sends the full primer before any reminder", async ({ page }) => {
+  await settings(page, { enabled: false });
+  expect(await send(page, "raw one")).toBe("raw one");
+  await settings(page, { enabled: true });
+  expect(await send(page, "two")).toMatch(primerFor("CAVEMAN", "two"));
+  expect(await send(page, "three")).toMatch(reminderFor("CAVEMAN", "three"));
+});
+
+test("a mode change sends that mode's rules, and switching back sends the earlier rules again", async ({ page }) => {
+  expect(await send(page, "one")).toMatch(primerFor("CAVEMAN", "one"));
+  await settings(page, { level: "megacave" });
+  expect(await send(page, "two")).toMatch(primerFor("MEGACAVE", "two"));
+  expect(await send(page, "three")).toMatch(reminderFor("MEGACAVE", "three"));
+  await settings(page, { level: "megacave" }); // re-selecting the same mode changes nothing
+  expect(await send(page, "four")).toMatch(reminderFor("MEGACAVE", "four"));
+  await settings(page, { level: "caveman" });
+  expect(await send(page, "five")).toMatch(primerFor("CAVEMAN", "five"));
+});
+
+test("stop caveman then re-enable sends the full primer again", async ({ page }) => {
+  expect(await send(page, "one")).toMatch(primerFor("CAVEMAN", "one"));
+  expect(await send(page, "stop caveman")).toBe("stop caveman");
+  await expect(page.locator("#caveman-indicator")).toBeHidden();
+  await settings(page, { enabled: true });
+  expect(await send(page, "two")).toMatch(primerFor("CAVEMAN", "two"));
+  expect(await send(page, "three")).toMatch(reminderFor("CAVEMAN", "three"));
+});
+
+test("reloading a chat keeps the reminder, and a mode switch after reload sends the new rules", async ({ page }) => {
+  await settings(page, { level: "ultracave" });
+  expect(await send(page, "one")).toMatch(primerFor("ULTRACAVE", "one"));
+  await page.reload();
+  await expect(page.locator("#caveman-indicator")).toContainText("ultracave");
+  expect(await send(page, "two")).toMatch(reminderFor("ULTRACAVE", "two"));
+  await settings(page, { level: "caveman" });
+  expect(await send(page, "three")).toMatch(primerFor("CAVEMAN", "three"));
+});
+
+test("a primer quoted by the user or in a model reply does not count as sent rules", async ({ page }) => {
+  const primer = await page.evaluate(() => window.CavemanDirective.buildPrimer("caveman"));
+  await settings(page, { enabled: false });
+  await send(page, `quote: ${primer}`);
+  await page.evaluate((text) => window.cavemanTest.reply(text), primer);
+  await settings(page, { enabled: true });
+  expect(await send(page, "one")).toMatch(primerFor("CAVEMAN", "one"));
+});
