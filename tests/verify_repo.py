@@ -315,15 +315,34 @@ def verify_manifests_and_syntax() -> None:
     for path in manifest_paths:
         read_json(path)
 
-    # The repo root is also the Claude Code plugin and Gemini extension root;
-    # both auto-load hooks/hooks.json, so one there would double-wire hooks.
-    ensure(
-        not (ROOT / "hooks/hooks.json").exists(),
-        "hooks/hooks.json is auto-loaded by Claude Code and Gemini; "
-        "Cursor's hook lives in hooks/hooks-cursor.json",
-    )
-
+    # Claude Code skips remote plugin copies when plugin.json contains inline
+    # hooks. Keep one definition in the standard file instead of double-wiring
+    # both locations. Gemini also auto-loads this file, so Claude-only commands
+    # must remain inert when CLAUDE_PLUGIN_ROOT is absent.
     claude_manifest = read_json(claude_manifest_path)
+    claude_hooks_path = ROOT / "hooks/hooks.json"
+    ensure(
+        claude_hooks_path.exists(),
+        "hooks/hooks.json must contain the plugin hooks for remote Claude Code sessions",
+    )
+    ensure(
+        "hooks" not in claude_manifest,
+        "inline plugin.json hooks block remote Claude Code plugin copies",
+    )
+    claude_hooks = read_json(claude_hooks_path)
+    ensure(set(claude_hooks) == {"hooks"}, "hooks/hooks.json must contain only the hooks object")
+    ensure(
+        set(claude_hooks["hooks"]) == {"SessionStart", "SubagentStart", "UserPromptSubmit", "SessionEnd"},
+        "the standard hook file must preserve all four Claude lifecycle hooks",
+    )
+    for entries in claude_hooks["hooks"].values():
+        for entry in entries:
+            for hook in entry["hooks"]:
+                ensure(
+                    hook["command"].startswith('[ -n "${CLAUDE_PLUGIN_ROOT:-}" ] || exit 0; '),
+                    "Claude hook commands must be inert in other hosts that auto-load hooks/hooks.json",
+                )
+
     ensure(isinstance(claude_manifest, dict), "Claude plugin manifest must be an object")
     # An explicit `agents` array loads ZERO agents on Claude Code 2.1.235 —
     # `claude plugin details caveman` reports "Agents (0)" with the array and

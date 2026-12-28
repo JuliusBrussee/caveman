@@ -95,8 +95,12 @@ plugin root is the repository root. That has three consequences:
 Cursor's plugin (`.cursor-plugin/plugin.json`) reads `skills/` and
 `hooks/hooks-cursor.json`. Codex's marketplace manifest lives at
 `.codex-plugin/plugin.json` (root) alongside the mirrored `plugins/caveman/.codex-plugin/plugin.json`.
-Never add `hooks/hooks.json`: Claude Code and Gemini load it automatically
-from the plugin or extension root.
+Keep Claude Code hooks in `hooks/hooks.json`, not inline in
+`.claude-plugin/plugin.json`: inline hooks make Claude Code skip the plugin
+when it copies plugins to remote hosts. Both Claude Code and Gemini load the
+standard file automatically, so do not duplicate the definitions in the
+manifest. Each command exits when `CLAUDE_PLUGIN_ROOT` is absent, keeping the
+Claude lifecycle commands inert in Gemini.
 
 `plugins/caveman/` is the CI-mirrored Claude Code plugin copy.
 `.github/workflows/sync-skill.yml` runs on pushes to `main` that touch the
