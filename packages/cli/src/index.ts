@@ -18059,6 +18059,13 @@ async function shrinkHook() {
   if (!isGemini && !isBash) process.exit(0);
   const command = evt.tool_input?.command;
   if (typeof command !== "string" || !shouldShrink(command)) process.exit(0);
+  // Without caveman-engine, `caveman shrink` only passes output through and
+  // writes a stats JSON line to stderr, which hosts merge into the tool result
+  // (#1759). Decline instead: the command runs as sent, another rewriter can
+  // still claim it, and no noise is added. Checked per invocation, never
+  // cached, so `caveman setup` installing the engine while the host stays
+  // open takes effect on the next command.
+  if (!resolveEngineBin()) process.exit(0);
   // updatedInput.command executes in the host's own shell — Git Bash under Claude
   // Code on Windows, PowerShell under the opencode plugin, cmd.exe under Gemini —
   // never the hook's explicit PowerShell shell, so this prefix is rendered bare
