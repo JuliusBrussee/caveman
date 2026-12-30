@@ -4309,6 +4309,30 @@ test("a saved choice of Auto goes on disable: Claude Code, OpenCode and Codex", 
   assert.match(codex, /\[profiles\.x\]\nmodel = "caveman-auto"/, "only the top-level choice goes");
 });
 
+test("disable opencode clears Auto in the journaled config, not the current OPENCODE_CONFIG_DIR", async () => {
+  const fx = fixture();
+  signedInRouting(fx);
+  const dirA = join(fx.home, "opencode-a");
+  const dirB = join(fx.home, "opencode-b");
+  mkdirSync(dirA, { recursive: true });
+  mkdirSync(dirB, { recursive: true });
+  const configA = join(dirA, "opencode.json");
+  const configB = join(dirB, "opencode.json");
+  writeFileSync(configA, JSON.stringify({ theme: "keep" }, null, 2) + "\n");
+  writeFileSync(configB, JSON.stringify({ model: "openai/caveman-auto", theme: "other" }, null, 2) + "\n");
+  const enabled = await run(["enable", "opencode"], { ...fx.env, OPENCODE_CONFIG_DIR: dirA });
+  assert.equal(enabled.code, 0, enabled.stderr);
+  const installed = JSON.parse(readFileSync(configA, "utf8"));
+  writeFileSync(configA, JSON.stringify({ ...installed, model: "openai/caveman-auto" }, null, 2) + "\n");
+  const disabled = await run(["disable", "opencode"], { ...fx.env, OPENCODE_CONFIG_DIR: dirB });
+  assert.equal(disabled.code, 0, disabled.stderr);
+  const afterA = JSON.parse(readFileSync(configA, "utf8"));
+  const afterB = JSON.parse(readFileSync(configB, "utf8"));
+  assert.equal(afterA.model, undefined, "Auto is cleared in the journaled config");
+  assert.equal(afterB.model, "openai/caveman-auto", "the currently selected config is untouched");
+  assert.equal(afterB.theme, "other");
+});
+
 test("logout takes Auto and a saved choice of it out without any binary on PATH", async () => {
   const fx = fixture();
   const server = createHttpServer((req, res) => { res.writeHead(200, { "content-type": "application/json" }); res.end("{}"); });

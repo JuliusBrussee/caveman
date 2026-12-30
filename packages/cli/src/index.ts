@@ -4491,7 +4491,7 @@ export function syncAutoEntries(): void {
 
 // After a native disable: a saved model choice of Auto would reach the
 // provider directly and fail, so it goes (only that exact value).
-function clearAutoModelChoice(agent: NativeAgent): void {
+function clearAutoModelChoice(agent: NativeAgent, journal?: NativeJournal): void {
   try {
     if (agent === "claude") {
       for (const dir of claudeProfileRoots()) {
@@ -4503,10 +4503,18 @@ function clearAutoModelChoice(agent: NativeAgent): void {
         } catch { /* this profile only; the others still lose the choice */ }
       }
     } else if (agent === "opencode") {
-      const path = opencodeConfigPath();
-      const bytes = fileBytes(path);
-      const root = parseJsonFileObject(path, bytes);
-      if (bytes && typeof root.model === "string" && root.model.endsWith(`/${AUTO_MODEL}`)) { delete root.model; atomicWriteFile(path, jsonBytes(root, bytes)); }
+      // Disable passes the journal so the choice is cleared where Caveman was
+      // installed, even if OPENCODE_CONFIG_DIR now points at another config.
+      const paths = journal
+        ? [...new Set(journal.operations.filter((operation) => operation.kind === "opencode-config").map((operation) => operation.file))]
+        : [opencodeConfigPath()];
+      for (const path of paths) {
+        try {
+          const bytes = fileBytes(path);
+          const root = parseJsonFileObject(path, bytes);
+          if (bytes && typeof root.model === "string" && root.model.endsWith(`/${AUTO_MODEL}`)) { delete root.model; atomicWriteFile(path, jsonBytes(root, bytes)); }
+        } catch { /* this journaled config only; the others still lose the choice */ }
+      }
     } else if (agent === "codex") {
       // Codex's /model writes a top-level `model = "…"` to config.toml.
       const path = join(codexHomeDir(), "config.toml");
@@ -12075,7 +12083,7 @@ function disableNativeAgent(target: NativeAgent, { quiet = false, allClaudeProfi
     return false;
   }
   if (disabled.journal) cleanupNativeAgentFiles(target, disabled.journal);
-  clearAutoModelChoice(target);
+  clearAutoModelChoice(target, disabled.journal);
   if (optOut) setNativeOptOut(target, true);
   if (quiet) return true;
   const name = findAgent(target)?.display_name ?? target;
