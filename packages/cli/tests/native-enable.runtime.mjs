@@ -265,7 +265,7 @@ test("enable/disable codex owns marked config blocks and preserves unrelated dri
   assert.equal(enabled.code, 0, enabled.stderr);
   const installed = readFileSync(configPath, "utf8");
   assert.match(installed, /^# >>> caveman:native-root\nmodel_provider = "caveman"/);
-  assert.match(installed, /\[model_providers\.caveman\]/);
+  assert.match(installed, /\[model_providers\.caveman\]\nname = "Caveman"/);
   assert.match(installed, /base_url = "http:\/\/127\.0\.0\.1:8787\/w\/codex\/v1"/);
   assert.match(installed, /\[mcp_servers\.caveman\]/);
   assert.match(readFileSync(hooksPath, "utf8"), /native-hook codex/);
@@ -409,10 +409,32 @@ test("a codex ChatGPT login stays on the subscription route with OPENAI_API_KEY 
   writeFileSync(join(fx.home, ".codex", "auth.json"), JSON.stringify({ auth_mode: "chatgpt", OPENAI_API_KEY: null, tokens: { id_token: "z", access_token: "x", refresh_token: "y", account_id: "acc" } }));
   const keyed = { ...fx.env, OPENAI_API_KEY: "sk-env" };
   assert.equal((await run(["enable", "codex"], keyed)).code, 0);
-  assert.match(readFileSync(configPath, "utf8"), /base_url = "http:\/\/127\.0\.0\.1:8787\/chatgpt"/);
+  const installed = readFileSync(configPath, "utf8");
+  assert.match(installed, /\[model_providers\.caveman\]\nname = "OpenAI"/);
+  assert.match(installed, /requires_openai_auth = true/);
+  assert.match(installed, /base_url = "http:\/\/127\.0\.0\.1:8787\/chatgpt"/);
   for (const env of [keyed, fx.env]) {
     assert.equal(JSON.parse((await run(["doctor", "codex"], env)).stdout).components.routing, true);
   }
+});
+
+test("doctor codex upgrades the legacy ChatGPT provider name and accepts a manual upgrade", async () => {
+  const fx = fixture();
+  const home = join(fx.home, ".codex");
+  mkdirSync(home, { recursive: true });
+  const config = join(home, "config.toml");
+  const journal = join(fx.home, ".caveman", "integrations", "codex.json");
+  writeFileSync(join(home, "auth.json"), JSON.stringify({ auth_mode: "chatgpt" }));
+  writeFileSync(config, 'model = "keep"\n');
+  assert.equal((await run(["enable", "codex"], fx.env)).code, 0);
+  const installed = readFileSync(config, "utf8");
+  writeFileSync(journal, readFileSync(journal, "utf8").replaceAll("OpenAI", "Caveman"));
+  assert.equal(JSON.parse((await run(["doctor", "codex"], fx.env)).stdout).state, "installed");
+  writeFileSync(config, installed.replace('name = "OpenAI"', 'name = "Caveman"'));
+  assert.equal(JSON.parse((await run(["doctor", "codex"], fx.env)).stdout).state, "degraded");
+  assert.equal((await run(["doctor", "codex", "--fix"], fx.env)).code, 0);
+  assert.equal(readFileSync(config, "utf8"), installed);
+  assert.equal(JSON.parse((await run(["doctor", "codex"], fx.env)).stdout).state, "installed");
 });
 
 // An upgrade or a moved install changes the binary path inside the hook
