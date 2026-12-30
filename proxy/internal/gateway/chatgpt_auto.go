@@ -43,7 +43,7 @@ func (s *Server) autoOffered() bool {
 // The answer is asked for uncompressed and without a conditional: a cached
 // catalog must follow Auto being offered or not. Anything unreadable goes
 // to the agent as the backend sent it.
-func (s *Server) chatGPTAutoModels(w http.ResponseWriter, r *http.Request, upstreamURL string) {
+func (s *Server) chatGPTAutoModels(w http.ResponseWriter, r *http.Request, upstreamURL, requestID string) {
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, upstreamURL, nil)
 	if err != nil {
 		httpx.Error(w, r, http.StatusBadRequest, "cave_provider_request_invalid", "ChatGPT route could not build the upstream request.")
@@ -54,6 +54,7 @@ func (s *Server) chatGPTAutoModels(w http.ResponseWriter, r *http.Request, upstr
 	req.Header.Del("if-none-match")
 	resp, err := s.httpClient.Do(req)
 	if err != nil {
+		s.logUpstreamFailure(err, requestID)
 		httpx.Error(w, r, http.StatusBadGateway, "cave_upstream_unreachable", "ChatGPT upstream is unreachable.")
 		return
 	}
@@ -319,6 +320,7 @@ func (s *Server) chatGPTAuto(w http.ResponseWriter, r *http.Request, rc RequestC
 			&chatGPTRoute{from: AutoModel, answer: route, model: model}, evidence)
 	}
 	if err != nil {
+		s.logUpstreamFailure(err, requestID)
 		httpx.Error(w, r, http.StatusBadGateway, "cave_upstream_unreachable", "ChatGPT upstream is unreachable.")
 		record(0, "cave_upstream_unreachable", nil, 0, false)
 		return
@@ -602,6 +604,7 @@ func (s *Server) chatGPTAutoDoor(w http.ResponseWriter, r *http.Request, rc Requ
 	route := &chatGPTRoute{from: AutoModel, answer: RouteAnswer{Outcome: "off", Reason: reason}, model: fallback}
 	resp, err := s.httpClient.Do(req)
 	if err != nil {
+		s.logUpstreamFailure(err, requestID)
 		httpx.Error(w, r, http.StatusBadGateway, "cave_upstream_unreachable", "ChatGPT upstream is unreachable.")
 		s.recordChatGPT(rc, r, requestID, traceID, suffix, start, 0, "cave_upstream_unreachable", reqCapture, nil, nil, false, nil, 0, false, nil, nil, false, nil, "", route, evidence)
 		return

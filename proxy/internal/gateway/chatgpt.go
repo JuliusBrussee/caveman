@@ -132,7 +132,7 @@ func (s *Server) chatgpt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodGet && suffix == "/models" && s.autoOffered() {
-		s.chatGPTAutoModels(w, r, upstreamURL)
+		s.chatGPTAutoModels(w, r, upstreamURL, requestID)
 		return
 	}
 	if r.Method == http.MethodPost {
@@ -343,6 +343,7 @@ func (s *Server) chatgpt(w http.ResponseWriter, r *http.Request) {
 		resp, err = s.httpClient.Do(upReq)
 	}
 	if err != nil {
+		s.logUpstreamFailure(err, requestID)
 		httpx.Error(w, r, http.StatusBadGateway, "cave_upstream_unreachable", "ChatGPT upstream is unreachable.")
 		requestHashComplete := chatGPTRequestHashComplete(requestBodyFullyRead, r.ContentLength, reqCapture, requestBodyTracker)
 		s.recordChatGPT(rc, r, requestID, traceID, suffix, start, 0, "cave_upstream_unreachable", reqCapture, reqHash.Sum(nil), transformedChatGPTHash(reqHash.Sum(nil), transform.Body), requestHashComplete, nil, 0, false, transform.OptimizerIDs, comp, compressEligible, transform.Body, "", nil, evidence)
@@ -393,6 +394,7 @@ func (s *Server) chatgpt(w http.ResponseWriter, r *http.Request) {
 			return retryReq, nil
 		})
 		if doErr != nil {
+			s.logUpstreamFailure(doErr, requestID)
 			httpx.Error(w, r, http.StatusBadGateway, "cave_upstream_unreachable", "ChatGPT upstream is unreachable.")
 			s.recordChatGPT(rc, r, requestID, traceID, suffix, start, 0, "cave_upstream_unreachable", reqCapture, reqHash.Sum(nil), reqHash.Sum(nil), true, nil, 0, false, nil, nil, compressEligible, originalBody, "", nil, evidence)
 			return

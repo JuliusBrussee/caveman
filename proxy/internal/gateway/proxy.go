@@ -89,6 +89,13 @@ func upstreamFailureCode(err error) string {
 	return "cave_upstream_unavailable"
 }
 
+func (s *Server) logUpstreamFailure(err error, requestID string) {
+	if s.logger == nil || err == nil || ssrf.IsBlocked(err) {
+		return
+	}
+	s.logger.Warn("upstream request failed", "error", redact.Error(err), "request_id", requestID)
+}
+
 // connectionSetupFailure reports whether err ended the attempt while the
 // connection was still being established — before a single request byte could
 // reach the provider, so a replay cannot duplicate a billable inference.
@@ -834,6 +841,7 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 	resp, err := s.doUpstream(r.Context(), buildUpstream(transform.Body, upstreamHeaders))
 	s.inflight.Add(-1)
 	if err != nil {
+		s.logUpstreamFailure(err, requestID)
 		if meta.Model != modelRequested && r.Context().Err() == nil {
 			evidence.route.reject(false) // the agent's own retry goes to the asked model
 		}
@@ -963,6 +971,7 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 		retryResp, derr := s.doUpstream(r.Context(), buildUpstream(original, retryHeaders))
 		s.inflight.Add(-1)
 		if derr != nil {
+			s.logUpstreamFailure(derr, requestID)
 			code := upstreamFailureCode(derr)
 			httpx.Error(w, r, http.StatusBadGateway, code, "Upstream provider unavailable.")
 			estimateWG.Wait() // join the observe estimate; passed uniformly (zeroed at Record on this failed status)
