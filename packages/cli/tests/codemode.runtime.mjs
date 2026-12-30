@@ -479,6 +479,32 @@ if [ -n "$mcp_cfg" ] && [ -f "$mcp_cfg" ]; then cp "$mcp_cfg" "${agentOut}"; els
   }
 });
 
+test("OpenCode Code Mode treats OPENCODE_CONFIG_DIR as a literal path (#1766)", () => {
+  const root = mkdtempSync(join(tmpdir(), "caveman-oc-literal-config-"));
+  const home = join(root, "home");
+  const ws = join(root, "ws");
+  const selected = join(home, process.platform === "win32" ? "root$TOKEN" : "root$TOKEN ");
+  const expanded = join(home, "rootwrong");
+  try {
+    for (const dir of [selected, expanded, ws]) mkdirSync(dir, { recursive: true });
+    writeFileSync(join(selected, "opencode.json"), JSON.stringify({
+      mcp: { servers: { literal_tool: { type: "local", command: ["literal-mcp"] } } },
+    }));
+    writeFileSync(join(expanded, "opencode.json"), JSON.stringify({
+      mcp: { expanded_tool: { type: "local", command: ["wrong-mcp"] } },
+    }));
+
+    const env = { OPENCODE_CONFIG_DIR: selected, TOKEN: "wrong" };
+    assert.deepEqual(discoverOpenCodeOwnServerNames(ws, home, env), ["literal_tool"]);
+    const discovered = discoverCodemodeServers(ws, home, env);
+    assert.equal(discovered.literal_tool?.command, "literal-mcp");
+    assert.equal(discovered.expanded_tool, undefined);
+    assert.equal(detectOpenCodeConfigSchema(ws, home, env), "v2");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("OpenCode V2 Code Mode discovers mcp.servers, masks with disabled: true, preserves V1, and fails closed on invalid V2 mcp (#1564)", () => {
   const root = mkdtempSync(join(tmpdir(), "caveman-oc-v2-cm-"));
   const home = join(root, "home");
