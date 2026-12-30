@@ -8,11 +8,13 @@ Show the caveman quick-reference card.
 | `/caveman` | Caveman voice, default |
 | `/ultracave` | Maximum compression |
 | `/megacave` | Classical Chinese (文言文) |
+| `/caveman status` | Report mode, change nothing |
 | `/caveman off` | Deactivate |
 | `/caveman-commit` | Terse commit message |
 | `/caveman-review` | One-line review findings |
 | `/caveman-compress <file>` | Compress a Markdown file |
-| `/caveman-stats` | Lifetime token-savings |
+| `/caveman-stats` | Recorded token + cache-read usage; savings unknown |
+| `/caveman-help` | This card |
 
 Natural language also works: "turn on caveman", "stop caveman", "normal mode".
 
