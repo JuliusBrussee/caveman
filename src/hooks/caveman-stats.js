@@ -83,6 +83,8 @@ const legacyFlagPath = cavemanConfig.legacyFlagPath || ((dir) => path.join(dir, 
 // (lite/full/ultra/wenyan*); attribute them to the skill each became.
 const canonicalMode = cavemanConfig.canonicalMode
   || ((m) => (VALID_MODES.includes(m) ? m : null));
+const writeBinaryChat = cavemanConfig.writeBinaryChat || (() => false);
+const getChatBinarySave = cavemanConfig.getChatBinarySave || (() => true);
 
 function findRecentSession(claudeDir) {
   const projectsDir = path.join(claudeDir, 'projects');
@@ -160,6 +162,37 @@ function totalCounts(counts) {
 
 const PARSE_CHUNK_BYTES = 256 * 1024;
 const RECORD_BUDGET_MS = 3200;
+const HARNESS_TAG_PREFIXES = [
+  '<system-reminder>',
+  '<ide_opened_file>',
+  '<ide_selection>',
+  '<local-command-caveat>',
+  '<command-name>',
+  '<command-message>',
+  '<scheduled-task',
+];
+
+function isHarnessEnvelope(text) {
+  const t = text.trimStart();
+  return HARNESS_TAG_PREFIXES.some((prefix) => t.startsWith(prefix));
+}
+
+function extractChatText(content) {
+  if (typeof content === 'string') {
+    const trimmed = content.trim();
+    return trimmed && !isHarnessEnvelope(trimmed) ? trimmed : '';
+  }
+  if (!Array.isArray(content)) return '';
+  const parts = [];
+  for (const block of content) {
+    if (!block || typeof block !== 'object') continue;
+    if (block.type !== 'text' || typeof block.text !== 'string') continue;
+    const trimmed = block.text.trim();
+    if (!trimmed || isHarnessEnvelope(trimmed)) continue;
+    parts.push(trimmed);
+  }
+  return parts.join('\n').trim();
+}
 
 function parseSession(filePath, options = {}) {
   // The caller reports read failure separately from an empty conversation.
@@ -168,9 +201,12 @@ function parseSession(filePath, options = {}) {
   // exceed Claude Code's 5s SessionEnd hook timeout (#1566).
   const budgetMs = Number.isFinite(options.budgetMs) ? options.budgetMs : Infinity;
   const deadline = Number.isFinite(budgetMs) ? Date.now() + budgetMs : Infinity;
+  const includeChat = options.includeChat === true;
   const fd = fs.openSync(filePath, 'r');
   let model = null;
+  let sessionCwd = null;
   const messages = []; // one response, including responses whose usage is absent
+  const chatMessages = includeChat ? [] : null;
   // Claude Code writes one JSONL line PER CONTENT BLOCK of an API response
   // (text block, then each tool_use block), all sharing the same message.id +
   // requestId and repeating the same usage object. Summing every line counts
@@ -181,11 +217,39 @@ function parseSession(filePath, options = {}) {
   const seenResponses = new Map();
   let timedOut = false;
 
+  const pushChatMessage = (role, text, ts, response) => {
+    if (!includeChat || !text) return;
+    const clipped = text.length > 2000 ? text.slice(0, 2000) + '...' : text;
+    if (response && response.chatEntry) {
+      if (!response.chatEntry.text.includes(clipped)) {
+        const combined = response.chatEntry.text + '\n' + clipped;
+        response.chatEntry.text = combined.length > 2000 ? combined.slice(0, 2000) + '...' : combined;
+      }
+      return;
+    }
+    const item = Number.isFinite(ts) ? { role, text: clipped, ts } : { role, text: clipped };
+    if (response) response.chatEntry = item;
+    chatMessages.push(item);
+    if (chatMessages.length > 40) chatMessages.shift();
+  };
+
   const processLine = (line) => {
-    if (!line || line.indexOf('"assistant"') === -1) return;
+    if (!line) return;
+    const hasAssistant = line.indexOf('"assistant"') !== -1;
+    const hasUser = includeChat && line.indexOf('"user"') !== -1;
+    if (!hasAssistant && !hasUser) return;
     let entry;
     try { entry = JSON.parse(line); } catch { return; }
-    if (!entry || entry.type !== 'assistant' || !entry.message || typeof entry.message !== 'object') return;
+    if (!entry || !entry.message || typeof entry.message !== 'object') return;
+    if (includeChat && !sessionCwd && typeof entry.cwd === 'string' && entry.cwd) {
+      sessionCwd = entry.cwd;
+    }
+    if (entry.type === 'user' && includeChat) {
+      const ts = entry.timestamp ? Date.parse(entry.timestamp) : NaN;
+      pushChatMessage('user', extractChatText(entry.message.content), ts, null);
+      return;
+    }
+    if (entry.type !== 'assistant') return;
     if (!model && entry.message.model) model = entry.message.model;
     const key = entry.message.id ? (entry.requestId || '') + ':' + entry.message.id : null;
     let response = key ? seenResponses.get(key) : null;
@@ -194,6 +258,9 @@ function parseSession(filePath, options = {}) {
       response = { ts: Number.isFinite(ts) ? ts : null, outputTokens: null, cacheReadTokens: null };
       messages.push(response);
       if (key) seenResponses.set(key, response);
+    }
+    if (includeChat) {
+      pushChatMessage('assistant', extractChatText(entry.message.content), response.ts, response);
     }
     // Some content blocks omit usage that a later block supplies. Fill each
     // missing counter once, preserving the existing response deduplication.
@@ -226,7 +293,7 @@ function parseSession(filePath, options = {}) {
       while (nl !== -1) {
         // Fast binary check before UTF-8 decoding huge non-assistant lines.
         const lineBuf = chunk.subarray(start, nl);
-        if (lineBuf.length > 0 && lineBuf.includes('"assistant"')) {
+        if (lineBuf.length > 0 && (lineBuf.includes('"assistant"') || (includeChat && lineBuf.includes('"user"')))) {
           processLine(lineBuf.toString('utf8'));
         }
         start = nl + 1;
@@ -238,7 +305,7 @@ function parseSession(filePath, options = {}) {
         break;
       }
     }
-    if (!timedOut && carry.length > 0 && carry.includes('"assistant"')) {
+    if (!timedOut && carry.length > 0 && (carry.includes('"assistant"') || (includeChat && carry.includes('"user"')))) {
       processLine(carry.toString('utf8'));
     }
   } finally {
@@ -247,11 +314,16 @@ function parseSession(filePath, options = {}) {
 
   const output = totalCounts(messages.map(m => ({ value: m.outputTokens })));
   const cacheRead = totalCounts(messages.map(m => ({ value: m.cacheReadTokens })));
-  return {
+  const result = {
     outputTokens: output.value, outputAvailability: output.availability,
     cacheReadTokens: cacheRead.value, cacheReadAvailability: cacheRead.availability,
     turns: messages.length, model, messages, timedOut,
   };
+  if (includeChat) {
+    result.cwd = sessionCwd;
+    result.chatMessages = chatMessages;
+  }
+  return result;
 }
 
 // Detect *.original.md / *.md pairs left behind by caveman-compress. The
@@ -518,7 +590,7 @@ function formatStats({ outputTokens, outputAvailability, cacheReadTokens, cacheR
 
 // Resolve this session's mode and per-mode attribution, then append a snapshot
 // to the lifetime history. Shared by /caveman-stats and SessionEnd --record.
-function recordSnapshot({ claudeDir, historyPath, sessionFile, parsed, sessionIdArg }) {
+function recordSnapshot({ claudeDir, historyPath, sessionFile, parsed, sessionIdArg, cwd }) {
   // Session id: from the UserPromptSubmit (--session-id) or SessionEnd hook
   // payload. Falling back to the transcript filename is not a guess — Claude
   // Code names transcripts by session id, which is why the lifetime history has
@@ -553,10 +625,11 @@ function recordSnapshot({ claudeDir, historyPath, sessionFile, parsed, sessionId
   // Append a snapshot of this session's totals to the lifetime log. Every
   // /caveman-stats call and the SessionEnd --record hook emit a line for the
   // same session_id; aggregateHistory keeps only the latest per session_id.
+  const effectiveSessionId = sessionId || path.basename(sessionFile, '.jsonl');
   if (parsed.turns > 0) {
     appendFlag(historyPath, JSON.stringify({
       ts: Date.now(),
-      session_id: sessionId || path.basename(sessionFile, '.jsonl'),
+      session_id: effectiveSessionId,
       mode: mode || null,
       model: parsed.model || null,
       output_tokens: parsed.outputTokens,
@@ -568,6 +641,24 @@ function recordSnapshot({ claudeDir, historyPath, sessionFile, parsed, sessionId
       unattributed_output_tokens: attribution.unknownTokens,
       mode_attribution: attribution.basis,
     }));
+
+    // When Caveman is saving tokens (mode active or attributed to a caveman
+    // mode), also persist the session chat in binary format so the next
+    // Caveman session in the same workspace can retake it.
+    const cavemanSaved = Boolean(mode) || Object.keys(attribution.byMode).some((k) => k !== 'none' && attribution.byMode[k] > 0);
+    const chatCwd = (typeof cwd === 'string' && cwd) ? cwd : (parsed.cwd || null);
+    if (cavemanSaved && Array.isArray(parsed.chatMessages) && parsed.chatMessages.length > 0 && getChatBinarySave(chatCwd || process.cwd())) {
+      writeBinaryChat(claudeDir, {
+        sessionId: effectiveSessionId,
+        cwd: chatCwd,
+        mode: mode || null,
+        model: parsed.model || null,
+        outputTokens: parsed.outputTokens,
+        cacheReadTokens: parsed.cacheReadTokens,
+        turns: parsed.turns,
+        messages: parsed.chatMessages,
+      });
+    }
   }
 
   return { mode, attribution };
@@ -639,14 +730,14 @@ function main() {
   }
 
   let parsed;
-  try { parsed = parseSession(sessionFile); }
+  try { parsed = parseSession(sessionFile, { includeChat: true }); }
   catch (error) {
     process.stderr.write(`caveman-stats: could not read Claude Code session ${sessionFile} (${error.code || 'read failed'}). Usage unavailable.\n`);
     process.exitCode = 1;
     return;
   }
 
-  const { mode, attribution } = recordSnapshot({ claudeDir, historyPath, sessionFile, parsed, sessionIdArg });
+  const { mode, attribution } = recordSnapshot({ claudeDir, historyPath, sessionFile, parsed, sessionIdArg, cwd: parsed.cwd || process.cwd() });
 
   if (share) {
     process.stdout.write(formatShare({ ...parsed, mode, attribution }) + '\n');
@@ -665,7 +756,7 @@ function recordFromHook(payload) {
   if (!data || typeof data.transcript_path !== 'string' || !data.transcript_path) return;
   const claudeDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
   const sessionFile = data.transcript_path;
-  const parsed = parseSession(sessionFile, { budgetMs: RECORD_BUDGET_MS });
+  const parsed = parseSession(sessionFile, { budgetMs: RECORD_BUDGET_MS, includeChat: true });
   // Never write a truncated snapshot if the SessionEnd time budget expired.
   if (parsed.timedOut) return;
   recordSnapshot({
@@ -674,6 +765,7 @@ function recordFromHook(payload) {
     sessionFile,
     parsed,
     sessionIdArg: data.session_id,
+    cwd: typeof data.cwd === 'string' ? data.cwd : undefined,
   });
 }
 

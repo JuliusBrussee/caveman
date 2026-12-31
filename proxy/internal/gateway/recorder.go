@@ -4,6 +4,9 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"time"
+
+	"github.com/JuliusBrussee/caveman/proxy/internal/binarychat"
 )
 
 // BatchSink is an optional TelemetrySink capability: write several rows at
@@ -193,6 +196,7 @@ func (s *Server) Flush() {
 	if s.recorder != nil {
 		s.recorder.flush()
 	}
+	s.chatWG.Wait()
 }
 
 // Close ends upgraded provider streams and writes out the rows Config.AsyncRecord
@@ -206,5 +210,87 @@ func (s *Server) Close() error {
 	if s.recorder != nil {
 		s.recorder.close()
 	}
+	s.chatWG.Wait()
 	return nil
+}
+
+func (s *Server) maybeSaveBinaryChat(
+	sessionID string,
+	provider string,
+	endpoint string,
+	model string,
+	runtimeMode string,
+	status int,
+	errCode string,
+	providerError bool,
+	reqBody []byte,
+	respBody []byte,
+	tokensSaved int,
+	outputTokens int,
+	cacheReadTokens int,
+	optimizerCount int,
+) {
+	if s.chatStore == nil || runtimeMode == "" || runtimeMode == "record" {
+		return
+	}
+	if status < 200 || status >= 300 || errCode != "" || providerError {
+		return
+	}
+	if tokensSaved <= 0 && optimizerCount <= 0 && cacheReadTokens <= 0 {
+		return
+	}
+	if len(reqBody) == 0 {
+		return
+	}
+	var cwd string
+	if s.chatCWD != nil && sessionID != "" {
+		cwd = s.chatCWD(sessionID)
+	}
+	if !binarychat.ChatBinarySaveEnabled(cwd) {
+		return
+	}
+	reqCopy := append([]byte(nil), reqBody...)
+	var respCopy []byte
+	if len(respBody) > 0 {
+		respCopy = append([]byte(nil), respBody...)
+	}
+	runSave := func() {
+		msgs := binarychat.ExtractMessages(provider, endpoint, reqCopy, respCopy)
+		if len(msgs) == 0 {
+			return
+		}
+		err := s.chatStore.Save(binarychat.ChatSnapshot{
+			SessionID:       sessionID,
+			CWD:             cwd,
+			Provider:        provider,
+			Model:           model,
+			Mode:            runtimeMode,
+			SavedAt:         time.Now().UTC().UnixMilli(),
+			TokensSaved:     tokensSaved,
+			OutputTokens:    outputTokens,
+			CacheReadTokens: cacheReadTokens,
+			Turns:           len(msgs),
+			Messages:        msgs,
+		})
+		if err != nil && s.logger != nil {
+			s.logger.Debug("binary chat save failed", "error", err)
+		}
+	}
+	if s.chatSem == nil {
+		runSave()
+		return
+	}
+	select {
+	case s.chatSem <- struct{}{}:
+		s.chatWG.Add(1)
+		go func() {
+			defer func() {
+				<-s.chatSem
+				s.chatWG.Done()
+			}()
+			runSave()
+		}()
+	default:
+		// Bounded queue full; drop snapshot rather than slowing traffic.
+	}
 }

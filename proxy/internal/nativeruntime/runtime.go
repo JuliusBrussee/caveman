@@ -19,6 +19,7 @@ import (
 
 	"github.com/JuliusBrussee/caveman/engine"
 	"github.com/JuliusBrussee/caveman/engine/ccr"
+	"github.com/JuliusBrussee/caveman/proxy/internal/binarychat"
 	"github.com/JuliusBrussee/caveman/proxy/internal/nativepack"
 	"github.com/JuliusBrussee/caveman/proxy/internal/repointel"
 	"github.com/JuliusBrussee/caveman/proxy/internal/sessionusage"
@@ -112,7 +113,9 @@ type Runtime struct {
 	repositoryWarming     map[string]bool
 	repositoryEnded       map[string]time.Time
 	activeSessions        map[string]sessionActivity
+	hostSessionCWDs       map[string]string
 	lastActivity          time.Time
+	chatStore             *binarychat.Store
 	// detect classifies a tool output so afterTool can tell what the elision
 	// engine could do with it. Deterministic, local, no store and no network. A
 	// nil detect means "cannot classify", which masks — see maskWouldDiscardFacts.
@@ -159,7 +162,7 @@ func newRuntime(store *ccr.Store) *Runtime {
 	runtime := &Runtime{
 		store: store, repositoryMaps: map[string]*repositoryMapEntry{},
 		repositorySessionRefs: map[string]repositorySessionRef{}, repositoryWarming: map[string]bool{}, repositoryEnded: map[string]time.Time{},
-		activeSessions: map[string]sessionActivity{}, lastActivity: time.Now(),
+		activeSessions: map[string]sessionActivity{}, hostSessionCWDs: map[string]string{}, lastActivity: time.Now(),
 		// A store-less engine: Detect reads only the bytes handed to it.
 		detect: engine.New(nil, nil).Detect,
 	}
@@ -182,6 +185,30 @@ func NewWithReceiptsAndUsage(store *ccr.Store, receiptDir string, usage sessionu
 	runtime.receiptDir = receiptDir
 	runtime.usage = usage
 	return runtime
+}
+
+// SetChatStore attaches a binary chat store for workspace-scoped session retake.
+func (r *Runtime) SetChatStore(store *binarychat.Store) {
+	r.mu.Lock()
+	r.chatStore = store
+	r.mu.Unlock()
+}
+
+// SessionCWD returns the known working directory for a native or host session ID.
+func (r *Runtime) SessionCWD(sessionID string) string {
+	id := strings.TrimSpace(sessionID)
+	if id == "" {
+		return ""
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if act, ok := r.activeSessions[id]; ok && act.CWD != "" {
+		return act.CWD
+	}
+	if cwd, ok := r.hostSessionCWDs[id]; ok && cwd != "" {
+		return cwd
+	}
+	return ""
 }
 
 var eventTypes = map[string]struct{}{
@@ -343,11 +370,17 @@ func (r *Runtime) respond(ctx context.Context, request Request) (Response, error
 	}
 	if request.Event.Type == "session.end" {
 		delete(r.activeSessions, request.Session.ID)
+		if hostID := strings.TrimSpace(request.Session.HostSessionID); hostID != "" {
+			delete(r.hostSessionCWDs, hostID)
+		}
 	} else {
 		activity := r.activeSessions[request.Session.ID]
 		activity.At = r.lastActivity
 		if cwd := strings.TrimSpace(request.Session.CWD); cwd != "" {
 			activity.CWD = filepath.Clean(cwd)
+			if hostID := strings.TrimSpace(request.Session.HostSessionID); hostID != "" {
+				r.hostSessionCWDs[hostID] = activity.CWD
+			}
 		}
 		if request.Model != nil {
 			if provider := strings.TrimSpace(request.Model.Provider); provider != "" {
@@ -359,6 +392,7 @@ func (r *Runtime) respond(ctx context.Context, request Request) (Response, error
 		}
 		r.activeSessions[request.Session.ID] = activity
 	}
+	chatStore := r.chatStore
 	r.mu.Unlock()
 	r.pruneRepositoryState()
 	response := Response{
@@ -378,6 +412,11 @@ func (r *Runtime) respond(ctx context.Context, request Request) (Response, error
 	case "session.start":
 		if features.repository {
 			r.startRepositoryEvidence(request)
+		}
+		if chatStore != nil && policyMode != "record" && request.Session.CWD != "" && binarychat.ChatRetakeEnabled(request.Session.CWD) {
+			if snap, ok := chatStore.LoadLatestForWorkspace(request.Session.CWD, request.Session.ID, request.Session.HostSessionID, binarychat.DefaultMaxAge); ok {
+				response.Context = joinContext(response.Context, binarychat.FormatRetakeContext(snap, binarychat.DefaultRetakeCh))
+			}
 		}
 	case "prompt.submit":
 		if features.taskContract {
@@ -441,6 +480,12 @@ func (r *Runtime) respond(ctx context.Context, request Request) (Response, error
 		response.Message = compactReceiptLine(receipt)
 	}
 	if request.Event.Type == "session.end" {
+		if chatStore != nil && strings.TrimSpace(request.Session.CWD) != "" {
+			_ = chatStore.BindSessionCWD(request.Session.ID, request.Session.CWD)
+			if hostID := strings.TrimSpace(request.Session.HostSessionID); hostID != "" {
+				_ = chatStore.BindSessionCWD(hostID, request.Session.CWD)
+			}
+		}
 		r.markRepositorySessionEnded(request.Session.ID)
 		if err := r.archiveSession(request.Session.ID); err != nil {
 			return Response{}, err

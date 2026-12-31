@@ -27,6 +27,7 @@ import (
 	"github.com/JuliusBrussee/caveman/engine/compressors"
 	"github.com/JuliusBrussee/caveman/engine/tokens"
 	"github.com/JuliusBrussee/caveman/engine/trim2"
+	"github.com/JuliusBrussee/caveman/proxy/internal/binarychat"
 	"github.com/JuliusBrussee/caveman/proxy/internal/config"
 	"github.com/JuliusBrussee/caveman/proxy/internal/gateway"
 	"github.com/JuliusBrussee/caveman/proxy/providers"
@@ -355,6 +356,10 @@ type Options struct {
 	CacheWarm func() bool
 	// CacheWarmState is the warm table's learned-gap file. Empty: memory only.
 	CacheWarmState string
+	// ChatStore persists token-saving session chats in binary format.
+	ChatStore *binarychat.Store
+	// ChatCWDLookup resolves the working directory for a session ID.
+	ChatCWDLookup func(sessionID string) string
 }
 
 // New assembles a standalone gateway server from a config and a telemetry sink.
@@ -388,6 +393,8 @@ func New(cfg config.Config, sink gateway.TelemetrySink, opts Options) *gateway.S
 		AsyncRecord:          opts.AsyncRecord,
 		CacheWarm:            opts.CacheWarm,
 		CacheWarmState:       opts.CacheWarmState,
+		ChatStore:            opts.ChatStore,
+		ChatCWDLookup:        opts.ChatCWDLookup,
 	})
 }
 

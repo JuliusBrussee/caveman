@@ -515,7 +515,7 @@ func transformedChatGPTHash(raw []byte, transformed []byte) []byte {
 }
 
 func (s *Server) recordChatGPT(rc RequestContext, r *http.Request, requestID, traceID, endpoint string, start time.Time, status int, errCode string, reqCapture *cappedBuffer, reqHash, transformedHash []byte, requestHashComplete bool, respCapture *cappedBuffer, respBytes int64, stream bool, optimizers []string, comp *compressionOutcome, compressionEligible bool, acceptedBody []byte, cacheBustCause string, route *chatGPTRoute, evidence requestEvidence) {
-	if s.sink == nil {
+	if s.sink == nil && s.chatStore == nil {
 		return
 	}
 	var usage providers.UsageObservation
@@ -544,6 +544,14 @@ func (s *Server) recordChatGPT(rc RequestContext, r *http.Request, requestID, tr
 	}
 	if route != nil && route.model != "" {
 		model = route.model
+	}
+	tokensSaved := 0
+	if comp != nil && status >= 200 && status < 300 && errCode == "" && !usage.ProviderError && comp.before > comp.after {
+		tokensSaved = comp.before - comp.after
+	}
+	s.maybeSaveBinaryChat(evidence.SessionID, "chatgpt-subscription", endpoint, labelOrDefault(model, "unknown"), rc.RuntimeMode, status, errCode, usage.ProviderError, originalLogicalBody, nil, tokensSaved, usage.OutputTokens, usage.CachedInputTokens, len(optimizers))
+	if s.sink == nil {
+		return
 	}
 	rawHash, transformedHashHex := "", ""
 	if requestHashComplete {

@@ -1086,6 +1086,7 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 	encoding := strings.TrimSpace(resp.Header.Get("Content-Encoding"))
 	moved := meta.Model != agentModel && (encoding == "" || strings.EqualFold(encoding, "identity"))
 	var shown []byte
+	var rawRespBody []byte
 	if !meta.Stream {
 		data, rerr := readUpstreamBody(resp)
 		if rerr != nil {
@@ -1096,6 +1097,9 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 			estimateWG.Wait()
 			s.record(start, 0, requestID, traceID, rc, meta, authMode, http.StatusBadGateway, 0, len(body), rawHash, transformedHash, "cave_upstream_body_read_failed", transform.OptimizerIDs, providers.UsageObservation{CacheStatus: "unknown"}, comp, toolSchemaHandle, false, estimate, evidence, providerCachePrefixSHA256, providerCacheComponentSHA256, cacheBoundaryKnown, cacheBustCause, compressionEligible)
 			return
+		}
+		if encoding == "" || strings.EqualFold(encoding, "identity") {
+			rawRespBody = data
 		}
 		resp.Body = io.NopCloser(bytes.NewReader(data))
 		resp.Header.Set("Content-Length", strconv.Itoa(len(data)))
@@ -1242,6 +1246,11 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 		combinedUsage.CallObservations = append(append([]providers.UsageObservation{}, retrieveCalls...), finalUsage)
 	}
 	estimateWG.Wait() // join the observe estimate; overlapped the upstream round-trip + response stream
+	tokensSaved := 0
+	if comp != nil && resp.StatusCode >= 200 && resp.StatusCode < 300 && errCode == "" && !finalUsage.ProviderError && !retrieved && comp.before > comp.after {
+		tokensSaved = comp.before - comp.after
+	}
+	s.maybeSaveBinaryChat(evidence.SessionID, meta.Provider, meta.Endpoint, meta.Model, effectiveRuntimeMode, resp.StatusCode, errCode, finalUsage.ProviderError, body, rawRespBody, tokensSaved, combinedUsage.OutputTokens, combinedUsage.CachedInputTokens, len(transform.OptimizerIDs))
 	s.record(start, ttfb, requestID, traceID, rc, meta, authMode, resp.StatusCode, counter.n, len(body), rawHash, transformedHash, errCode, transform.OptimizerIDs, combinedUsage, comp, toolSchemaHandle, retrieved, estimate, evidence, providerCachePrefixSHA256, providerCacheComponentSHA256, cacheBoundaryKnown, cacheBustCause, compressionEligible)
 	if copyErrCode != "" {
 		// Headers are committed. Abort HTTP framing instead of returning a clean

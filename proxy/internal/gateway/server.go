@@ -24,9 +24,11 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/JuliusBrussee/caveman/proxy/internal/binarychat"
 	"github.com/JuliusBrussee/caveman/proxy/internal/identity"
 	"github.com/JuliusBrussee/caveman/proxy/providers"
 	"github.com/JuliusBrussee/caveman/shared/platform/cacheguard"
@@ -466,6 +468,10 @@ type Server struct {
 	// provider's own API from any other origin (tests swap it for loopback).
 	warmer     *cacheWarmer
 	warmOrigin func(string, *url.URL) bool
+	chatStore  *binarychat.Store
+	chatCWD    func(string) string
+	chatSem    chan struct{}
+	chatWG     sync.WaitGroup
 }
 
 // liveZoneCompressionAllowed reports whether subscription- or OAuth-classified
@@ -607,6 +613,11 @@ type Config struct {
 	// CacheWarmState is where the warm table keeps the return gaps this proxy
 	// has seen (counts per class only). Empty keeps them in memory.
 	CacheWarmState string
+	// ChatStore persists token-saving session chats in binary format so a new
+	// Caveman session in the same workspace can retake them.
+	ChatStore *binarychat.Store
+	// ChatCWDLookup resolves the working directory for a session ID.
+	ChatCWDLookup func(sessionID string) string
 }
 
 // BoundUpstreamTransport puts the connection-level bounds on an upstream
@@ -710,6 +721,11 @@ func New(cfg Config) *Server {
 		capture:              newBodyCapture(os.Getenv("CAVE_CAPTURE_DIR"), cfg.Logger),
 		cloud:                cfg.Cloud,
 		warmOrigin:           statsPricingOriginKnown,
+		chatStore:            cfg.ChatStore,
+		chatCWD:              cfg.ChatCWDLookup,
+	}
+	if cfg.ChatStore != nil {
+		s.chatSem = make(chan struct{}, 16)
 	}
 	if cfg.AsyncRecord && cfg.Sink != nil {
 		s.recorder = newRecorder(s.writeRecords, cfg.Logger)

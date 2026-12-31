@@ -194,6 +194,9 @@ const resolveActiveMode = cfg.resolveActiveMode || (() => {
   const m = readFlag(flagPath);
   return (!m || m === 'off') ? null : m;
 });
+const readLatestBinaryChat = cfg.readLatestBinaryChat || (() => null);
+const formatRetakenChatContext = cfg.formatRetakenChatContext || (() => null);
+const getChatRetake = cfg.getChatRetake || (() => true);
 // settings.json is JSONC: comments and trailing commas are legal there. An
 // older config module without the tolerant reader degrades to strict JSON.
 const parseSettingsFile = cfg.parseConfigFile || ((p) => JSON.parse(fs.readFileSync(p, 'utf8')));
@@ -451,6 +454,17 @@ if (INDEPENDENT_MODES.has(mode)) {
 }
 
 let output = buildRuleset(mode);
+
+// Retake the latest binary-saved chat for this workspace on a fresh session
+// startup when Caveman is active (opt-out via CAVEMAN_CHAT_RETAKE=0 or
+// "chatRetake": false). Skipped on clear/resume/compact/fork.
+if (source === 'startup' && sessionCwd && getChatRetake(sessionCwd)) {
+  const restoredChat = readLatestBinaryChat(claudeDir, sessionCwd, sessionId);
+  const restoredText = restoredChat ? formatRetakenChatContext(restoredChat) : null;
+  if (restoredText) {
+    output += '\n\n' + restoredText;
+  }
+}
 
 // 3. Detect missing statusline config — nudge Claude to help set it up.
 // One-shot (#661): the nudge costs ~90 tokens per session, so a marker file

@@ -41,6 +41,7 @@ import (
 
 	"github.com/JuliusBrussee/caveman/engine/ccr"
 	"github.com/JuliusBrussee/caveman/mem"
+	"github.com/JuliusBrussee/caveman/proxy/internal/binarychat"
 	"github.com/JuliusBrussee/caveman/proxy/internal/cloudlink"
 	"github.com/JuliusBrussee/caveman/proxy/internal/config"
 	"github.com/JuliusBrussee/caveman/proxy/internal/identity"
@@ -290,12 +291,16 @@ func runServe(logger *slog.Logger) {
 	}
 	var nativeRuntime *nativeruntime.Runtime
 	var flushRows func() // set once the server exists, before anything serves
+	chatStore := binarychat.NewStore(filepath.Join(home, "chats"))
+	opts.ChatStore = chatStore
 	if recovery != nil {
 		usage := usageAfterFlush{flush: func() { flushRows() }, spend: spend}
 		nativeRuntime = nativeruntime.NewWithReceiptsAndUsage(recovery, filepath.Join(home, "receipts"), usage)
 		// A request the runtime closes unanswered fails open at the host; say so
 		// here, or a runtime that answers nothing looks healthy (#1279).
 		nativeRuntime.Logger = logger
+		nativeRuntime.SetChatStore(chatStore)
+		opts.ChatCWDLookup = nativeRuntime.SessionCWD
 		opts.SessionFallback = func(now time.Time, provider, model string) (string, string) {
 			return nativeRuntime.UniqueRecentSession(now, 5*time.Second, provider, model)
 		}
