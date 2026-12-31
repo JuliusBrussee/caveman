@@ -819,7 +819,9 @@ func (r *Runtime) repositoryEvidenceContext(request Request) (string, string, er
 			return "Caveman repository evidence: local map failed closed; no path claims injected.", "", nil
 		}
 		if mapRef == "" {
-			return "Caveman repository evidence: map persistence warming asynchronously; no path claims injected.", "", nil
+			// Nothing has been persisted to cite yet. A placeholder here is
+			// repeated noise with no evidence, so stay silent until the ref exists.
+			return "", "", nil
 		}
 		terms := []string(nil)
 		if request.TaskProfile != nil {
@@ -853,7 +855,8 @@ func (r *Runtime) repositoryEvidenceContext(request Request) (string, string, er
 		ref := "ccr://" + bundleID
 		return renderRepositoryEvidence(bundle, ref), ref, nil
 	default:
-		return "Caveman repository evidence: warming asynchronously; no path claims injected.", "", nil
+		// The map is still warming; no evidence is available to cite yet.
+		return "", "", nil
 	}
 }
 

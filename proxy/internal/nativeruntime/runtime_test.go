@@ -354,6 +354,48 @@ func TestModelVisibleTaskPolicyHasNoCountBasedCodePressure(t *testing.T) {
 	}
 }
 
+func TestRepositoryEvidenceContextStaysSilentWhileWarming(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		open bool
+	}{
+		{name: "map still warming", open: true},
+		{name: "map done without persisted ref", open: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store, err := ccr.OpenMemory()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer store.Close()
+			runtime := New(store)
+			session := Session{ID: "warming-" + strings.ReplaceAll(tc.name, " ", "-"), CWD: t.TempDir(), RepositoryState: "git:repo-state"}
+			done := make(chan struct{})
+			if !tc.open {
+				close(done)
+			}
+			runtime.repositoryMu.Lock()
+			runtime.repositoryMaps[repositoryKey(session)] = &repositoryMapEntry{done: done}
+			runtime.repositoryEnded[session.ID] = time.Now()
+			runtime.repositoryMu.Unlock()
+			if tc.open {
+				defer close(done)
+			}
+
+			got, ref, err := runtime.repositoryEvidenceContext(Request{
+				Session:     session,
+				TaskProfile: &TaskProfile{Type: "bugfix", Terms: []string{"auth", "rotate"}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != "" || ref != "" {
+				t.Fatalf("warming repository evidence leaked placeholder context: context=%q ref=%q", got, ref)
+			}
+		})
+	}
+}
+
 func TestFullProfileWarmsRepositoryMapAndInjectsTypedTaskEvidence(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.test/repo\n\ngo 1.26\n"), 0o644); err != nil {
