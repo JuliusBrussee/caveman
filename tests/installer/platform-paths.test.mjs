@@ -24,11 +24,13 @@ test('Windows hook commands are bash-safe (Git Bash is the default hook shell)',
   assert.ok(!command.startsWith('&'), 'a leading & is a bash syntax error');
 });
 
+const hasBash = spawnSync('bash', ['-c', 'true'], { encoding: 'utf8' }).status === 0;
+
 // Parse the emitted string with the real shell rather than trusting the
 // literal above — bash is the parser Git Bash uses, so a shape that survives
 // `bash -n` here survives the hook runner there. Spaces and an apostrophe in
 // the paths are the cases that actually broke.
-test('Windows hook command parses under bash and preserves both arguments', () => {
+test('Windows hook command parses under bash and preserves both arguments', { skip: !hasBash ? 'bash is not available on PATH' : false }, () => {
   const command = hookCommand(
     "C:\\Program Files\\nodejs\\node.exe",
     ["C:\\Users\\O'Brien\\.claude\\hooks\\caveman-activate.js"],
