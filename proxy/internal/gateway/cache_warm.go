@@ -476,6 +476,11 @@ func declaredCacheTTL(body []byte) time.Duration {
 	return ttl
 }
 
+// claudeCacheRatios stands in for a Claude model the catalog does not know yet.
+// The warm plan compares full with warm, so only the ratios matter: Anthropic
+// bills a cache read at 0.1x input, a 5m write at 1.25x and a 1h write at 2x.
+var claudeCacheRatios = cost.Price{InputPerMillion: 1, OutputPerMillion: 5, CacheReadPerMillion: 0.1, CacheWritePerMillion: 1.25, CacheWrite1hPerMillion: 2}
+
 // cacheWarmCosts is what one warm costs and what one avoided miss is worth,
 // at the catalog list price of the model sent: P = cache read + cache write
 // tokens of the last response, T its uncached tail. A warm reads P and pays T
@@ -491,6 +496,9 @@ func cacheWarmCosts(usage providers.UsageObservation, meta providers.RequestMeta
 		return 0, 0, false
 	}
 	price, _ := statsPriceForUsage(meta, usage, string(authMode))
+	if price == (cost.Price{}) && meta.Provider == "anthropic" && strings.HasPrefix(meta.Model, "claude-") {
+		price = claudeCacheRatios
+	}
 	if price == (cost.Price{}) || !cost.ValidPrice(price) {
 		return 0, 0, false
 	}
