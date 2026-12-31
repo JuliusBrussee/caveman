@@ -101,6 +101,8 @@ type warmRequest struct {
 	agent    string
 	session  string
 	basis    string
+	// stream is the session or subagent this request belongs to.
+	stream string
 	// cred names the credential (a hash) for 429 backoff.
 	cred string
 	// plan[k] says whether warm k is sent (cache_warm_table.go).
@@ -676,7 +678,7 @@ func (s *Server) armCacheWarm(r *http.Request, a warmAnswer) {
 				req = &warmRequest{
 					url: a.upstream.String(), header: a.header.Clone(), body: body, ttl: ttl,
 					adapter: a.adapter, meta: a.meta, authMode: a.authMode, mode: a.mode,
-					label: a.label, agent: a.agent, session: a.session, basis: a.basis,
+					label: a.label, agent: a.agent, session: a.session, basis: a.basis, stream: a.key,
 					cred: credentialKey(a.header), plan: plan,
 				}
 			}
@@ -759,7 +761,11 @@ func (s *Server) sendCacheWarm(ctx context.Context, req *warmRequest) bool {
 	if s.logger != nil && errCode != "" {
 		s.logger.Info("cache warm stopped", "reason", errCode, "session", shortHash(req.session), "model", req.meta.Model)
 	}
-	return errCode == "" && usage.CachedInputTokens > 0
+	warmed := errCode == "" && usage.CachedInputTokens > 0
+	if warmed && req.stream != "" {
+		s.epoch.touch(epochConversationKey(req.stream, req.meta.Provider, req.meta.Model, nil))
+	}
+	return warmed
 }
 
 // recordCacheWarm writes the warm's own row: its real provider usage and list
