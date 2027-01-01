@@ -7,7 +7,7 @@ import (
 )
 
 var (
-	annZeroErrRe  = regexp.MustCompile(`(?i)\b0\s+(?:errors?|warnings?|failures?|failed)\b`)
+	annZeroErrRe  = regexp.MustCompile(`(?i)\b0\s+(?:errors?|warnings?|failures?|failed|timed out)\b`)
 	annErrWordRe  = regexp.MustCompile(`(?i)(?:\blevel=(?:error|fatal|panic)\b|"level"\s*:\s*"(?:error|fatal|panic)"|\[(?:error|fatal|crit)\]|\b(?:error|fatal|panic|exception|traceback|failed|failure)\b|status[=:]\s*5\d\d\b)`)
 	annWarnWordRe = regexp.MustCompile(`(?i)(?:\blevel=warn(?:ing)?\b|"level"\s*:\s*"warn(?:ing)?"|\[warn(?:ing)?\]|\bwarn(?:ing)?\b)`)
 	annLogfmtKVRe = regexp.MustCompile(`\b(level|status|svc)=([^\s,"}]+)`)
@@ -63,6 +63,7 @@ func summarizeOmittedLog(run []string) string {
 	warnCnt := 0
 	infoCnt := 0
 	passCnt := 0
+	normalCnt := 0 // lines that say themselves that nothing went wrong
 	status200Cnt := 0
 	kvConst := map[string]string{}
 	kvVary := map[string]bool{}
@@ -77,7 +78,7 @@ func summarizeOmittedLog(run []string) string {
 		}
 		nonBlank++
 		cleaned := annZeroErrRe.ReplaceAllString(ln, "")
-		isErr := criticalErrPinRe.MatchString(cleaned) || annErrWordRe.MatchString(cleaned)
+		isErr := criticalErrPinRe.MatchString(cleaned) || annErrWordRe.MatchString(cleaned) || softErrPinRe.MatchString(cleaned)
 		isWarn := !isErr && annWarnWordRe.MatchString(cleaned)
 		if isErr {
 			errCnt++
@@ -85,6 +86,7 @@ func summarizeOmittedLog(run []string) string {
 			warnCnt++
 		}
 		low := strings.ToLower(ln)
+		info, pass, status200 := infoCnt, passCnt, status200Cnt
 		if strings.Contains(low, " info ") || strings.Contains(low, "[info]") ||
 			strings.Contains(low, "level=info") || strings.Contains(low, `"level":"info"`) ||
 			strings.Contains(low, " normal ") {
@@ -97,6 +99,9 @@ func summarizeOmittedLog(run []string) string {
 		}
 		if strings.Contains(low, "status=200") || strings.Contains(low, `"status":200`) {
 			status200Cnt++
+		}
+		if infoCnt > info || passCnt > pass || status200Cnt > status200 {
+			normalCnt++
 		}
 		// Extract deterministic constant logfmt/JSON fields.
 		found := map[string]string{}
@@ -134,12 +139,19 @@ func summarizeOmittedLog(run []string) string {
 		}
 		return strings.Join(parts, ", ")
 	}
-	// Strictly verified: 0 errors, 0 failures, 0 warnings across every line in run.
 	var constFacts []string
 	for _, k := range kvOrder {
 		if !kvVary[k] && kvSeen[k] == nonBlank && kvConst[k] != "" {
 			constFacts = append(constFacts, k+"="+kvConst[k])
 		}
+	}
+	// "0 errors" is a claim about every line. Matching no error word does not
+	// prove it ("worker 7 gave up"), so each line has to read as normal too.
+	if normalCnt < nonBlank {
+		if len(constFacts) > 0 {
+			return "all " + strings.Join(constFacts, " ")
+		}
+		return ""
 	}
 	if len(constFacts) > 0 {
 		return "verified: 0 errors/warnings; all " + strings.Join(constFacts, " ")

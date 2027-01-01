@@ -613,6 +613,19 @@ var criticalErrPinRe = regexp.MustCompile(
 		`)`,
 )
 
+// softErrPinRe matches failures that carry no error word. Healthy logs repeat
+// some of them (a probe that timed out and is retried), so these lines have
+// their own small pin budget and never use up the one for explicit errors.
+var softErrPinRe = regexp.MustCompile(
+	`(?i)\b(?:connection (?:refused|reset)|permission denied|timed out|no space left on device|out of memory|core dumped|killed by signal)\b`,
+)
+
+const maxSoftErrPins = 16
+
+func isSoftErr(line string) bool {
+	return softErrPinRe.MatchString(annZeroErrRe.ReplaceAllString(line, ""))
+}
+
 // IsWholeContentQuery reports whether query explicitly asks to inspect, count,
 // enumerate, or review the entire payload (so even structural body-elision
 // should fail closed verbatim).
@@ -1046,6 +1059,13 @@ func selectLines(lines []string, score []float64, blank []bool, indent, section 
 				if pinned >= 64 {
 					break
 				}
+			}
+		}
+		soft := 0
+		for i := 0; i < n && soft < maxSoftErrPins; i++ {
+			if !blank[i] && isSoftErr(lines[i]) {
+				keep[i] = true
+				soft++
 			}
 		}
 	}
