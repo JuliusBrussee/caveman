@@ -54,6 +54,11 @@ function portOf(url: URL): string {
   return url.port || DEFAULT_PORTS[url.protocol] || "";
 }
 
+/** Strips URL brackets from IPv6 literals so Node's net/http/tls APIs accept them as hosts. */
+function unbracketHost(hostname: string): string {
+  return hostname.replace(/^\[|\]$/g, "");
+}
+
 /**
  * Applies one `NO_PROXY` entry to a target.
  *
@@ -71,8 +76,8 @@ function entryMatches(entry: string, target: URL): boolean {
   const host = (rawHost ?? "").replace(/^\.+/, "").toLowerCase();
   if (!host) return false;
 
-  const targetHost = target.hostname.toLowerCase().replace(/^\[|\]$/g, "");
-  const bareHost = host.replace(/^\[|\]$/g, "");
+  const targetHost = unbracketHost(target.hostname.toLowerCase());
+  const bareHost = unbracketHost(host);
   return targetHost === bareHost || targetHost.endsWith(`.${bareHost}`);
 }
 
@@ -145,7 +150,7 @@ function openTunnel(target: URL, proxy: URL, signal: AbortSignal | null): Promis
       else resolve(socket!);
     };
     const request = proxyRequest(proxy)({
-      host: proxy.hostname,
+      host: unbracketHost(proxy.hostname),
       port: portOf(proxy),
       method: "CONNECT",
       path: `${target.hostname}:${portOf(target)}`,
@@ -223,7 +228,7 @@ function sendThroughProxy(request: ProxiedRequest, proxy: URL): Promise<Response
       // Plain HTTP is proxied in absolute form; no tunnel needed.
       void finish(
         {
-          host: proxy.hostname,
+          host: unbracketHost(proxy.hostname),
           port: portOf(proxy),
           method,
           path: url.toString(),
@@ -246,7 +251,10 @@ function sendThroughProxy(request: ProxiedRequest, proxy: URL): Promise<Response
             path: `${url.pathname}${url.search}`,
             headers: { ...headers, host: url.host },
             // Node 26 rejects an IP literal as SNI servername; omit it for IP targets.
-            createConnection: () => tlsConnect({ socket, host: url.hostname, servername: isIP(url.hostname) ? undefined : url.hostname }),
+            createConnection: () => {
+              const targetHost = unbracketHost(url.hostname);
+              return tlsConnect({ socket, host: targetHost, servername: isIP(targetHost) ? undefined : targetHost });
+            },
           },
           httpsRequest,
         );
