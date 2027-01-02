@@ -8,15 +8,15 @@ import { pathToFileURL } from "node:url";
 // Evaluate the actual generator, not a copied adapter. Only its invocation
 // resolver and generated child-process import are replaced; no CLI install,
 // dependencies, user configuration, subprocesses or network are needed.
-async function fixture(t, variant = "V1") {
+async function fixture(t, variant = "V1", includeShrink = true) {
   const root = mkdtempSync(join(tmpdir(), "cave-opencode-factories-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const source = readFileSync(new URL(process.env.CAVE_OPENCODE_GENERATOR ?? "../src/index.ts", import.meta.url), "utf8");
-  const start = source.indexOf("function opencodeNativePluginSourceBoth()");
+  const start = source.indexOf("function opencodeNativePluginSourceBoth(");
   const end = source.indexOf("\nfunction opencodeNativeRoutes(", start);
   assert.ok(start >= 0 && end > start, "locate the production generators");
   const generate = new Function("cavemanInvocation", source.slice(start, end)
-    .replaceAll("(): string {", "() {") + `\nreturn opencodeNativePluginSource${variant}();`);
+    .replaceAll("(includeShrink = true): string {", "(includeShrink = true) {") + `\nreturn opencodeNativePluginSource${variant}(${includeShrink});`);
   const generated = generate(() => ({ cmd: "isolated-recorder", pre: [] }));
   const recorderPath = join(root, "recorder.mjs");
   writeFileSync(recorderPath, `
@@ -55,7 +55,7 @@ export function execFileSync(command, args, options) {
     await invoke(owner, () => hooks["experimental.chat.system.transform"]({ sessionID }, output));
     return output.system;
   };
-  return { ...recorder, plugin, dirs, invoke, create, event, system };
+  return { ...recorder, plugin, generated, dirs, invoke, create, event, system };
 }
 
 for (const variant of ["V1", "Both"]) {
@@ -271,5 +271,22 @@ for (const variant of ["V2", "Both"]) {
     for (const call of fx.calls.filter((call) => call.event !== "shrink-hook")) {
       assert.equal(call.payload.cwd, call.childCwd);
     }
+  });
+}
+
+// #1760: think.shrink=false omits the rewrite from every generated shape,
+// while PreToolUse recording and the rest of the plugin stay.
+for (const variant of ["V1", "Both", "V2"]) {
+  test(`${variant}: shrink off embeds no shrink-hook`, async (t) => {
+    const fx = await fixture(t, variant, false);
+    assert.doesNotMatch(fx.generated, /shrink-hook/);
+    assert.match(fx.generated, /PreToolUse/);
+    if (variant === "V2") return;
+    const hooks = await fx.create("A");
+    const output = { args: { command: "original command" } };
+    await fx.invoke("A", () => hooks["tool.execute.before"]({ sessionID: "session-A", tool: "bash" }, output));
+    assert.equal(output.args.command, "original command");
+    assert.deepEqual(fx.calls.map((call) => call.event), ["PreToolUse"]);
+    await hooks.dispose();
   });
 }

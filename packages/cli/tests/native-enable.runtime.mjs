@@ -1047,6 +1047,24 @@ test("the env switch honors think.shrink=false the same way", async () => {
   assert.match(settings, /native-hook claude/);
 });
 
+test("enable opencode honors think.shrink=false in the generated plugin (#1760)", async () => {
+  const fx = fixture();
+  const off = { ...fx.env, CAVEMAN_SHRINK: "0" };
+  assert.equal((await run(["enable", "opencode"], off)).code, 0);
+  const pluginPath = join(fx.home, ".config", "opencode", "plugins", "caveman-native.js");
+  const plugin = readFileSync(pluginPath, "utf8");
+  assert.doesNotMatch(plugin, /shrink-hook/, "plugin must not embed the rewrite while think.shrink is off");
+  assert.match(plugin, /native-hook", "opencode/);
+  assert.match(plugin, /tool\.execute\.before|execute\.before/);
+  const doctor = await run(["doctor", "opencode"], off);
+  assert.equal(JSON.parse(doctor.stdout).state, "installed");
+  // Turning it back on makes the plugin drift, and repair regenerates it.
+  const degraded = await run(["doctor", "opencode"], fx.env);
+  assert.equal(JSON.parse(degraded.stdout).state, "degraded");
+  assert.equal((await run(["doctor", "opencode", "--fix"], fx.env)).code, 0);
+  assert.match(readFileSync(pluginPath, "utf8"), /shrink-hook/);
+});
+
 test("a shrink entry an earlier install left behind does not survive think.shrink=false", async () => {
   const fx = fixture();
   // A standalone/plugin install, or any caveman old enough to predate #1049,
