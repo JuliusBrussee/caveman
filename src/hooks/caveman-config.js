@@ -37,6 +37,8 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const zlib = require('zlib');
+const crypto = require('crypto');
 
 // One stored id per skill: skills/caveman, skills/ultracave, skills/megacave,
 // plus the one-shot modes and the durable off.
@@ -216,10 +218,10 @@ function parseSwitch(raw) {
   return null;
 }
 
-function readReinforceFromConfigFile(configPath) {
+function readSwitchFromConfigFile(configPath, field) {
   try {
     const config = parseConfigFile(configPath);
-    return config && typeof config === 'object' ? parseSwitch(config.reinforce) : null;
+    return config && typeof config === 'object' ? parseSwitch(config[field]) : null;
   } catch (e) {
     return null;
   }
@@ -231,7 +233,25 @@ function readReinforceFromConfigFile(configPath) {
 // repeat on every prompt goes. Same sources and order as getDefaultMode.
 function getReinforce(startDir) {
   const value = resolveSetting(parseSwitch(process.env.CAVEMAN_REINFORCE),
-    readReinforceFromConfigFile, startDir);
+    (p) => readSwitchFromConfigFile(p, 'reinforce'), startDir);
+  return value !== false;
+}
+
+// Whether Caveman saves session chats in binary format when token-saving stats
+// are recorded. Default on; opt out via CAVEMAN_CHAT_BINARY=0 or
+// `"chatBinarySave": false`.
+function getChatBinarySave(startDir) {
+  const value = resolveSetting(parseSwitch(process.env.CAVEMAN_CHAT_BINARY),
+    (p) => readSwitchFromConfigFile(p, 'chatBinarySave'), startDir);
+  return value !== false;
+}
+
+// Whether a new Caveman session automatically retakes the latest saved binary
+// chat for the same workspace directory. Default on; opt out via
+// CAVEMAN_CHAT_RETAKE=0 or `"chatRetake": false`.
+function getChatRetake(startDir) {
+  const value = resolveSetting(parseSwitch(process.env.CAVEMAN_CHAT_RETAKE),
+    (p) => readSwitchFromConfigFile(p, 'chatRetake'), startDir);
   return value !== false;
 }
 
@@ -263,7 +283,7 @@ function sleepMs(ms) {
   } catch (e) { /* SharedArrayBuffer unavailable — skip the backoff */ }
 }
 
-function safeWriteFlag(flagPath, content) {
+function writeAtomicSafe(flagPath, payload, callerName, tempPrefix) {
   const debug = process.env.CAVEMAN_DEBUG === '1';
   try {
     const flagDir = path.dirname(flagPath);
@@ -279,12 +299,12 @@ function safeWriteFlag(flagPath, content) {
         realFlagDir = fs.realpathSync(flagDir);
         const realStat = fs.statSync(realFlagDir);
         if (!realStat.isDirectory()) {
-          if (debug) process.stderr.write(`[caveman] safeWriteFlag: symlink target ${realFlagDir} is not a directory\n`);
+          if (debug) process.stderr.write(`[caveman] ${callerName}: symlink target ${realFlagDir} is not a directory\n`);
           return;
         }
         if (typeof process.getuid === 'function') {
           if (realStat.uid !== process.getuid()) {
-            if (debug) process.stderr.write(`[caveman] safeWriteFlag: symlink target ${realFlagDir} owned by uid ${realStat.uid}, not current user ${process.getuid()}\n`);
+            if (debug) process.stderr.write(`[caveman] ${callerName}: symlink target ${realFlagDir} owned by uid ${realStat.uid}, not current user ${process.getuid()}\n`);
             return;
           }
         } else {
@@ -299,7 +319,7 @@ function safeWriteFlag(flagPath, content) {
           try {
             fs.accessSync(realFlagDir, fs.constants.W_OK);
           } catch (e) {
-            if (debug) process.stderr.write(`[caveman] safeWriteFlag: symlink target ${realFlagDir} is not writable by current user\n`);
+            if (debug) process.stderr.write(`[caveman] ${callerName}: symlink target ${realFlagDir} is not writable by current user\n`);
             return;
           }
         }
@@ -310,7 +330,7 @@ function safeWriteFlag(flagPath, content) {
       return;
     }
 
-    // The flag file itself must never be a symlink (that's the actual clobber vector).
+    // The target file itself must never be a symlink (that's the actual clobber vector).
     const realFlagPath = path.join(realFlagDir, path.basename(flagPath));
     try {
       if (fs.lstatSync(realFlagPath).isSymbolicLink()) return;
@@ -323,28 +343,27 @@ function safeWriteFlag(flagPath, content) {
     // EACCES/EEXIST when another process (statusline read, a concurrent
     // session's hook) holds the file open without FILE_SHARE_DELETE —
     // without the retry + guaranteed cleanup here, every such miss left an
-    // orphaned .caveman-active.<pid>.<ts> file behind (#511/#578/#657).
+    // orphaned temp file behind (#511/#578/#657).
     let tempPath;
     try {
-      tempPath = path.join(realFlagDir, `.caveman-active.${process.pid}.${Date.now()}`);
+      const nonce = crypto.randomBytes(4).toString('hex');
+      tempPath = path.join(realFlagDir, `${tempPrefix}.${process.pid}.${Date.now()}.${nonce}`);
       const O_NOFOLLOW = typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0;
       const flags = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | O_NOFOLLOW;
       let fd;
       try {
         fd = fs.openSync(tempPath, flags, 0o600);
-        fs.writeSync(fd, String(content));
+        if (Buffer.isBuffer(payload)) {
+          fs.writeSync(fd, payload, 0, payload.length);
+        } else {
+          fs.writeSync(fd, String(payload));
+        }
         try { fs.fchmodSync(fd, 0o600); } catch (e) { /* best-effort on Windows */ }
       } finally {
         if (fd !== undefined) fs.closeSync(fd);
       }
 
       // Retry brief lock contention a few times, backing off between attempts.
-      // Three synchronous attempts with no delay all complete inside a few
-      // microseconds, so whichever handle blocked the first (a statusline read,
-      // a concurrent session's hook, an AV scan) is still held for the other
-      // two — effectively one attempt with two extra syscalls. Sleep for real:
-      // Atomics.wait blocks this thread without pulling in a child process,
-      // which is what a hook budget can least afford.
       let renamed = false;
       for (let attempt = 0; attempt < 3; attempt++) {
         try {
@@ -359,7 +378,7 @@ function safeWriteFlag(flagPath, content) {
         }
       }
       if (!renamed && debug) {
-        process.stderr.write('[caveman] safeWriteFlag: rename contended after 3 attempts; flag not updated this write\n');
+        process.stderr.write(`[caveman] ${callerName}: rename contended after 3 attempts; target not updated this write\n`);
       }
     } finally {
       if (tempPath) {
@@ -367,13 +386,48 @@ function safeWriteFlag(flagPath, content) {
           fs.unlinkSync(tempPath);
         } catch (error) {
           if (debug && error.code !== 'ENOENT') {
-            process.stderr.write(`[caveman] safeWriteFlag: failed to remove temp flag ${tempPath}: ${error.message}\n`);
+            process.stderr.write(`[caveman] ${callerName}: failed to remove temp file ${tempPath}: ${error.message}\n`);
           }
         }
       }
     }
   } catch (e) {
     // Silent fail — flag is best-effort
+  }
+}
+
+function safeWriteFlag(flagPath, content) {
+  writeAtomicSafe(flagPath, String(content), 'safeWriteFlag', '.caveman-active');
+}
+
+function safeWriteBinary(filePath, buf) {
+  if (!Buffer.isBuffer(buf) || buf.length === 0) return;
+  writeAtomicSafe(filePath, buf, 'safeWriteBinary', '.caveman-chat');
+}
+
+function safeReadBinary(filePath, maxBytes) {
+  try {
+    const st = fs.lstatSync(filePath);
+    if (st.isSymbolicLink() || !st.isFile()) return null;
+    if (st.size <= 0 || st.size > maxBytes) return null;
+    const O_NOFOLLOW = typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0;
+    const flags = fs.constants.O_RDONLY | O_NOFOLLOW;
+    let fd;
+    try {
+      fd = fs.openSync(filePath, flags);
+      const buf = Buffer.allocUnsafe(st.size);
+      let offset = 0;
+      while (offset < st.size) {
+        const n = fs.readSync(fd, buf, offset, st.size - offset, null);
+        if (n <= 0) break;
+        offset += n;
+      }
+      return offset === st.size ? buf : buf.subarray(0, offset);
+    } finally {
+      if (fd !== undefined) fs.closeSync(fd);
+    }
+  } catch (e) {
+    return null;
   }
 }
 
@@ -903,19 +957,198 @@ function rulesetBanner(mode) {
   return 'CAVEMAN MODE ACTIVE — mode: ' + (canonicalMode(mode) || mode);
 }
 
+// Binary chat snapshot codec and per-workspace retake storage.
+// Format (44-byte header + zlib-deflate JSON payload):
+//   0..5   "CVCHAT"
+//   6      0x01 (format version)
+//   7      0x01 (zlib deflate)
+//   8..11  uint32BE compressed payload byte length
+//   12..43 sha256 of the uncompressed UTF-8 JSON payload
+//   44..   compressed payload bytes
+const CHAT_BIN_MAGIC = Buffer.from([0x43, 0x56, 0x43, 0x48, 0x41, 0x54, 0x01, 0x01]);
+const CHAT_BIN_HEADER_LEN = 44;
+const MAX_CHAT_BIN_BYTES = 2 * 1024 * 1024;
+const MAX_CHAT_JSON_BYTES = 512 * 1024;
+const MAX_CHAT_MESSAGES = 40;
+const MAX_CHAT_MSG_CHARS = 2000;
+const MAX_RETAKE_CHARS = 6000;
+
+function normalizeWorkspaceCwd(cwd) {
+  if (typeof cwd !== 'string' || !cwd.trim()) return null;
+  try {
+    const resolved = path.resolve(cwd);
+    return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+  } catch (e) {
+    return null;
+  }
+}
+
+function workspaceChatHash(cwd) {
+  const norm = normalizeWorkspaceCwd(cwd);
+  if (!norm) return null;
+  return crypto.createHash('sha256').update(norm, 'utf8').digest('hex').slice(0, 16);
+}
+
+function sessionChatPath(claudeDir, sessionId) {
+  return sessionStatePath(claudeDir, sessionId, '.chat.bin');
+}
+
+function workspaceChatPath(claudeDir, cwd) {
+  const hash = workspaceChatHash(cwd);
+  if (!hash) return null;
+  const dir = sessionsDir(claudeDir);
+  const candidate = path.join(dir, `latest-${hash}.chat.bin`);
+  if (path.dirname(path.resolve(candidate)) !== path.resolve(dir)) return null;
+  return candidate;
+}
+
+function normalizeChatMessages(messages) {
+  if (!Array.isArray(messages)) return [];
+  const cleaned = [];
+  for (const m of messages) {
+    if (!m || typeof m !== 'object') continue;
+    const role = m.role === 'user' || m.role === 'assistant' ? m.role : null;
+    if (!role || typeof m.text !== 'string') continue;
+    const trimmed = m.text.trim();
+    if (!trimmed) continue;
+    const text = trimmed.length > MAX_CHAT_MSG_CHARS
+      ? trimmed.slice(0, MAX_CHAT_MSG_CHARS) + '...'
+      : trimmed;
+    const entry = { role, text };
+    if (Number.isFinite(m.ts)) entry.ts = m.ts;
+    cleaned.push(entry);
+  }
+  return cleaned.length > MAX_CHAT_MESSAGES
+    ? cleaned.slice(cleaned.length - MAX_CHAT_MESSAGES)
+    : cleaned;
+}
+
+function encodeBinaryChat(chat) {
+  if (!chat || typeof chat !== 'object') return null;
+  const messages = normalizeChatMessages(chat.messages);
+  if (messages.length === 0) return null;
+  const payload = {
+    v: 1,
+    sessionId: validateSessionId(chat.sessionId) || String(chat.sessionId || '').slice(0, 128),
+    cwd: typeof chat.cwd === 'string' ? chat.cwd : '',
+    mode: canonicalMode(chat.mode) || null,
+    model: typeof chat.model === 'string' ? chat.model : null,
+    savedAt: Number.isFinite(chat.savedAt) ? chat.savedAt : Date.now(),
+    outputTokens: Number.isSafeInteger(chat.outputTokens) ? chat.outputTokens : null,
+    cacheReadTokens: Number.isSafeInteger(chat.cacheReadTokens) ? chat.cacheReadTokens : null,
+    turns: Number.isSafeInteger(chat.turns) ? chat.turns : messages.length,
+    messages,
+  };
+  let jsonBuf = Buffer.from(JSON.stringify(payload), 'utf8');
+  while (jsonBuf.length > MAX_CHAT_JSON_BYTES && payload.messages.length > 1) {
+    payload.messages.shift();
+    jsonBuf = Buffer.from(JSON.stringify(payload), 'utf8');
+  }
+  if (jsonBuf.length > MAX_CHAT_JSON_BYTES) return null;
+  const digest = crypto.createHash('sha256').update(jsonBuf).digest();
+  const compressed = zlib.deflateSync(jsonBuf, { level: 6 });
+  const header = Buffer.allocUnsafe(CHAT_BIN_HEADER_LEN);
+  CHAT_BIN_MAGIC.copy(header, 0);
+  header.writeUInt32BE(compressed.length, 8);
+  digest.copy(header, 12);
+  return Buffer.concat([header, compressed]);
+}
+
+function decodeBinaryChat(buf) {
+  try {
+    if (!Buffer.isBuffer(buf) || buf.length < CHAT_BIN_HEADER_LEN || buf.length > MAX_CHAT_BIN_BYTES) {
+      return null;
+    }
+    if (!buf.subarray(0, 8).equals(CHAT_BIN_MAGIC)) return null;
+    const payloadLen = buf.readUInt32BE(8);
+    if (payloadLen === 0 || CHAT_BIN_HEADER_LEN + payloadLen !== buf.length) return null;
+    const expectedDigest = buf.subarray(12, 44);
+    const compressed = buf.subarray(44);
+    const jsonBuf = zlib.inflateSync(compressed, { maxOutputLength: MAX_CHAT_JSON_BYTES });
+    const actualDigest = crypto.createHash('sha256').update(jsonBuf).digest();
+    if (!crypto.timingSafeEqual(expectedDigest, actualDigest)) return null;
+    const parsed = JSON.parse(jsonBuf.toString('utf8'));
+    if (!parsed || typeof parsed !== 'object' || parsed.v !== 1 || !Array.isArray(parsed.messages)) {
+      return null;
+    }
+    return parsed;
+  } catch (e) {
+    return null;
+  }
+}
+
+function writeBinaryChat(claudeDir, chat) {
+  try {
+    const bin = encodeBinaryChat(chat);
+    if (!bin) return false;
+    const sessionPath = sessionChatPath(claudeDir, chat.sessionId);
+    if (sessionPath) safeWriteBinary(sessionPath, bin);
+    const wsPath = workspaceChatPath(claudeDir, chat.cwd);
+    if (wsPath) safeWriteBinary(wsPath, bin);
+    return Boolean(sessionPath || wsPath);
+  } catch (e) {
+    return false;
+  }
+}
+
+function readLatestBinaryChat(claudeDir, cwd, currentSessionId) {
+  const wsPath = workspaceChatPath(claudeDir, cwd);
+  if (!wsPath) return null;
+  const buf = safeReadBinary(wsPath, MAX_CHAT_BIN_BYTES);
+  if (!buf) return null;
+  const chat = decodeBinaryChat(buf);
+  if (!chat || !Array.isArray(chat.messages) || chat.messages.length === 0) return null;
+  const envTtl = Number(process.env.CAVEMAN_SESSION_TTL_MS);
+  const maxAgeMs = Number.isFinite(envTtl) && envTtl > 0 ? envTtl : SESSION_TTL_MS;
+  if (Number.isFinite(chat.savedAt) && (Date.now() - chat.savedAt) > maxAgeMs) return null;
+  if (currentSessionId && chat.sessionId && chat.sessionId === currentSessionId) return null;
+  return chat;
+}
+
+function formatRetakenChatContext(chat, maxChars = MAX_RETAKE_CHARS) {
+  if (!chat || !Array.isArray(chat.messages) || chat.messages.length === 0) return null;
+  const sid = chat.sessionId || 'unknown';
+  const modeLabel = chat.mode || 'caveman';
+  const header = `PREVIOUS CAVEMAN CHAT RESTORED (from binary snapshot, session ${sid}, mode: ${modeLabel}, ${chat.messages.length} messages):`;
+  const selected = [];
+  let used = header.length;
+  for (let i = chat.messages.length - 1; i >= 0; i--) {
+    const m = chat.messages[i];
+    if (!m || (m.role !== 'user' && m.role !== 'assistant') || typeof m.text !== 'string') continue;
+    const line = `[${m.role}] ${m.text.trim()}`;
+    if (used + line.length + 1 > maxChars) {
+      if (selected.length === 0) {
+        const avail = Math.max(80, maxChars - header.length - 16);
+        selected.push(`[${m.role}] ${m.text.trim().slice(0, avail)}...`);
+      }
+      break;
+    }
+    selected.push(line);
+    used += line.length + 1;
+  }
+  if (selected.length === 0) return null;
+  selected.reverse();
+  return header + '\n' + selected.join('\n');
+}
+
 module.exports = {
-  getDefaultMode, getReinforce, getConfigDir, getConfigPath, findRepoConfigPath, VALID_MODES,
+  getDefaultMode, getReinforce, getChatBinarySave, getChatRetake,
+  getConfigDir, getConfigPath, findRepoConfigPath, VALID_MODES,
   parseConfigFile,
   canonicalMode,
   safeWriteFlag, safeDeleteFlag, readFlag, appendFlag, readHistory,
+  safeWriteBinary, safeReadBinary,
   recordModeChange, MODE_LOG_BASENAME,
   // Per-session state
   SESSIONS_DIRNAME, FLAG_BASENAME, PREV_BASENAME,
   validateSessionId, legacyFlagPath, sessionsDir,
-  sessionActivePath, sessionPrevPath,
+  sessionActivePath, sessionPrevPath, sessionChatPath, workspaceChatPath,
   resolveActiveMode, readSessionModeRaw, writeSessionMode,
   writeSessionPrev, readSessionPrev, clearSessionPrev,
   gcSessionStore,
+  // Binary chat snapshot & retake
+  CHAT_BIN_MAGIC, encodeBinaryChat, decodeBinaryChat,
+  writeBinaryChat, readLatestBinaryChat, formatRetakenChatContext,
   // Ruleset injection
   skillPathCandidates, loadRuleset, thesisLine, rulesetBanner, fallbackRuleset,
 };

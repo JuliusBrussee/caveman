@@ -18802,7 +18802,9 @@ async function nativeHook(argv: string[]) {
   }
   // Stable Core always precedes dynamic state; marker stays last and proxy strips
   // it before provider forwarding. Generated structure/order are byte-stable.
-  const stableContext = [coreContext, marker].filter(Boolean).join("\n");
+  const isFreshStartup = normalizedEvent === "SessionStart" && (!event.source || event.source === "startup");
+  const startupRetake = isFreshStartup ? runtimeContext : undefined;
+  const stableContext = [coreContext, startupRetake, marker].filter(Boolean).join("\n");
   const compactContext = [coreContext, runtimeContext, marker].filter(Boolean).join("\n");
   // systemMessage is the user-visible channel on Claude/Codex/Gemini SessionStart;
   // additionalContext would put the nudge in model context instead.

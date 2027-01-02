@@ -26,7 +26,8 @@ const RULESET_MODES = ['caveman', 'ultracave', 'megacave'];
 const PAYLOAD_WATCHDOG_MS = 2000;
 
 function sessionContext(payload) {
-  const { getDefaultMode, loadRuleset, rulesetBanner } = require('./caveman-config');
+  const os = require('os');
+  const { getDefaultMode, loadRuleset, rulesetBanner, readLatestBinaryChat, formatRetakenChatContext, getChatRetake } = require('./caveman-config');
   let data = {};
   try { data = JSON.parse(payload) || {}; } catch (e) { /* no/bad payload */ }
   // Copilot sends cwd; Cursor sends workspace_roots and exports CURSOR_PROJECT_DIR.
@@ -47,7 +48,15 @@ function sessionContext(payload) {
   // The banner already names the mode. A separate `Caveman mode: <mode>` line
   // got echoed at the top of ordinary answers in Copilot CLI live runs, so
   // that line stays reserved for an explicit `/caveman status` reply.
-  return rulesetBanner(mode) + '\n\n' + ruleset.trimEnd();
+  let out = rulesetBanner(mode) + '\n\n' + ruleset.trimEnd();
+  const source = typeof data.source === 'string' ? data.source : 'startup';
+  if (source === 'startup' && typeof readLatestBinaryChat === 'function' && typeof formatRetakenChatContext === 'function' && (!getChatRetake || getChatRetake(cwd))) {
+    const claudeDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
+    const restoredChat = readLatestBinaryChat(claudeDir, cwd, data.session_id || data.sessionId || null);
+    const restoredText = restoredChat ? formatRetakenChatContext(restoredChat) : null;
+    if (restoredText) out += '\n\n' + restoredText;
+  }
+  return out;
 }
 
 function respond(payload) {
