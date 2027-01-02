@@ -305,6 +305,36 @@ class CompressSafetyTests(unittest.TestCase):
             self.assertEqual(backup.read_text(encoding="utf-8"), original)
             self.assertFalse((Path(tmp) / "task.original.md").exists())
 
+    def test_external_edit_during_compression_is_not_overwritten(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+             tempfile.TemporaryDirectory() as data_home, \
+             mock.patch.dict(os.environ, {
+                 "XDG_DATA_HOME": data_home,
+                 "LOCALAPPDATA": data_home
+             }):
+            original = "# Heading\n\nOriginal prose here.\n"
+            compressed = "# Heading\n\nCompressed prose.\n"
+            user_edit = "# Heading\n\nMy new edit.\n"
+    
+            path = self._file_with(Path(tmp), original)
+    
+            def fake_llm(prompt):
+                path.write_text(user_edit, encoding="utf-8")
+                return compressed
+    
+            with mock.patch.object(
+                compress_mod, "call_claude", side_effect=fake_llm
+            ), mock.patch.object(compress_mod, "validate") as v:
+                v.return_value = mock.Mock(
+                    is_valid=True, errors=[], warnings=[]
+                )
+                compress_mod.compress_file(path)
+    
+            self.assertEqual(
+                path.read_text(encoding="utf-8"),
+                user_edit
+            )
+           
     def test_utf8_roundtrip_survives_compression(self):
         # Path.read_text() without encoding= would decode with the system
         # locale codec (cp1252/cp949 on Windows) and could silently mangle
@@ -356,10 +386,10 @@ class CompressSafetyTests(unittest.TestCase):
             target = path.resolve()
             real_write_text_atomic = compress_mod.write_text_atomic
 
-            def flaky_write(write_path, text, newline="\n"):
+            def flaky_write(write_path, text, newline="\n",before_replace=None):
                 if write_path == target:
                     raise UnicodeEncodeError("utf-8", text, 0, 1, "forced failure")
-                return real_write_text_atomic(write_path, text, newline)
+                return real_write_text_atomic(write_path, text, newline,before_replace=before_replace)
 
             with mock.patch.object(compress_mod, "call_claude", return_value=compressed), \
                  mock.patch.object(compress_mod, "validate") as v, \
@@ -518,8 +548,8 @@ class CompressSafetyTests(unittest.TestCase):
             target = path.resolve()
             real_write_target = compress_mod._write_target
 
-            def write_then_die(write_path, text, backup_path, newline="\n"):
-                real_write_target(write_path, text, backup_path, newline)
+            def write_then_die(write_path, text, backup_path, newline="\n",before_replace=None):
+                real_write_target(write_path, text, backup_path, newline,before_replace=before_replace)
                 if write_path == target:
                     raise KeyboardInterrupt()
 
