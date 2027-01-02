@@ -100,6 +100,7 @@ test("wrap preserves custom Codex account auth, config, and hooks in its tempora
   assert.equal(child.auth, auth);
   assert.match(child.config, /custom-account-model/);
   assert.doesNotMatch(child.config, /other-account-model/);
+  assert.match(child.config, /\[model_providers\.caveman\]\nname = "OpenAI"/);
   assert.match(child.config, /\/chatgpt/);
   assert.match(child.hooks, /custom-account-hook/);
   assert.equal(existsSync(child.home), false, "temporary home is removed after child exit");

@@ -8148,7 +8148,8 @@ function codexCavemanProviderToml(gw: string, subscription = true): string {
   return [
     `model_provider = "caveman"`,
     `[model_providers.caveman]`,
-    `name = "Caveman"`,
+    // Codex gates ChatGPT zstd request compression on the provider name (#1771).
+    `name = "${subscription ? "OpenAI" : "Caveman"}"`,
     `base_url = ${JSON.stringify(codexGatewayBase(gw, subscription))}`,
     `wire_api = "responses"`,
     `requires_openai_auth = true`,
@@ -10395,11 +10396,14 @@ function codexNativeTable(section: string): boolean {
 // enable wrote, false once one changed.
 function codexNativeTables(lines: ReturnType<typeof codexTomlLines>, tablesBlock: string): Map<string, boolean> {
   const wrote = codexTomlLines(tablesBlock);
+  // Accept the manual compression fix against a pre-#1771 subscription journal.
+  const subscription = wrote.some((w) => w.section === "model_providers.caveman" && w.key === "base_url" && w.value?.endsWith('/chatgpt"'));
   const tables = new Map<string, boolean>();
   for (const table of CODEX_NATIVE_TABLES) {
     if (!lines.some((line) => line.section === table)) continue;
     tables.set(table, wrote.filter((w) => w.section === table && w.key)
-      .every((w) => lines.some((line) => line.section === table && line.key === w.key && line.value === w.value)));
+      .every((w) => lines.some((line) => line.section === table && line.key === w.key && (line.value === w.value ||
+        (subscription && table === "model_providers.caveman" && w.key === "name" && w.value === '"Caveman"' && line.value === '"OpenAI"')))));
   }
   return tables;
 }
@@ -12173,6 +12177,9 @@ function nativeIntegrationStatus(agent: NativeAgent, { probe = true }: { probe?:
           const lines = codexTomlLines(text);
           const tables = typeof operation.owned?.tables_block === "string" ? codexNativeTables(lines, operation.owned.tables_block) : new Map();
           owned = CODEX_NATIVE_TABLES.every((table) => tables.get(table) === true) && codexNativeRouted(lines) && text.indexOf("\uFEFF", 1) === -1;
+          if (typeof operation.owned?.route === "string" && operation.owned.route.endsWith("/chatgpt")) {
+            owned &&= lines.some((line) => line.section === "model_providers.caveman" && line.key === "name" && line.value === '"OpenAI"');
+          }
         } else if (operation.kind === "hermes-config") {
           // By name and value, like codex-config above and for the same reason:
           // a YAML round-trip that changes no value at all drops our marker
