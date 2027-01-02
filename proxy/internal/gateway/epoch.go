@@ -268,6 +268,19 @@ func (m *epochManager) beginTurn(convKey string, econ providerEpochEconomics) (t
 	return ttlExpired, st.turnCount, st.lastCompactedTurn, st.epochNum, frozen
 }
 
+// touch records that a cache warm just refreshed the conversation's prompt
+// cache, so the next turn does not take a still-cached prefix for an expired one.
+func (m *epochManager) touch(convKey string) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if elem, ok := m.entries[convKey]; ok {
+		elem.Value.(*epochConvState).lastSeenAt = m.now()
+	}
+}
+
 // commitEpoch records newly compacted aged tool_result replacements once the
 // spliced request body is proven valid JSON.
 func (m *epochManager) commitEpoch(convKey string, turnCount int, added map[[32]byte]compactedEpochEntry) int {

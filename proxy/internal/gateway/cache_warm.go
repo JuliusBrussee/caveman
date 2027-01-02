@@ -101,6 +101,8 @@ type warmRequest struct {
 	agent    string
 	session  string
 	basis    string
+	// stream is the session or subagent this request belongs to.
+	stream string
 	// cred names the credential (a hash) for 429 backoff.
 	cred string
 	// plan[k] says whether warm k is sent (cache_warm_table.go).
@@ -474,6 +476,11 @@ func declaredCacheTTL(body []byte) time.Duration {
 	return ttl
 }
 
+// claudeCacheRatios stands in for a Claude model the catalog does not know yet.
+// The warm plan compares full with warm, so only the ratios matter: Anthropic
+// bills a cache read at 0.1x input, a 5m write at 1.25x and a 1h write at 2x.
+var claudeCacheRatios = cost.Price{InputPerMillion: 1, OutputPerMillion: 5, CacheReadPerMillion: 0.1, CacheWritePerMillion: 1.25, CacheWrite1hPerMillion: 2}
+
 // cacheWarmCosts is what one warm costs and what one avoided miss is worth,
 // at the catalog list price of the model sent: P = cache read + cache write
 // tokens of the last response, T its uncached tail. A warm reads P and pays T
@@ -489,6 +496,9 @@ func cacheWarmCosts(usage providers.UsageObservation, meta providers.RequestMeta
 		return 0, 0, false
 	}
 	price, _ := statsPriceForUsage(meta, usage, string(authMode))
+	if price == (cost.Price{}) && meta.Provider == "anthropic" && strings.HasPrefix(meta.Model, "claude-") {
+		price = claudeCacheRatios
+	}
 	if price == (cost.Price{}) || !cost.ValidPrice(price) {
 		return 0, 0, false
 	}
@@ -676,7 +686,7 @@ func (s *Server) armCacheWarm(r *http.Request, a warmAnswer) {
 				req = &warmRequest{
 					url: a.upstream.String(), header: a.header.Clone(), body: body, ttl: ttl,
 					adapter: a.adapter, meta: a.meta, authMode: a.authMode, mode: a.mode,
-					label: a.label, agent: a.agent, session: a.session, basis: a.basis,
+					label: a.label, agent: a.agent, session: a.session, basis: a.basis, stream: a.key,
 					cred: credentialKey(a.header), plan: plan,
 				}
 			}
@@ -759,7 +769,11 @@ func (s *Server) sendCacheWarm(ctx context.Context, req *warmRequest) bool {
 	if s.logger != nil && errCode != "" {
 		s.logger.Info("cache warm stopped", "reason", errCode, "session", shortHash(req.session), "model", req.meta.Model)
 	}
-	return errCode == "" && usage.CachedInputTokens > 0
+	warmed := errCode == "" && usage.CachedInputTokens > 0
+	if warmed && req.stream != "" {
+		s.epoch.touch(epochConversationKey(req.stream, req.meta.Provider, req.meta.Model, nil))
+	}
+	return warmed
 }
 
 // recordCacheWarm writes the warm's own row: its real provider usage and list

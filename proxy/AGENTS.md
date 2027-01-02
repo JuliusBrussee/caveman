@@ -91,7 +91,7 @@ Store:
 
 Cache warming (`cache_warm.go`, `cache_warm_table.go`):
 - Only Anthropic Messages on `api.anthropic.com`. The exact upstream bytes are held in memory only (1024 streams, 256 MiB) and replayed with `max_tokens: 0`. Requests that cannot be answered at zero output are never warmed.
-- Whether to warm is planned from `cache_warm_table.json` by backward induction at catalog prices; unknown price, class or lifetime means no warm. `TestCacheWarmPlanMatchesTheSimulator` pins the plan to the table; regenerate both together.
+- Whether to warm is planned from `cache_warm_table.json` by backward induction at catalog prices; unknown price, class or lifetime means no warm. A `claude-` model the catalog lacks is planned at Anthropic's cache ratios (`claudeCacheRatios`); its rows stay unpriced. `TestCacheWarmPlanMatchesTheSimulator` pins the plan to the table; regenerate both together.
 - A parent's request does not stop its subagents' warms: a subagent may still run, and on the replay test half that stop cost $565.52 net.
 - Stops on any real request of the stream, any warm error, a warm with `cache_read_input_tokens == 0`, or 60 min. A 429 pauses that credential. At most two warms in flight.
 - Warm rows are tagged `cache-warm`: spend, never a saving or an agent request, never fed to the tripwire, never sent to Cloud. `CAVEMAN_CACHE_WARM=off` or `modules["waste-fixes"]: false` in `cloud.json` turns it off.

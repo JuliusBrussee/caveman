@@ -285,14 +285,18 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 	// exact stream counts: the route stage's key (x-cave-session or the
 	// agent's own session header; a Claude Code child its own, with its
 	// parent). Side requests neither stop nor start one.
+	// Claude Code's own session header is on every request, a signed marker only
+	// on some and in another form, so the header wins: a stream has one key.
+	exact := ""
+	if evidence.SessionCorrelationBasis == "explicit_header" ||
+		(evidence.SessionCorrelationBasis == "signed_marker" && r.Header.Get("x-claude-code-session-id") == "") {
+		exact = evidence.SessionID
+	}
+	stream := newRouteRun(r.Header, exact, meta.Endpoint, body)
 	warmKey, warmParent, warmArm, warmStart := "", "", false, time.Time{}
 	if s.warmer != nil && meta.Provider == "anthropic" && strings.HasSuffix(meta.Endpoint, "/messages") {
-		exact := ""
-		if evidence.SessionCorrelationBasis == "explicit_header" || evidence.SessionCorrelationBasis == "signed_marker" {
-			exact = evidence.SessionID
-		}
-		if wr := newRouteRun(r.Header, exact, meta.Endpoint, body); wr.key != "" && !wr.auxiliary {
-			warmKey, warmParent, warmArm = wr.key, wr.parent, !wr.perRequest
+		if stream.key != "" && !stream.auxiliary {
+			warmKey, warmParent, warmArm = stream.key, stream.parent, !stream.perRequest
 			// Before the send, so the provider's lifetime starts later still.
 			warmStart = s.warmer.clock.Now()
 			defer s.warmer.begin(warmKey)()
@@ -492,7 +496,13 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 				// the eligibility denominator counts candidates, not wins.
 				allowNew := s.cacheEpochAllows(r, adapter, meta, body, evidence.SessionID)
 				compressionEligible = allowNew
-				comp = s.rewriteRequest(adapter, body, meta, &transform, requestID, lockedRoutes, allowNew, evidence.SessionID)
+				// Subagents share the session id but not the cached prefix, so
+				// epoch state is keyed by the agent's own stream.
+				conversation := stream.key
+				if conversation == "" {
+					conversation = evidence.SessionID
+				}
+				comp = s.rewriteRequest(adapter, body, meta, &transform, requestID, lockedRoutes, allowNew, conversation)
 			}
 			if serverRetrieveAllowed {
 				if injected, ok := injectRetrieveTool(meta.Provider, meta.Endpoint, transform.Body); ok {

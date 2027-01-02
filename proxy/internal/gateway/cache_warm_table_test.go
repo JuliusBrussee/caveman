@@ -385,7 +385,7 @@ func TestCacheWarmLogsThePlanOrTheSkip(t *testing.T) {
 	tiny.usage.InputTokens, tiny.usage.CacheCreationInputTokens, tiny.usage.CacheCreation5mTokens = 200_010, 10, 10
 	for want, a := range map[string]warmAnswer{
 		"response_error": failed, "not_anthropic_api": bedrock, "not_replayable": thinking, "lifetime_mismatch": oneHour,
-		"unpriced": warmAnswerFor("claude-unpriced-9", false, false), "not_worth_it": tiny,
+		"unpriced": warmAnswerFor("unpriced-9", false, false), "not_worth_it": tiny,
 	} {
 		if out := line(a); !strings.Contains(out, "skip="+want) || !strings.Contains(out, "warms=0") {
 			t.Fatalf("%s: %s", want, out)

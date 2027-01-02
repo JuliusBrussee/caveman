@@ -436,9 +436,9 @@ func TestCacheWarmEconomicsFailClosed(t *testing.T) {
 		})
 	}
 	t.Run("unknown price", func(t *testing.T) {
-		rt := &warmTransport{realResp: messageResp("claude-unpriced-9", usageJSON(0, 200_000, "5m"))}
+		rt := &warmTransport{realResp: messageResp("unpriced-9", usageJSON(0, 200_000, "5m"))}
 		f := newWarmFixture(t, rt, anthropicAPI, nil)
-		f.serve(t, strings.Replace(reqBody(""), warmModel, "claude-unpriced-9", 1), warmHeaders)
+		f.serve(t, strings.Replace(reqBody(""), warmModel, "unpriced-9", 1), warmHeaders)
 		f.clock.advance(time.Hour)
 		if rt.count() != 1 {
 			t.Fatalf("warmed an unpriced model: %d", rt.count())

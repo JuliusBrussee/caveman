@@ -233,7 +233,7 @@ func TestCacheWarmModelSwitchStopsTheOldModel(t *testing.T) {
 	f.serve(t, reqBody(""), warmHeaders)
 	f.clock.advance(100 * time.Second)
 	// The same session on another (unpriced, so never warmed) model.
-	f.serve(t, strings.Replace(reqBody(""), warmModel, "claude-unpriced-9", 1), warmHeaders)
+	f.serve(t, strings.Replace(reqBody(""), warmModel, "unpriced-9", 1), warmHeaders)
 	f.clock.advance(time.Hour)
 	if rt.count() != 2 {
 		t.Fatalf("the old model kept warming after the switch: %d", rt.count())
@@ -407,7 +407,7 @@ func TestCacheWarmCostsExample(t *testing.T) {
 	if !ok || full < 0.35999 || full > 0.36001 || warm < 0.01501 || warm > 0.01503 {
 		t.Fatalf("full=%v warm=%v ok=%v", full, warm, ok)
 	}
-	if _, _, ok := cacheWarmCosts(usage, providers.RequestMetadata{Provider: "anthropic", Model: "claude-unpriced-9"}, AuthModePAYG, 5*time.Minute); ok {
+	if _, _, ok := cacheWarmCosts(usage, providers.RequestMetadata{Provider: "anthropic", Model: "unpriced-9"}, AuthModePAYG, 5*time.Minute); ok {
 		t.Fatal("an unpriced model was costed")
 	}
 }
@@ -485,12 +485,12 @@ func TestCacheWarmFollowsAutoAcrossModels(t *testing.T) {
 	// The plan is priced at the model sent too: a routed model the catalog
 	// does not price is never warmed, although the asked model is priced.
 	cloud.mu.Lock()
-	cloud.answer = RouteAnswer{Outcome: "routed", Model: "claude-not-in-the-catalog"}
+	cloud.answer = RouteAnswer{Outcome: "routed", Model: "not-in-the-catalog"}
 	cloud.mu.Unlock()
 	f.serve(t, body, warmHeaders)
 	sent := rt.count()
 	f.clock.advance(30 * time.Minute)
-	if rt.count() != sent || model(sent-1) != "claude-not-in-the-catalog/real" {
+	if rt.count() != sent || model(sent-1) != "not-in-the-catalog/real" {
 		t.Fatalf("an unpriced routed model was warmed: %d -> %d, last real %s", sent, rt.count(), model(sent-1))
 	}
 }
