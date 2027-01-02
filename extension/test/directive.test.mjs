@@ -71,3 +71,40 @@ test("normMode clamps to the three modes and maps saved lite/full/ultra values",
   assert.equal(D.normMode("WAT"), "caveman");
   assert.equal(D.normMode("__proto__"), "caveman");
 });
+
+test("isStop matches only the whole stop command", () => {
+  for (const text of ["stop caveman", "  Stop Caveman. ", "STOP CAVEMAN!"]) assert.equal(D.isStop(text), true, text);
+  for (const text of ["what does stop caveman do?", "stop caveman mode please", "", null, undefined]) {
+    assert.equal(D.isStop(text), false, String(text));
+  }
+});
+
+test("buildDirective sends the full primer until the chat holds the selected mode's rules", () => {
+  const primer = (mode) => D.buildPrimer(mode) + "\n\nhello";
+  const reminder = (mode) => D.buildReminder(mode) + "\n\nhello";
+  const cases = [
+    ["new chat", "caveman", [], "primer"],
+    ["history unreadable", "caveman", null, "primer"],
+    ["history not a list", "caveman", "oops", "primer"],
+    ["enabled mid-chat", "caveman", ["plain question", "another"], "primer"],
+    ["same mode primed", "caveman", [primer("caveman"), "raw follow-up"], "reminder"],
+    ["leading space before primer", "ultracave", ["\n  " + primer("ultracave")], "reminder"],
+    ["repeated same mode", "megacave", [primer("megacave"), reminder("megacave"), reminder("megacave")], "reminder"],
+    ["mode changed", "megacave", [primer("caveman"), reminder("caveman")], "primer"],
+    ["reminder never carried the rules", "megacave", [primer("caveman"), reminder("megacave")], "primer"],
+    ["reminders only", "caveman", [reminder("caveman"), reminder("caveman")], "primer"],
+    ["switched back", "caveman", [primer("caveman"), primer("megacave")], "primer"],
+    ["switched back and primed", "caveman", [primer("caveman"), primer("megacave"), primer("caveman")], "reminder"],
+    ["stopped", "caveman", [primer("caveman"), "Stop caveman."], "primer"],
+    ["stopped then primed again", "caveman", [primer("caveman"), "stop caveman", primer("caveman")], "reminder"],
+    ["stop only mentioned", "caveman", [primer("caveman"), "what does stop caveman do?"], "reminder"],
+    ["primer quoted mid-message", "caveman", ["look at this: " + primer("caveman")], "primer"],
+    ["primer quoted as markdown", "caveman", ["> " + primer("caveman")], "primer"],
+    ["older primer wording", "caveman", [primer("caveman").replace("smart caveman", "caveman")], "primer"],
+    ["legacy saved mode", "ultra", [primer("ultracave")], "reminder"],
+  ];
+  for (const [name, mode, history, want] of cases) {
+    const m = D.normMode(mode);
+    assert.equal(D.buildDirective(mode, history), want === "primer" ? D.buildPrimer(m) : D.buildReminder(m), name);
+  }
+});

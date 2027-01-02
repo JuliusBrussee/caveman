@@ -51,18 +51,48 @@
     return Object.prototype.hasOwnProperty.call(LEGACY, mode) ? LEGACY[mode] : "caveman";
   }
 
-  // buildPrimer: the full directive, sent on the first message of a conversation.
-  // megacave answers in Classical Chinese whatever the user's language, so the
-  // keep-my-language clause is left out for it.
+  // buildPrimer: the full directive, sent until this chat holds the selected
+  // mode's rules (see buildDirective). megacave answers in Classical Chinese
+  // whatever the user's language, so the keep-my-language clause is left out.
   const LANGUAGE_CLAUSE = "Compress the style, not my language. ";
   function buildPrimer(mode) {
     const m = normMode(mode);
     return BASE + (m === "megacave" ? "" : LANGUAGE_CLAUSE) + MODE_CLAUSE[m];
   }
 
-  // buildReminder: the short "stay caveman" nudge, sent on later messages.
+  // buildReminder: the short "stay caveman" nudge. It names a mode but carries
+  // none of its rules.
   function buildReminder(mode) {
     return "[stay in caveman mode — " + normMode(mode).toUpperCase() + "]";
+  }
+
+  // isStop: the user's "stop caveman" command, the phrase the primer tells the
+  // model to stop on. Only the whole message counts, never a mention inside one.
+  function isStop(text) {
+    return /^\s*stop caveman[.!]?\s*$/i.test(String(text == null ? "" : text));
+  }
+
+  // The mode whose full rules this chat holds, from the user's own earlier
+  // messages, oldest first. A message counts only when it opens with a current
+  // primer, as the extension sends it: a quoted primer, an older primer wording
+  // or a reminder does not. A later stop command revokes it. null means none.
+  function primedMode(history) {
+    let primed = null;
+    for (const message of Array.isArray(history) ? history : []) {
+      const text = String(message == null ? "" : message).trimStart();
+      if (isStop(text)) primed = null;
+      else primed = MODES.find((m) => text.startsWith(buildPrimer(m))) || primed;
+    }
+    return primed;
+  }
+
+  // buildDirective: what to prepend to the next message. The short reminder
+  // only when the chat already holds the selected mode's full rules; otherwise
+  // (new chat, enabled mid-chat, mode changed, stopped, or history unreadable)
+  // the full primer again.
+  function buildDirective(mode, history) {
+    const m = normMode(mode);
+    return primedMode(history) === m ? buildReminder(m) : buildPrimer(m);
   }
 
   // isPrefixed: has this draft already had a directive prepended? Guards against
@@ -72,5 +102,5 @@
     return t.startsWith("[Caveman mode") || t.startsWith("[stay in caveman");
   }
 
-  return { MODES, buildPrimer, buildReminder, isPrefixed, normMode };
+  return { MODES, buildDirective, buildPrimer, buildReminder, isPrefixed, isStop, normMode };
 });
