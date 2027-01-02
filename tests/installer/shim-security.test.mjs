@@ -207,7 +207,9 @@ test("the PATH CLI probe orders two prereleases of one release by semver", { ski
 
 // With a terminal the shim starts the first run, unless --non-interactive
 // ("never prompt") asked it not to: then it names the command.
-const python = spawnSync("sh", ["-c", "command -v python3"], { encoding: "utf8" }).stdout.trim();
+const python = process.platform === "win32"
+  ? ""
+  : (spawnSync("sh", ["-c", "command -v python3"], { encoding: "utf8" }).stdout || "").trim();
 test("shell install with --non-interactive names the first run instead of starting it, even in a terminal", { skip: process.platform === "win32" || !python }, () => {
   const cwd = mkdtempSync(join(tmpdir(), "caveman-shim-tty-"));
   const fakeBin = join(cwd, "fake-bin");

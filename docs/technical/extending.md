@@ -115,3 +115,18 @@ Update:
 
 Run commands in [Testing and benchmarks](testing-and-benchmarks.md). Report
 targeted proof separately from gates not run.
+
+## Verification & codegen quick reference
+
+After adding or editing a feature, regenerate any derived artifacts and run the
+narrowest gate first, followed by the repository invariant check:
+
+- **Skills, agent profiles, or recipes**: `node packages/cli/scripts/compile-registries.mjs`
+  (or `node agents/compile.mjs` for profiles alone) and commit generated files
+  with their source.
+- **Hooks (`src/hooks/`)**: regenerate `src/hooks/checksums.sha256`.
+- **Go runtime (`engine/`, `proxy/`, `mcp/`, `mem/`, `shrink/`)**: `go test ./engine/... ./proxy/...`
+  and `go run ./engine/cmd/caveman-engine evals run`.
+- **Installer & hooks**: `npm test` (on Windows PowerShell, use `npm.cmd test` or
+  `pnpm.cmd` if `pnpm.ps1` is blocked by execution policy).
+- **Repository invariants**: `python tests/verify_repo.py`.

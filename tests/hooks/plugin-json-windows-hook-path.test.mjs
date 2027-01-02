@@ -32,6 +32,12 @@ test('SubagentStart runs caveman-activate.js with --subagent', () => {
 // only Windows produces. A bash-only harness cannot see that failure, which is
 // exactly how the herestring this replaced got here.
 const SHELLS = ['sh', 'bash'];
+const AVAILABLE_SHELLS = new Map(
+  SHELLS.map((shell) => [
+    shell,
+    spawnSync(shell, ['-c', 'command -v sed'], { encoding: 'utf8' }).status === 0,
+  ]),
+);
 
 // Runs a hook's shell command with a fake `node` on PATH that just echoes
 // the path argument it was given, so we can see exactly what path the real
@@ -68,10 +74,12 @@ function which(tool) {
 
 for (const hookName of ['SessionStart', 'SubagentStart', 'UserPromptSubmit', 'SessionEnd']) {
   for (const shell of SHELLS) {
+    const skipReason = AVAILABLE_SHELLS.get(shell) ? false : `${shell} is not available on PATH`;
+
     // #489: Claude Code installs natively now, so node is not a given. Without
     // it every hook run errored ("node: not found", exit 127) on every session
     // start and every prompt. Hooks must silent-fail instead.
-    test(`${hookName} hook exits 0 silently when node is not on PATH under ${shell}`, () => {
+    test(`${hookName} hook exits 0 silently when node is not on PATH under ${shell}`, { skip: skipReason }, () => {
       const binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'caveman-nonode-'));
       try {
         fs.symlinkSync(which('sed'), path.join(binDir, 'sed'));
@@ -87,7 +95,7 @@ for (const hookName of ['SessionStart', 'SubagentStart', 'UserPromptSubmit', 'Se
       }
     });
 
-    test(`${hookName} hook converts an MSYS-style CLAUDE_PLUGIN_ROOT to a Windows drive path under ${shell}`, () => {
+    test(`${hookName} hook converts an MSYS-style CLAUDE_PLUGIN_ROOT to a Windows drive path under ${shell}`, { skip: skipReason }, () => {
       const command = hookCommand(hookName);
       const arg = resolvedNodeArg(shell, command, '/c/Users/testuser/.claude/plugins/marketplaces/caveman');
       assert.ok(
@@ -97,7 +105,7 @@ for (const hookName of ['SessionStart', 'SubagentStart', 'UserPromptSubmit', 'Se
       assert.ok(!arg.startsWith('/c/'), `node argument still looks like an MSYS path: ${arg}`);
     });
 
-    test(`${hookName} hook leaves an ordinary POSIX CLAUDE_PLUGIN_ROOT unchanged under ${shell}`, () => {
+    test(`${hookName} hook leaves an ordinary POSIX CLAUDE_PLUGIN_ROOT unchanged under ${shell}`, { skip: skipReason }, () => {
       const command = hookCommand(hookName);
       const posixRoot = '/home/testuser/.claude/plugins/marketplaces/caveman';
       const arg = resolvedNodeArg(shell, command, posixRoot);
@@ -106,7 +114,7 @@ for (const hookName of ['SessionStart', 'SubagentStart', 'UserPromptSubmit', 'Se
 
     // A path with spaces is the case an unquoted expansion silently truncates,
     // and Windows profile directories routinely have them.
-    test(`${hookName} hook keeps a CLAUDE_PLUGIN_ROOT containing spaces intact under ${shell}`, () => {
+    test(`${hookName} hook keeps a CLAUDE_PLUGIN_ROOT containing spaces intact under ${shell}`, { skip: skipReason }, () => {
       const command = hookCommand(hookName);
       const arg = resolvedNodeArg(shell, command, '/c/Users/Test User/My Plugins/caveman');
       assert.ok(
