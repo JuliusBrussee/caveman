@@ -1,7 +1,7 @@
 ---
 name: caveman-help
 description: >
-  Quick-reference card for the three caveman skills and their commands.
+  Quick-reference card for caveman modes, skills, and commands.
   Trigger: /caveman-help or "caveman help".
 ---
 
@@ -27,6 +27,7 @@ Mode stick until changed or session end.
 | **caveman-commit** | `/caveman-commit` | Terse commit messages. Conventional Commits. ≤50 char subject. |
 | **caveman-review** | `/caveman-review` | One-line PR comments: `L42: bug: user null. Add guard.` |
 | **caveman-compress** | `/caveman-compress <file>` | Compress .md files to caveman prose. 33.2% fewer tokens on the repo's five test files. |
+| **caveman-stats** | `/caveman-stats` | Recorded output/cache-read usage and mode attribution; savings unknown. |
 | **caveman-help** | `/caveman-help` | This card. |
 
 ## Deactivate
