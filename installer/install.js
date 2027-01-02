@@ -286,7 +286,12 @@ const PROVIDERS = [
   // migrator, Foundry, a neovim manager), so those need the agent's dir too.
   { id: 'hermes',     label: 'Hermes Agent',        mech: 'native hermes skills copy',     detect: 'command:hermes' },
   { id: 'aider-desk', label: 'Aider Desk',          mech: 'native skills copy',   detect: 'command:aider-desk||macapp:aider-desk', profile: 'aider-desk' },
-  { id: 'antigravity-cli', label: 'Antigravity CLI', mech: 'agy plugin install',           detect: 'command:agy' },
+  // Antigravity CLI installs to ~/.local/bin (Linux/macOS) or
+  // %LOCALAPPDATA%\Antigravity (Windows), and neither is on PATH in every
+  // shell the installer runs in, so a PATH-only probe misses an installed agy
+  // (#1630). The file probes cover those documented locations; the install
+  // itself invokes the same resolved binary (resolveAgyCmd).
+  { id: 'antigravity-cli', label: 'Antigravity CLI', mech: 'agy plugin install',           detect: 'command:agy||file:$HOME/.local/bin/agy||file:$LOCALAPPDATA/Antigravity/agy.exe' },
   { id: 'amp',        label: 'Sourcegraph Amp',     mech: 'npx skills add (amp)',          detect: 'command:amp',             profile: 'amp' },
   { id: 'bob',        label: 'IBM Bob',             mech: 'npx skills add (bob)',          detect: 'command:bob&&dir:$HOME/.bob', profile: 'bob' },
   { id: 'codebuddy',  label: 'CodeBuddy Code',      mech: 'npx skills add (codebuddy)',    detect: 'command:codebuddy', profile: 'codebuddy' },
@@ -336,11 +341,12 @@ function shellEscape(s) { return `'${String(s).replace(/'/g, `'\\''`)}'`; }
 function expandHome(p) { return p.replace(/^\$HOME/, os.homedir()).replace(/^~/, os.homedir()); }
 
 // A detect path may also start with $XDG_CONFIG_HOME (unset or relative:
-// ~/.config, as XDG says) or $APPDATA (Windows; unset, it names nothing: null).
+// ~/.config, as XDG says), $APPDATA, or $LOCALAPPDATA (both Windows; unset,
+// they name nothing: null).
 function expandDetectPath(p) {
   const xdg = process.env.XDG_CONFIG_HOME;
-  const roots = { XDG_CONFIG_HOME: xdg && path.isAbsolute(xdg) ? xdg : path.join(os.homedir(), '.config'), APPDATA: process.env.APPDATA };
-  const m = /^\$(XDG_CONFIG_HOME|APPDATA)(?=\/|$)/.exec(p);
+  const roots = { XDG_CONFIG_HOME: xdg && path.isAbsolute(xdg) ? xdg : path.join(os.homedir(), '.config'), APPDATA: process.env.APPDATA, LOCALAPPDATA: process.env.LOCALAPPDATA };
+  const m = /^\$(XDG_CONFIG_HOME|LOCALAPPDATA|APPDATA)(?=\/|$)/.exec(p);
   if (!m) return expandHome(p);
   return roots[m[1]] ? roots[m[1]] + p.slice(m[0].length) : null;
 }
@@ -1259,6 +1265,25 @@ function installHermes(ctx) {
 const AGY_PLUGIN_NAME = 'caveman';
 const AGY_SKILL_DIRS = HERMES_SKILL_DIRS;
 
+// Antigravity CLI ships to ~/.local/bin on Linux/macOS and to
+// %LOCALAPPDATA%\Antigravity on Windows, and neither location is on PATH in
+// every shell the installer runs in. Detection probes those locations too
+// (see the antigravity-cli provider), so the install must invoke the same
+// resolved binary instead of a bare `agy` — otherwise a detected-but-off-PATH
+// install fails with ENOENT. PATH wins when the command is there; null when
+// agy is nowhere to be found (callers fall back to the bare name so the
+// failure message stays familiar).
+function resolveAgyCmd() {
+  if (hasCmd('agy')) return 'agy';
+  const localBin = path.join(expandHome('~'), '.local', 'bin', IS_WIN ? 'agy.exe' : 'agy');
+  if (fs.existsSync(localBin)) return localBin;
+  if (IS_WIN && process.env.LOCALAPPDATA) {
+    const win = path.join(process.env.LOCALAPPDATA, 'Antigravity', 'agy.exe');
+    if (fs.existsSync(win)) return win;
+  }
+  return null;
+}
+
 function installAntigravityCli(ctx) {
   const { say, note, warn, opts, repoRoot, results } = ctx;
   results.detected++;
@@ -1269,9 +1294,10 @@ function installAntigravityCli(ctx) {
     process.stdout.write('\n');
     return;
   }
+  const agyCmd = resolveAgyCmd() || 'agy';
   if (opts.dryRun) {
     note(`  would stage a ${AGY_PLUGIN_NAME} plugin (${AGY_SKILL_DIRS.length} skills + rules/AGENTS.md)`);
-    runSpawn('agy', ['plugin', 'install', `<staging>/${AGY_PLUGIN_NAME}`], null, true);
+    runSpawn(agyCmd, ['plugin', 'install', `<staging>/${AGY_PLUGIN_NAME}`], null, true);
     results.installed.push('antigravity-cli');
     process.stdout.write('\n');
     return;
@@ -1288,7 +1314,7 @@ function installAntigravityCli(ctx) {
     for (const name of AGY_SKILL_DIRS) {
       fs.cpSync(path.join(repoRoot, 'skills', name), path.join(pluginDir, 'skills', name), { recursive: true });
     }
-    if (spawnOk(runSpawn('agy', ['plugin', 'install', pluginDir], null, false))) {
+    if (spawnOk(runSpawn(agyCmd, ['plugin', 'install', pluginDir], null, false))) {
       results.installed.push('antigravity-cli');
       note('  new agy sessions start in caveman mode; `agy plugin disable caveman` turns it off');
     } else {
@@ -2417,10 +2443,13 @@ function uninstall(ctx) {
   }
 
   // Antigravity CLI plugin. agy owns its copy; same idempotency probe as gemini.
-  if (hasCmd('agy')) {
-    const probe = captureSpawn('agy', ['plugin', 'list']);
+  // Resolve the binary the same way the install does: agy may live at its
+  // documented install location without being on PATH (#1630).
+  const agyCmd = resolveAgyCmd();
+  if (agyCmd) {
+    const probe = captureSpawn(agyCmd, ['plugin', 'list']);
     if (spawnOk(probe) && /"name":\s*"caveman"/.test(probe.stdout || '')) {
-      const r = runSpawn('agy', ['plugin', 'uninstall', AGY_PLUGIN_NAME], null, opts.dryRun);
+      const r = runSpawn(agyCmd, ['plugin', 'uninstall', AGY_PLUGIN_NAME], null, opts.dryRun);
       if (spawnOk(r)) ok('  removed the Antigravity CLI plugin');
       else cleanupFailed = true;
     }
