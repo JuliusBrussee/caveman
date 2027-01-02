@@ -110,6 +110,7 @@ func (s *Server) chatgpt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rc.AgentSlug = chatGPTAgent(r.Header)
+	renewReadDeadline(w, r)
 	evidence := requestEvidenceFromHeaders(r.Header)
 	r, evidence, err = s.prepareChatGPTSession(r, evidence)
 	if err != nil {
