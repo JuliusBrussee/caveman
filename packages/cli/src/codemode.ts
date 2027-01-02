@@ -1157,8 +1157,9 @@ function openCodeConfigPaths(
 ): string[] {
   const paths: string[] = [];
   if (homeDir) {
-    const configDir = expandHomeOverride(env.OPENCODE_CONFIG_DIR, homeDir, env)
-      ?? join(expandHomeOverride(env.XDG_CONFIG_HOME, homeDir, env) ?? join(homeDir, ".config"), "opencode");
+    const selected = env.OPENCODE_CONFIG_DIR;
+    const configDir = selected?.trim() ? resolve(selected)
+      : join(expandHomeOverride(env.XDG_CONFIG_HOME, homeDir, env) ?? join(homeDir, ".config"), "opencode");
     paths.push(join(configDir, "opencode.json"), join(configDir, "opencode.jsonc"));
   }
   const explicit = expandHomeOverride(env.OPENCODE_CONFIG, homeDir, env);
