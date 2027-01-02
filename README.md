@@ -82,7 +82,7 @@ Pick your club:
 ## Install
 
 ```bash
-npx @caveman-ai/cli@latest
+npx @caveman-ai/cli@5.1.0
 ```
 
 One command. Mac, Linux, Windows. Caveman find your agents and your logins, show what it change. Press Enter. Done. Needs Node.js 22.13+.
