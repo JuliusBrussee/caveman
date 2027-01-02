@@ -2836,6 +2836,28 @@ test("enable gemini selects API-key auth only when unset, and disable withdraws 
   assert.equal(dotenvGca.read().security, undefined);
 });
 
+test("OpenCode follows persisted think.shrink on enable and repair", async () => {
+  const { home, env } = fixture();
+  delete env.CAVEMAN_SHRINK;
+  const plugin = () => readFileSync(join(home, ".config", "opencode", "plugins", "caveman-native.js"), "utf8");
+  const invoke = async (...args) => {
+    const result = await run(args, env);
+    assert.equal(result.code, 0, result.stderr);
+    return result.stdout;
+  };
+  await invoke("config", "set", "think.shrink", "false");
+  assert.doesNotMatch(await invoke("enable", "opencode"), /tool rewrite/);
+  assert.doesNotMatch(plugin(), /shrink-hook/);
+  assert.match(plugin(), /PreToolUse/);
+  for (const enabled of [true, false]) {
+    await invoke("config", "set", "think.shrink", String(enabled));
+    assert.equal(JSON.parse((await run(["doctor", "opencode"], env)).stdout).state, "degraded");
+    await invoke("doctor", "opencode", "--fix");
+    assert.equal(plugin().includes("shrink-hook"), enabled);
+    assert.equal(JSON.parse(await invoke("doctor", "opencode")).state, "installed");
+  }
+});
+
 test("enable/disable opencode installs one native plugin, routed providers and reversible MCP", async () => {
   const fx = fixture();
   const configDir = join(fx.home, ".config", "opencode");

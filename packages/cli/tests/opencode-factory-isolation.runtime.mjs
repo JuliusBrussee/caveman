@@ -8,16 +8,17 @@ import { pathToFileURL } from "node:url";
 // Evaluate the actual generator, not a copied adapter. Only its invocation
 // resolver and generated child-process import are replaced; no CLI install,
 // dependencies, user configuration, subprocesses or network are needed.
-async function fixture(t, variant = "V1") {
+async function fixture(t, variant = "V1", includeShrink = true) {
   const root = mkdtempSync(join(tmpdir(), "cave-opencode-factories-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const source = readFileSync(new URL(process.env.CAVE_OPENCODE_GENERATOR ?? "../src/index.ts", import.meta.url), "utf8");
-  const start = source.indexOf("function opencodeNativePluginSourceBoth()");
+  const start = source.indexOf("function opencodeNativePluginSourceBoth(");
   const end = source.indexOf("\nfunction opencodeNativeRoutes(", start);
   assert.ok(start >= 0 && end > start, "locate the production generators");
   const generate = new Function("cavemanInvocation", source.slice(start, end)
-    .replaceAll("(): string {", "() {") + `\nreturn opencodeNativePluginSource${variant}();`);
+    .replaceAll("(includeShrink: boolean): string {", "(includeShrink) {") + `\nreturn opencodeNativePluginSource${variant}(${includeShrink});`);
   const generated = generate(() => ({ cmd: "isolated-recorder", pre: [] }));
+  if (!includeShrink) assert.doesNotMatch(generated, /shrink-hook/);
   const recorderPath = join(root, "recorder.mjs");
   writeFileSync(recorderPath, `
 export const calls = [];
@@ -200,6 +201,18 @@ test("V1 absent or empty directory preserves inherited child cwd", async (t) => 
   }
 });
 
+for (const variant of ["V1", "Both"]) {
+  test(`${variant}: disabled shrink records PreToolUse without rewriting bash`, async (t) => {
+    const fx = await fixture(t, variant, false);
+    const hooks = await fx.create("A");
+    const output = { args: { command: "original" } };
+    await fx.invoke("A", () => hooks["tool.execute.before"]({ sessionID: "session-A", tool: "bash" }, output));
+    assert.equal(output.args.command, "original");
+    assert.deepEqual(fx.calls.map((call) => call.event), ["PreToolUse"]);
+    await hooks.dispose();
+  });
+}
+
 // Prevents child failures or malformed replies escaping the existing fail-open
 // contract, changing commands, or contaminating a second factory's cache.
 test("V1 failed subprocesses preserve input and leave B operational", async (t) => {
@@ -221,9 +234,9 @@ test("V1 failed subprocesses preserve input and leave B operational", async (t) 
 
 // Prevents breaking the dual-entrypoint's shared pure helpers while moving V1
 // state. V2 uses the unchanged setup contract and stays alive after V1 disposal.
-for (const variant of ["V2", "Both"]) {
-  test(`${variant}: V2 setup preserves cwd, hooks and independent disposal`, async (t) => {
-    const fx = await fixture(t, variant);
+for (const variant of ["V2", "Both"]) for (const includeShrink of [true, false]) {
+  test(`${variant}: V2 setup (shrink=${includeShrink}) preserves cwd, hooks and independent disposal`, async (t) => {
+    const fx = await fixture(t, variant, includeShrink);
     const setups = {};
     for (const owner of ["A", "B"]) {
       const hooks = new Map();
@@ -263,7 +276,8 @@ for (const variant of ["V2", "Both"]) {
     assert.deepEqual(context.system.map((part) => part.text), [`SessionStart:${fx.dirs.B}:session-B`]);
     const before = { sessionID: "session-B", tool: "shell", input: { command: "original" } };
     await fx.invoke("B", () => setups.B.hooks.get("execute.before")(before));
-    assert.equal(before.input.command, "rewritten command");
+    assert.equal(before.input.command, includeShrink ? "rewritten command" : "original");
+    assert.equal(fx.calls.at(-1).event, includeShrink ? "shrink-hook" : "PreToolUse");
     assert.equal(fx.calls.at(-1).childCwd, fx.dirs.B);
     await fx.invoke("B", () => setups.B.dispose());
     await setups.B.dispose();
