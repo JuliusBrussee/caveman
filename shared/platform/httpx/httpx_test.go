@@ -24,6 +24,23 @@ func TestErrorNeverExposesCallerMessageFor5xx(t *testing.T) {
 	}
 }
 
+func TestErrorPreservesResponseRequestID(t *testing.T) {
+	r := httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+	w := httptest.NewRecorder()
+	w.Header().Set("x-cave-request-id", "req-minted-by-gateway")
+	Error(w, r, http.StatusBadGateway, "cave_upstream_unavailable", "Upstream provider unavailable.")
+	if got := w.Header().Get("x-cave-request-id"); got != "req-minted-by-gateway" {
+		t.Fatalf("x-cave-request-id header = %q, want req-minted-by-gateway", got)
+	}
+	var body ErrorEnvelope
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Error.RequestID != "req-minted-by-gateway" {
+		t.Fatalf("error.request_id = %q, want req-minted-by-gateway", body.Error.RequestID)
+	}
+}
+
 func TestDecodeJSONRejectsTrailingAndOversizedBodies(t *testing.T) {
 	t.Run("trailing value", func(t *testing.T) {
 		r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{} {}`))

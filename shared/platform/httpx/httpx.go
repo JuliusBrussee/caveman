@@ -51,7 +51,10 @@ func ErrorWithDetails(w http.ResponseWriter, r *http.Request, status int, code, 
 		message = publicServerErrorMessage(status)
 		details = nil
 	}
-	requestID := RequestID(r)
+	requestID := w.Header().Get("x-cave-request-id")
+	if requestID == "" {
+		requestID = RequestID(r)
+	}
 	w.Header().Set("x-cave-request-id", requestID)
 	JSON(w, status, ErrorEnvelope{Error: ErrorBody{
 		Type:      "cave_gateway_error",
