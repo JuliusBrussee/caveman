@@ -148,10 +148,10 @@ export const PROFILES: AgentProfile[] = [
     "attribution": {
       "header": "x-cave-agent"
     },
-    "tested_agent_version": "0.171.0",
+    "tested_agent_version": "0.180.0",
     "injection_completeness": "code-only",
-    "last_verified_at": "2026-11-21",
-    "verified_by": "Local macOS arm64 binary and route probe (@openai/codex 0.171.0, agents/probe-installed.mjs: --version and --help exit 0): from a scratch HOME and CODEX_HOME with config.toml model gpt-5.5 and model_provider caveman, `codex exec --skip-git-repo-check --ephemeral` sent POST /w/codex/v1/responses with dummy bearer auth and originator codex_exec; scripted SSE reply consumed, exit 0. No subscription, compression, live-provider, or task-quality verification",
+    "last_verified_at": "2026-12-27",
+    "verified_by": "Local Linux x64 binary and route probe (codex-cli 0.180.0, agents/probe-installed.mjs: --version and --help exit 0): from two scratch HOME/CODEX_HOME dirs, `codex login --with-api-key` stored the dummy OPENAI_API_KEY (auth_mode apikey), then `caveman wrap codex exec --skip-git-repo-check --ephemeral --json --sandbox read-only` sent POST /w/codex/v1/responses with dummy bearer auth (no x-cave-agent header; attribution by /w/codex path) and consumed the scripted SSE reply (exit 0), config.toml and auth.json unchanged. POSIX port of .github/scripts/verify-codex-route.mjs; no subscription, compression, live-provider, or task-quality verification",
     "fallback": "generic-env",
     "maintainer": null
   },

@@ -67,7 +67,7 @@ jobs:
           - id: claude
             install: npm install -g @anthropic-ai/claude-code@2.1.330
           - id: codex
-            install: npm install -g @openai/codex@0.171.0
+            install: npm install -g @openai/codex@0.180.0
           - id: gemini
             install: npm install -g @google/gemini-cli@0.70.0
           - id: hermes
