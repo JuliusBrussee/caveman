@@ -37,3 +37,23 @@ test('installer bin does not collide with the bundled CLI', () => {
     );
   }
 });
+
+// Claude Code installs a plugin's root dependencies only from a bun or npm
+// lockfile, and only while it lists the same dependencies as package.json.
+// Otherwise every plugin user sees a permanent note in /plugin > Errors (#1307).
+test('root npm lockfile matches package.json', () => {
+  const { dependencies } = readPackage();
+  const lock = JSON.parse(fs.readFileSync(path.join(ROOT, 'package-lock.json'), 'utf8'));
+
+  assert.ok([2, 3].includes(lock.lockfileVersion), 'Claude Code reads npm lockfile versions 2 and 3');
+  assert.deepEqual(
+    lock.packages[''].dependencies,
+    dependencies,
+    'run `npm install --package-lock-only --ignore-scripts` at the root and commit package-lock.json',
+  );
+  for (const name of Object.keys(dependencies)) {
+    const locked = lock.packages[`node_modules/${name}`];
+    assert.match(locked?.resolved ?? '', /^https:\/\/registry\.npmjs\.org\//, `${name} must resolve to a registry package`);
+    assert.ok(locked.integrity, `${name} must have an integrity hash`);
+  }
+});
