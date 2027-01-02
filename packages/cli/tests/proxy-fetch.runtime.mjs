@@ -378,3 +378,120 @@ test("installProxyAwareFetch only wraps when it should", () => {
   assert.equal(installProxyAwareFetch({ HTTPS_PROXY: PROXY }, wrapped), true);
   assert.notEqual(wrapped.fetch, fetch);
 });
+
+test("IPv6 literal proxy hosts work for HTTP requests and HTTPS CONNECT tunnels", async (t) => {
+  const target = createHttpsServer({ key: TLS_KEY, cert: TLS_CERT }, (_request, response) => response.end("secure via ipv6 proxy"));
+  const targetUrl = await listen(target, "https");
+
+  const seen = [];
+  let connectUrl = "";
+  const proxy = createServer((request, response) => {
+    seen.push(request.url);
+    response.writeHead(200, { "content-type": "text/plain" });
+    response.end(`proxied ${request.url}`);
+  });
+  proxy.on("connect", (request, client, head) => {
+    connectUrl = request.url ?? "";
+    const [host, rawPort] = connectUrl.split(":");
+    const upstream = netConnect({ host, port: Number(rawPort) });
+    upstream.once("connect", () => {
+      client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+      if (head.length > 0) upstream.write(head);
+      client.pipe(upstream);
+      upstream.pipe(client);
+    });
+    upstream.once("error", () => client.destroy());
+  });
+
+  try {
+    proxy.listen(0, "::1");
+    await once(proxy, "listening");
+  } catch (err) {
+    target.close();
+    if (err && (err.code === "EADDRNOTAVAIL" || err.code === "EAFNOSUPPORT")) {
+      t.skip("IPv6 loopback ::1 unavailable on this host");
+      return;
+    }
+    throw err;
+  }
+
+  const proxyOrigin = `http://[::1]:${proxy.address().port}`;
+  const certDir = mkdtempSync(join(tmpdir(), "cave-proxy-ipv6-ca-"));
+  const certPath = join(certDir, "ca.pem");
+  writeFileSync(certPath, TLS_CERT);
+  try {
+    const proxyFetch = createProxyAwareFetch(fetch, { HTTP_PROXY: proxyOrigin });
+    const httpResp = await proxyFetch("http://example.test/ipv6-http");
+    assert.equal(httpResp.status, 200);
+    assert.equal(await httpResp.text(), "proxied http://example.test/ipv6-http");
+    assert.deepEqual(seen, ["http://example.test/ipv6-http"]);
+
+    const source = `
+      const { createProxyAwareFetch } = await import(${JSON.stringify(PROXY_FETCH_MODULE)});
+      const response = await createProxyAwareFetch(fetch, { HTTPS_PROXY: ${JSON.stringify(proxyOrigin)} })(${JSON.stringify(targetUrl)});
+      process.stdout.write(await response.text());
+    `;
+    const output = await runNodeModule(source, { ...process.env, NODE_EXTRA_CA_CERTS: certPath });
+    assert.equal(output, "secure via ipv6 proxy");
+    assert.equal(connectUrl, `127.0.0.1:${target.address().port}`);
+  } finally {
+    rmSync(certDir, { recursive: true, force: true });
+    proxy.close();
+    target.close();
+  }
+});
+
+test("IPv6 literal HTTPS targets omit SNI servername and preserve authority-form CONNECT", async (t) => {
+  let receivedServername;
+  const target = createHttpsServer({ key: TLS_KEY, cert: TLS_CERT }, (_request, response) => response.end("ipv6 tls target"));
+  target.on("secureConnection", (tlsSocket) => {
+    receivedServername = tlsSocket.servername;
+  });
+
+  try {
+    target.listen(0, "::1");
+    await once(target, "listening");
+  } catch (err) {
+    if (err && (err.code === "EADDRNOTAVAIL" || err.code === "EAFNOSUPPORT")) {
+      t.skip("IPv6 loopback ::1 unavailable on this host");
+      return;
+    }
+    throw err;
+  }
+
+  let connectAuthority = "";
+  const proxy = createServer();
+  proxy.on("connect", (request, client, head) => {
+    connectAuthority = request.url ?? "";
+    const match = /^\[([^\]]+)\]:(\d+)$/.exec(connectAuthority);
+    if (!match) {
+      client.write("HTTP/1.1 400 Bad Request\r\n\r\n");
+      client.destroy();
+      return;
+    }
+    const upstream = netConnect({ host: match[1], port: Number(match[2]) });
+    upstream.once("connect", () => {
+      client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+      if (head.length > 0) upstream.write(head);
+      client.pipe(upstream);
+      upstream.pipe(client);
+    });
+    upstream.once("error", () => client.destroy());
+  });
+  const proxyOrigin = await listen(proxy);
+  const targetUrl = `https://[::1]:${target.address().port}/`;
+  try {
+    const source = `
+      const { createProxyAwareFetch } = await import(${JSON.stringify(PROXY_FETCH_MODULE)});
+      const response = await createProxyAwareFetch(fetch, { HTTPS_PROXY: ${JSON.stringify(proxyOrigin)} })(${JSON.stringify(targetUrl)});
+      process.stdout.write(await response.text());
+    `;
+    const output = await runNodeModule(source, { ...process.env, NODE_TLS_REJECT_UNAUTHORIZED: "0" });
+    assert.equal(output, "ipv6 tls target");
+    assert.equal(connectAuthority, `[::1]:${target.address().port}`);
+    assert.equal(receivedServername, false);
+  } finally {
+    proxy.close();
+    target.close();
+  }
+});
