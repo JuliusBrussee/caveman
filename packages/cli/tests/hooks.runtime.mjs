@@ -12,9 +12,20 @@ import { assertHidesChildWindows, assertHidesChildWindowsPython } from "./harnes
 const cli = join(dirname(fileURLToPath(import.meta.url)), "..", "dist", "index.js");
 const fastNativeHook = join(dirname(fileURLToPath(import.meta.url)), "..", "dist", "native-hook-fast.js");
 
+// The hook declines when caveman-engine is missing (#1759), so rewrite tests
+// need an engine present: stub one unless the test sets CAVEMAN_ENGINE_BIN.
+const stubEngineDir = mkdtempSync(join(tmpdir(), "cave-stub-engine-"));
+const stubEngine = join(stubEngineDir, process.platform === "win32" ? "caveman-engine.cmd" : "caveman-engine");
+writeFileSync(stubEngine, process.platform === "win32" ? "@exit /b 0\r\n" : "#!/bin/sh\nexit 0\n");
+chmodSync(stubEngine, 0o755);
+// The generated opencode plugin tests spawn shrink-hook with this process's
+// env, so the stub must live here too, not only in runHook's env.
+process.env.CAVEMAN_ENGINE_BIN = stubEngine;
+
 // runHook feeds a Claude PreToolUse event to `caveman shrink-hook` on stdin and
 // captures what it prints (the rewrite, or nothing = "run as-is").
 function runHook(payload, env = process.env) {
+  if (!env.CAVEMAN_ENGINE_BIN) env = { ...env, CAVEMAN_ENGINE_BIN: stubEngine };
   return new Promise((resolve, reject) => {
     const child = spawn("node", [cli, "shrink-hook"], { env });
     let stdout = "";
@@ -84,6 +95,34 @@ test("shrink-hook rewrites cargo test", async () => {
   const out = await runHook({ tool_name: "Bash", tool_input: { command: "cargo test --all" } });
   const o = JSON.parse(out.stdout);
   assert.match(o.hookSpecificOutput.updatedInput.command, /shrink -- cargo test --all$/);
+});
+
+// #1759: with caveman-engine missing, wrapping only passes output through and
+// leaks a stats JSON line into the tool result, and preempts another rewriter.
+// The hook must decline (no stdout), so a downstream hook sees the original
+// command, quoting intact.
+test("shrink-hook declines when caveman-engine is missing", async () => {
+  const command = `grep -n "failed_when: false" ansible/roles/nightly_updates/tasks/*.yml`;
+  const env = { ...process.env, CAVEMAN_ENGINE_BIN: join(stubEngineDir, "no-such-engine") };
+  const out = await runHook({ tool_name: "Bash", tool_input: { command } }, env);
+  assert.equal(out.code, 0, out.stderr);
+  assert.equal(out.stdout, "", "missing engine must leave the command for the host/downstream rewriter");
+  const gemini = await runHook({ tool_name: "run_shell_command", tool_input: { command: "git status" } }, env);
+  assert.equal(gemini.stdout, "", "Gemini shape declines too");
+});
+
+// The missing-engine check is per invocation, not cached: running
+// `caveman setup` while the host stays open takes effect on the next command.
+test("shrink-hook rewrites again once the engine appears", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cave-engine-appears-"));
+  const engine = join(dir, process.platform === "win32" ? "caveman-engine.cmd" : "caveman-engine");
+  const env = { ...process.env, CAVEMAN_ENGINE_BIN: engine };
+  const before = await runHook({ tool_name: "Bash", tool_input: { command: "git status" } }, env);
+  assert.equal(before.stdout, "");
+  writeFileSync(engine, process.platform === "win32" ? "@exit /b 0\r\n" : "#!/bin/sh\nexit 0\n");
+  chmodSync(engine, 0o755);
+  const after = await runHook({ tool_name: "Bash", tool_input: { command: "git status" } }, env);
+  assert.match(JSON.parse(after.stdout).hookSpecificOutput.updatedInput.command, /shrink -- git status$/);
 });
 
 // Codex matches a saved approval against the command text itself
